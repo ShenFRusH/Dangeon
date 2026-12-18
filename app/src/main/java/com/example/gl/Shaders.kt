@@ -129,8 +129,8 @@ class LitProgram {
                     color += vec3(0.45, 0.36, 0.28) * rim * uSpecStrength;
                 }
 
-                // Hit flash
-                color = mix(color, vec3(1.0, 0.88, 0.78), clamp(uHitFlash, 0.0, 0.85));
+                // Restrained hit flash (subtle warm impact glint)
+                color = mix(color, vec3(0.84, 0.76, 0.68), clamp(uHitFlash * 0.52, 0.0, 0.52));
 
                 // Classic Diablo radial fog-of-war centered around hero
                 float heroDist = length(vWorldPos.xz - uHeroPos.xz);

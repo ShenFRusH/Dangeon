@@ -148,6 +148,15 @@ class ProjectileSim(
     var life: Float = 2.0f
 )
 
+enum class ParticleKind {
+    DUST,
+    BLOOD,
+    SPARK,
+    SPLINTER,
+    SMOKE,
+    MIST
+}
+
 class ParticleSim(
     var x: Float,
     var y: Float,
@@ -161,7 +170,24 @@ class ParticleSim(
     val r: Float,
     val g: Float,
     val b: Float,
-    val gravity: Float = 7.5f
+    val gravity: Float = 7.5f,
+    val kind: ParticleKind = ParticleKind.DUST,
+    val alpha: Float = 0.45f,
+    val drag: Float = 1.6f,
+    val growRate: Float = 0.9f
+)
+
+class GroundDecalSim(
+    val x: Float,
+    val z: Float,
+    val radius: Float,
+    val yaw: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    val maxAlpha: Float,
+    var life: Float,
+    val maxLife: Float
 )
 
 class SlashEffectSim(
@@ -174,7 +200,18 @@ class SlashEffectSim(
     val g: Float,
     val b: Float,
     var life: Float,
-    val maxLife: Float
+    val maxLife: Float,
+    var delay: Float = 0f,
+    val height: Float = 0.94f,
+    val tiltDeg: Float = 0f,
+    val reverse: Boolean = false,
+    val alpha: Float = 0.50f,
+    val additive: Boolean = false
+)
+
+class DelayedVfx(
+    var delay: Float,
+    val action: () -> Unit
 )
 
 class FloatingWorldText(
@@ -219,7 +256,10 @@ class HeroSim(
     var lungeTimer: Float = 0f,
     var lungeDirX: Float = 0f,
     var lungeDirZ: Float = 1f,
-    var lungeSpeed: Float = 0f
+    var lungeSpeed: Float = 0f,
+    var lastStepSin: Float = 0f,
+    var wasDashing: Boolean = false,
+    var dashDustTimer: Float = 0f
 ) {
     var radius: Float = 0.25f
 }

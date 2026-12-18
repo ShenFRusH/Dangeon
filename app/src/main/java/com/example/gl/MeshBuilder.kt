@@ -81,7 +81,7 @@ class DungeonMeshSet(
     }
 }
 
-private class VertexAcc(initialFloats: Int = 2048) {
+internal class VertexAcc(initialFloats: Int = 2048) {
     private var arr = FloatArray(initialFloats)
     private var size = 0
 

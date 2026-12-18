@@ -123,6 +123,8 @@ class DungeonSimulation(
     val projectiles = mutableListOf<ProjectileSim>()
     val particles = mutableListOf<ParticleSim>()
     val slashEffects = mutableListOf<SlashEffectSim>()
+    val groundDecals = mutableListOf<GroundDecalSim>()
+    private val delayedVfx = mutableListOf<DelayedVfx>()
     val worldTexts = mutableListOf<FloatingWorldText>()
 
     var elapsedTime: Float = 0f; private set
@@ -227,6 +229,8 @@ class DungeonSimulation(
             projectiles.clear()
             particles.clear()
             slashEffects.clear()
+            groundDecals.clear()
+            delayedVfx.clear()
             worldTexts.clear()
             resetHeroSandboxTransform()
             input.clearAll()
@@ -240,6 +244,9 @@ class DungeonSimulation(
                 return
             }
             particles.clear()
+            slashEffects.clear()
+            groundDecals.clear()
+            delayedVfx.clear()
             resetHeroSandboxTransform()
             input.clearAll()
         }
@@ -267,6 +274,9 @@ class DungeonSimulation(
         hero.cryCooldown = 0f
         hero.cryActiveTimer = 0f
         hero.hitFlash = 0f
+        hero.lastStepSin = 0f
+        hero.wasDashing = false
+        hero.dashDustTimer = 0f
         shakeIntensity = 0f
         damageFlashAlpha = 0f
     }
@@ -358,6 +368,8 @@ class DungeonSimulation(
         projectiles.clear()
         particles.clear()
         slashEffects.clear()
+        groundDecals.clear()
+        delayedVfx.clear()
         worldTexts.clear()
         hero.x = floor.spawnX
         hero.z = floor.spawnZ
@@ -368,6 +380,9 @@ class DungeonSimulation(
         hero.dashTimer = 0f
         hero.invulnTimer = 0.6f
         hero.hitFlash = 0f
+        hero.lastStepSin = 0f
+        hero.wasDashing = false
+        hero.dashDustTimer = 0f
         shakeIntensity = 0f
         damageFlashAlpha = 0f
         lastHitEnemyId = null
@@ -660,8 +675,8 @@ class DungeonSimulation(
                 toastTimer -= dt
                 if (toastTimer <= 0f) toastMessage = null
             }
-            if (shakeIntensity > 0f) shakeIntensity = (shakeIntensity - dt * 2.6f).coerceAtLeast(0f)
-            if (damageFlashAlpha > 0f) damageFlashAlpha = (damageFlashAlpha - dt * 2.4f).coerceAtLeast(0f)
+            if (shakeIntensity > 0f) shakeIntensity = (shakeIntensity - dt * 3.2f).coerceAtLeast(0f)
+            if (damageFlashAlpha > 0f) damageFlashAlpha = (damageFlashAlpha - dt * 2.6f).coerceAtLeast(0f)
             if (lastHitTimer > 0f) {
                 lastHitTimer -= dt
                 if (lastHitTimer <= 0f) lastHitEnemyId = null
@@ -726,7 +741,8 @@ class DungeonSimulation(
                     val dashSign = if (isMovingInput) 1f else -1f
                     hero.dashDirX = sin(hero.yaw) * dashSign
                     hero.dashDirZ = cos(hero.yaw) * dashSign
-                    spawnBurst(hero.x, 0.22f, hero.z, 8, 0.72f, 0.74f, 0.78f, 2.4f)
+                    hero.dashDustTimer = 0.055f
+                    spawnDustPuff(hero.x - hero.dashDirX * 0.18f, 0.10f, hero.z - hero.dashDirZ * 0.18f, 6, 0.22f, 1.35f, 0.56f, 0.54f, 0.50f, 0.34f, 0.26f)
                     audioQueue.add(AudioEvent.DASH)
                     hapticLight = true
                 }
@@ -753,7 +769,10 @@ class DungeonSimulation(
                 }
                 hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
                 if (hero.currentSpeed > 0.35f) hero.walkCycle += dt * hero.currentSpeed * 2.5f
+                updateHeroLocomotionVfx(dt)
+                updateDelayedVfx(dt)
                 updateParticles(dt)
+                updateGroundDecals(dt)
                 return@synchronized
             }
 
@@ -763,17 +782,28 @@ class DungeonSimulation(
                 val heal = stats.flaskHealAmount
                 hero.hp = (hero.hp + heal).coerceAtMost(stats.maxHp.toFloat())
                 spawnText(hero.x, 1.55f, hero.z, "+$heal ОЗ", FloatingTextKind.HEAL, 1.15f)
-                spawnBurst(hero.x, 0.9f, hero.z, 10, 0.85f, 0.25f, 0.22f, 2.2f)
+                spawnHealMist(hero.x, 0.85f, hero.z, 7)
                 audioQueue.add(AudioEvent.FLASK)
                 hapticLight = true
             }
 
-            // War Cry
+            // War Cry (dust shockwave ring synced to chest-roar peak)
             if (input.consumeCry() && hero.cryCooldown <= 0f) {
                 hero.cryCooldown = cfg.warCryCooldownSec * stats.cooldownMult
                 hero.cryActiveTimer = cfg.warCryDurationSec
-                shakeIntensity = maxOf(shakeIntensity, 0.22f)
-                slashEffects.add(SlashEffectSim(hero.x, hero.z, 0f, 3.2f, true, 0.92f, 0.72f, 0.32f, 0.32f, 0.32f))
+                shakeIntensity = maxOf(shakeIntensity, 0.14f)
+                val cx = hero.x; val cz = hero.z
+                slashEffects.add(
+                    SlashEffectSim(
+                        x = cx, z = cz, yaw = 0f, radius = 3.1f, fullCircle = true,
+                        r = 0.72f, g = 0.62f, b = 0.46f,
+                        life = 0.36f, maxLife = 0.36f, delay = 0.08f,
+                        height = 0.09f, alpha = 0.34f, additive = false
+                    )
+                )
+                delayedVfx.add(DelayedVfx(0.08f) {
+                    spawnDustPuff(cx, 0.14f, cz, 9, 0.65f, 2.2f, 0.56f, 0.50f, 0.42f, 0.28f, 0.34f)
+                })
                 spawnText(hero.x, 1.7f, hero.z, "КЛИЧ!", FloatingTextKind.STATUS, 1.2f)
                 for (e in floor.enemies) {
                     val dx = e.x - hero.x
@@ -804,7 +834,8 @@ class DungeonSimulation(
                 val dashSign = if (isMovingInput) 1f else -1f
                 hero.dashDirX = sin(hero.yaw) * dashSign
                 hero.dashDirZ = cos(hero.yaw) * dashSign
-                spawnBurst(hero.x, 0.25f, hero.z, 8, 0.65f, 0.58f, 0.48f, 2.5f)
+                hero.dashDustTimer = 0.055f
+                spawnDustPuff(hero.x - hero.dashDirX * 0.20f, 0.12f, hero.z - hero.dashDirZ * 0.20f, 6, 0.22f, 1.45f, 0.56f, 0.50f, 0.42f, 0.32f, 0.28f)
                 audioQueue.add(AudioEvent.DASH)
                 hapticLight = true
             }
@@ -823,33 +854,57 @@ class DungeonSimulation(
                 val fz = cos(hero.yaw)
                 when (origin) {
                     HeroOrigin.MAN_AT_ARMS -> {
-                        // Shield Bash: stun & heavy knockback
+                        // Shield Bash: stun & heavy knockback synced to shield thrust peak
                         startLunge(fx, fz, cfg.lungeDistStep3)
-                        slashEffects.add(SlashEffectSim(hero.x + fx * 0.4f, hero.z + fz * 0.4f, hero.yaw, 2.4f * cfg.meleeRangeFactor, false, 0.90f, 0.72f, 0.36f, 0.26f, 0.26f))
+                        val sx = hero.x + fx * 0.45f; val sz = hero.z + fz * 0.45f
+                        slashEffects.add(
+                            SlashEffectSim(
+                                x = sx, z = sz, yaw = hero.yaw, radius = 2.25f * cfg.meleeRangeFactor, fullCircle = false,
+                                r = 0.80f, g = 0.72f, b = 0.56f,
+                                life = 0.20f, maxLife = 0.20f, delay = 0.08f,
+                                height = 0.90f, tiltDeg = 0f, alpha = 0.42f, additive = false
+                            )
+                        )
+                        delayedVfx.add(DelayedVfx(0.10f) {
+                            spawnDustPuff(sx + fx * 0.35f, 0.16f, sz + fz * 0.35f, 7, 0.35f, 2.0f, 0.58f, 0.52f, 0.44f, 0.32f, 0.30f)
+                            spawnSparks(sx + fx * 0.4f, 0.95f, sz + fz * 0.4f, fx, fz, 4, 4.2f)
+                        })
                         performMeleeHit(2.6f * cfg.meleeRangeFactor, 125f, 1.55f, knockback = cfg.knockbackDistStep3 * 2.5f * 8.0f, stunSec = origin.skillStunSec, forceBleed = false)
                         smashPropsInRange(2.4f * cfg.meleeRangeFactor)
-                        shakeIntensity = maxOf(shakeIntensity, 0.30f)
+                        shakeIntensity = maxOf(shakeIntensity, 0.20f)
                         audioQueue.add(AudioEvent.SHIELD_BASH)
                         hapticHeavy = true
                     }
                     HeroOrigin.EXECUTIONER -> {
-                        // Whirlwind Cleave: 360° bleed
-                        slashEffects.add(SlashEffectSim(hero.x, hero.z, hero.yaw, 2.95f * cfg.meleeRangeFactor, true, 0.92f, 0.34f, 0.22f, 0.30f, 0.30f))
+                        // Whirlwind Cleave: 360° restrained steel sweep & swirling dust ring
+                        val wx = hero.x; val wz = hero.z
+                        slashEffects.add(
+                            SlashEffectSim(
+                                x = wx, z = wz, yaw = hero.yaw, radius = 2.85f * cfg.meleeRangeFactor, fullCircle = true,
+                                r = 0.80f, g = 0.46f, b = 0.36f,
+                                life = 0.28f, maxLife = 0.28f, delay = 0.05f,
+                                height = 0.94f, alpha = 0.44f, additive = false
+                            )
+                        )
+                        delayedVfx.add(DelayedVfx(0.08f) {
+                            spawnDustPuff(wx, 0.14f, wz, 8, 0.85f, 1.9f, 0.52f, 0.46f, 0.40f, 0.26f, 0.30f)
+                        })
                         performMeleeHit(3.05f * cfg.meleeRangeFactor, 360f, 1.75f, knockback = cfg.knockbackDistStep3 * 1.5f * 8.0f, stunSec = 0.35f, forceBleed = true)
                         smashPropsInRange(2.9f * cfg.meleeRangeFactor)
-                        shakeIntensity = maxOf(shakeIntensity, 0.28f)
+                        shakeIntensity = maxOf(shakeIntensity, 0.18f)
                         audioQueue.add(AudioEvent.WHIRLWIND)
                         hapticHeavy = true
                     }
                     HeroOrigin.RANGER -> {
-                        // Heavy Piercing Crossbow Bolt
+                        // Heavy Piercing Crossbow Bolt: restrained grey bowstring smoke puff & brass snap spark
                         val boltDmg = (rollHeroDamage(1.85f).first)
+                        val bx = hero.x + fx * 0.55f; val bz = hero.z + fz * 0.55f
                         projectiles.add(
                             ProjectileSim(
                                 id = nextId++,
                                 fromHero = true,
-                                x = hero.x + fx * 0.55f,
-                                z = hero.z + fz * 0.55f,
+                                x = bx,
+                                z = bz,
                                 vx = fx * 16.5f,
                                 vz = fz * 16.5f,
                                 damage = boltDmg,
@@ -858,7 +913,8 @@ class DungeonSimulation(
                                 life = 1.3f
                             )
                         )
-                        spawnBurst(hero.x + fx * 0.5f, 0.95f, hero.z + fz * 0.5f, 6, 0.9f, 0.78f, 0.45f, 2.5f)
+                        spawnSmokePuff(bx, 1.02f, bz, fx, fz, 4)
+                        spawnSparks(bx, 1.02f, bz, fx, fz, 3, 4.5f)
                         audioQueue.add(AudioEvent.CROSSBOW)
                         hapticLight = true
                     }
@@ -888,12 +944,43 @@ class DungeonSimulation(
                     else -> cfg.comboDmgStep1
                 }
                 val kb = (if (step == 2) cfg.knockbackDistStep3 else cfg.knockbackDistStep12) * 8.0f * (if (stats.heavyImpact) 1.45f else 1.0f)
-                val arcR = if (step == 2) 0.96f else 0.86f
-                val arcG = if (step == 2) 0.72f else 0.84f
-                val arcB = if (step == 2) 0.36f else 0.78f
+                val dur = hero.attackDuration
+                val (delayFrac, lifeFrac, tiltDeg, height, rev) = when (step) {
+                    0 -> Array5(0.28f, 0.25f, 6f, 0.96f, false)     // Right->Left horizontal cleave
+                    1 -> Array5(0.26f, 0.25f, -20f, 0.94f, true)    // Left->Right diagonal backhand
+                    else -> Array5(0.36f, 0.22f, 76f, 1.04f, false) // Heavy overhead finisher
+                }
+                val sr = if (step == 2) 0.88f else 0.84f
+                val sg = if (step == 2) 0.80f else 0.83f
+                val sb = if (step == 2) 0.68f else 0.80f
+                val slashAlpha = if (step == 2) 0.56f else 0.46f
                 slashEffects.add(
-                    SlashEffectSim(hero.x, hero.z, hero.yaw, effRange, false, arcR, arcG, arcB, 0.18f, 0.18f)
+                    SlashEffectSim(
+                        x = hero.x, z = hero.z, yaw = hero.yaw,
+                        radius = effRange + (if (step == 2) 0.22f else 0.08f),
+                        fullCircle = false,
+                        r = sr, g = sg, b = sb,
+                        life = (dur * lifeFrac).coerceIn(0.11f, 0.26f),
+                        maxLife = (dur * lifeFrac).coerceIn(0.11f, 0.26f),
+                        delay = dur * delayFrac,
+                        height = height,
+                        tiltDeg = tiltDeg,
+                        reverse = rev,
+                        alpha = slashAlpha,
+                        additive = false
+                    )
                 )
+                if (step == 2) {
+                    // Sync stone-dust impact plume with the exact downward slam frame (p = 0.54)
+                    val impactX = hero.x + fx * (effRange * 0.72f)
+                    val impactZ = hero.z + fz * (effRange * 0.72f)
+                    delayedVfx.add(DelayedVfx(dur * 0.54f) {
+                        spawnDustPuff(impactX, 0.12f, impactZ, 8, 0.36f, 2.0f, 0.56f, 0.50f, 0.44f, 0.34f, 0.32f)
+                        spawnGroundDecal(impactX, impactZ, 0.48f, 0.12f, 0.10f, 0.09f, 0.26f, 4.5f)
+                        spawnSparks(impactX, 0.18f, impactZ, fx, fz, 5, 3.8f)
+                        shakeIntensity = maxOf(shakeIntensity, 0.16f)
+                    })
+                }
                 audioQueue.add(AudioEvent.SLASH)
                 val hits = performMeleeHit(
                     range = effRange + (if (step == 2) 0.25f * cfg.meleeRangeFactor else 0f),
@@ -907,7 +994,7 @@ class DungeonSimulation(
                 if (smashed > 0) audioQueue.add(AudioEvent.CRATE_BREAK)
                 if (hits > 0) {
                     audioQueue.add(if (step == 2) AudioEvent.HIT_CRIT else AudioEvent.HIT_FLESH)
-                    shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.20f else 0.08f)
+                    shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.14f else 0.06f)
                     if (step == 2) hapticHeavy = true else hapticLight = true
                 }
             }
@@ -943,6 +1030,7 @@ class DungeonSimulation(
             }
             hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
             if (hero.currentSpeed > 0.35f) hero.walkCycle += dt * hero.currentSpeed * 2.5f
+            updateHeroLocomotionVfx(dt)
 
             // Reveal fog of war
             revealFog(hero.x, hero.z, cfg.fogRevealRadius)
@@ -951,8 +1039,10 @@ class DungeonSimulation(
             val killerName = updateEnemies(dt, audioQueue)
             updateProjectiles(dt, audioQueue)
             updateLootDrops(dt, audioQueue)
+            updateDelayedVfx(dt)
             updateParticles(dt)
             updateSlashEffects(dt)
+            updateGroundDecals(dt)
             updateWorldTexts(dt)
 
             // Check enemy deaths
@@ -1091,11 +1181,13 @@ class DungeonSimulation(
             e.state = EnemyAiState.RECOVER
             e.stateTimer = 0.45f
             e.telegraphActive = false
+            spawnSparks(e.x, 1.05f * e.kind.scale, e.z, knockX, knockZ, 7, 5.0f)
             spawnText(e.x, 1.55f * e.kind.scale, e.z, "СБИТ!", FloatingTextKind.STATUS, 0.95f)
         } else if (stats.heavyImpact && !e.kind.isBoss && !e.kind.isElite && e.state == EnemyAiState.WINDUP) {
             e.state = EnemyAiState.RECOVER
             e.stateTimer = 0.45f
             e.telegraphActive = false
+            spawnSparks(e.x, 1.0f * e.kind.scale, e.z, knockX, knockZ, 5, 4.2f)
         }
 
         if (applyBleed) {
@@ -1112,9 +1204,12 @@ class DungeonSimulation(
             if (isCrit) FloatingTextKind.CRIT else FloatingTextKind.DAMAGE,
             if (isCrit) 1.32f else 1.0f
         )
-        spawnBurst(e.x, 0.75f * e.kind.scale, e.z, if (isCrit) 10 else 6, 0.72f, 0.14f, 0.12f, 3.6f)
-        if (isCrit) {
-            spawnBurst(e.x, 0.85f * e.kind.scale, e.z, 6, 0.98f, 0.76f, 0.32f, 4.5f)
+        spawnBloodSpray(e.x, 0.82f * e.kind.scale, e.z, knockX, knockZ, if (isCrit) 7 else 4, if (isCrit) 4.2f else 3.0f)
+        if (isCrit || e.armor >= 6) {
+            spawnSparks(e.x, 0.92f * e.kind.scale, e.z, -knockX, -knockZ, if (isCrit) 6 else 3, 5.2f)
+        }
+        if (isCrit || rng.nextFloat() < 0.45f) {
+            spawnGroundDecal(e.x + knockX * 0.25f, e.z + knockZ * 0.25f, if (isCrit) 0.34f else 0.22f, 0.32f, 0.06f, 0.05f, 0.36f, 10.0f)
         }
     }
 
@@ -1125,7 +1220,8 @@ class DungeonSimulation(
             if (hypot(p.x - hero.x, p.z - hero.z) <= range + 0.35f) {
                 p.alive = false
                 count++
-                spawnBurst(p.x, 0.45f, p.z, 10, 0.46f, 0.30f, 0.16f, 4.0f)
+                spawnSplinters(p.x, 0.42f, p.z, 7)
+                spawnDustPuff(p.x, 0.25f, p.z, 4, 0.25f, 1.1f, 0.50f, 0.44f, 0.36f, 0.30f, 0.32f)
                 val roll = rng.nextFloat()
                 val gearCut = (0.05f * tuning.itemDropChanceFactor).coerceIn(0f, 0.75f)
                 val goldCut = gearCut + 0.45f
@@ -1147,7 +1243,9 @@ class DungeonSimulation(
     private fun onEnemyKilled(e: EnemySim, audioQueue: MutableList<AudioEvent>) {
         kills++
         audioQueue.add(AudioEvent.ENEMY_DIE)
-        spawnBurst(e.x, 0.7f * e.kind.scale, e.z, if (e.kind.isBoss) 28 else 12, 0.62f, 0.10f, 0.10f, 4.8f)
+        spawnBloodSpray(e.x, 0.72f * e.kind.scale, e.z, 0f, 0f, if (e.kind.isBoss) 14 else 7, 3.6f)
+        spawnDustPuff(e.x, 0.20f, e.z, if (e.kind.isBoss) 10 else 4, 0.35f, 1.3f, 0.46f, 0.42f, 0.38f, 0.28f, 0.36f)
+        spawnGroundDecal(e.x, e.z, if (e.kind.isBoss) 0.75f else 0.42f, 0.26f, 0.05f, 0.05f, 0.42f, 14.0f)
 
         if (stats.healOnKill > 0) {
             hero.hp = (hero.hp + stats.healOnKill).coerceAtMost(stats.maxHp.toFloat())
@@ -1208,7 +1306,7 @@ class DungeonSimulation(
         if (e.kind.isBoss) {
             toastMessage = "Страж повержен! Спуск вниз открыт."
             toastTimer = 3.5f
-            shakeIntensity = 0.45f
+            shakeIntensity = 0.28f
         }
     }
 
@@ -1414,9 +1512,16 @@ class DungeonSimulation(
         if (e.kind.isBoss) {
             when (e.bossPattern) {
                 BossAttackPattern.SLAM -> {
-                    shakeIntensity = maxOf(shakeIntensity, 0.42f)
-                    slashEffects.add(SlashEffectSim(e.x, e.z, 0f, 3.1f, true, 0.88f, 0.22f, 0.16f, 0.32f, 0.32f))
-                    spawnBurst(e.x, 0.25f, e.z, 18, 0.62f, 0.52f, 0.42f, 5.2f)
+                    shakeIntensity = maxOf(shakeIntensity, 0.28f)
+                    slashEffects.add(
+                        SlashEffectSim(
+                            e.x, e.z, 0f, 3.0f, true,
+                            0.62f, 0.52f, 0.42f,
+                            0.30f, 0.30f, height = 0.12f, alpha = 0.38f, additive = false
+                        )
+                    )
+                    spawnDustPuff(e.x, 0.16f, e.z, 12, 0.85f, 2.8f, 0.52f, 0.46f, 0.38f, 0.36f, 0.42f)
+                    spawnGroundDecal(e.x, e.z, 0.92f, 0.10f, 0.09f, 0.08f, 0.28f, 7.0f)
                     audioQueue.add(AudioEvent.BOSS_SLAM)
                     if (hypot(hero.x - e.x, hero.z - e.z) <= 3.1f) {
                         return damageHero((e.damage * 1.25f).roundToInt(), e.x, e.z, audioQueue)
@@ -1427,13 +1532,20 @@ class DungeonSimulation(
                     e.vx += e.aimDirX * 11.5f
                     e.vz += e.aimDirZ * 11.5f
                     audioQueue.add(AudioEvent.SHIELD_BASH)
+                    spawnDustPuff(e.x, 0.16f, e.z, 6, 0.30f, 1.8f, 0.52f, 0.46f, 0.40f, 0.30f, 0.30f)
                     if (pointNearSegment(hero.x, hero.z, e.x, e.z, e.x + e.aimDirX * 3.8f, e.z + e.aimDirZ * 3.8f) <= 1.05f) {
                         return damageHero(e.damage, e.x, e.z, audioQueue)
                     }
                     return false
                 }
                 BossAttackPattern.SWEEP -> {
-                    slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.kind.attackRange + 0.4f, false, 0.90f, 0.30f, 0.20f, 0.24f, 0.24f))
+                    slashEffects.add(
+                        SlashEffectSim(
+                            e.x, e.z, e.yaw, e.kind.attackRange + 0.35f, false,
+                            0.78f, 0.34f, 0.26f,
+                            0.22f, 0.22f, height = 1.02f, tiltDeg = 8f, alpha = 0.44f, additive = false
+                        )
+                    )
                     audioQueue.add(AudioEvent.SLASH)
                     if (hypot(hero.x - e.x, hero.z - e.z) <= e.kind.attackRange + 0.45f) {
                         return damageHero(e.damage, e.x, e.z, audioQueue)
@@ -1452,11 +1564,24 @@ class DungeonSimulation(
         }
 
         if (e.kind.isElite) {
-            shakeIntensity = maxOf(shakeIntensity, 0.26f)
-            slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.telegraphRadius, true, 0.85f, 0.25f, 0.18f, 0.26f, 0.26f))
+            shakeIntensity = maxOf(shakeIntensity, 0.18f)
+            slashEffects.add(
+                SlashEffectSim(
+                    e.x, e.z, e.yaw, e.telegraphRadius, true,
+                    0.70f, 0.48f, 0.38f,
+                    0.24f, 0.24f, height = 0.18f, alpha = 0.36f, additive = false
+                )
+            )
+            spawnDustPuff(e.x, 0.16f, e.z, 7, 0.55f, 2.0f, 0.52f, 0.46f, 0.40f, 0.30f, 0.34f)
             audioQueue.add(AudioEvent.BOSS_SLAM)
         } else {
-            slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.kind.attackRange, false, 0.82f, 0.28f, 0.24f, 0.16f, 0.16f))
+            slashEffects.add(
+                SlashEffectSim(
+                    e.x, e.z, e.yaw, e.kind.attackRange, false,
+                    0.78f, 0.72f, 0.68f,
+                    0.15f, 0.15f, height = 0.85f * e.kind.scale, tiltDeg = 10f, alpha = 0.34f, additive = false
+                )
+            )
         }
         val d = hypot(hero.x - e.x, hero.z - e.z)
         if (d <= e.telegraphRadius + 0.12f) {
@@ -1473,15 +1598,16 @@ class DungeonSimulation(
         hero.hp -= dmg
         hero.invulnTimer = tuning.hitInvulnSec
         hero.hitFlash = 1f
-        damageFlashAlpha = 0.65f
-        shakeIntensity = maxOf(shakeIntensity, 0.25f)
+        damageFlashAlpha = 0.48f
+        shakeIntensity = maxOf(shakeIntensity, 0.18f)
         val dx = hero.x - srcX
         val dz = hero.z - srcZ
         val d = hypot(dx, dz).coerceAtLeast(0.01f)
         hero.vx += (dx / d) * 4.0f
         hero.vz += (dz / d) * 4.0f
         spawnText(hero.x, 1.5f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 1.15f)
-        spawnBurst(hero.x, 0.85f, hero.z, 8, 0.78f, 0.12f, 0.12f, 3.5f)
+        spawnBloodSpray(hero.x, 1.0f, hero.z, dx / d, dz / d, 5, 3.0f)
+        spawnSparks(hero.x, 1.05f, hero.z, -dx / d, -dz / d, 4, 4.4f)
         audioQueue.add(AudioEvent.PLAYER_HURT)
         return true
     }
@@ -1494,7 +1620,9 @@ class DungeonSimulation(
             p.x += p.vx * dt
             p.z += p.vz * dt
             if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt())) {
-                spawnBurst(p.x, 0.75f, p.z, 5, 0.75f, 0.68f, 0.55f, 2.5f)
+                val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
+                spawnDustPuff(p.x, 0.80f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
+                spawnSparks(p.x, 0.80f, p.z, -p.vx / len, -p.vz / len, 3, 4.5f)
                 iter.remove()
                 continue
             }
@@ -1587,15 +1715,22 @@ class DungeonSimulation(
             if (p.life <= 0f) {
                 iter.remove()
             } else {
+                val dragMul = exp(-p.drag * dt)
+                p.vx *= dragMul
+                p.vz *= dragMul
                 p.x += p.vx * dt
                 p.y += p.vy * dt
                 p.z += p.vz * dt
                 p.vy -= p.gravity * dt
-                if (p.y < 0.04f) {
-                    p.y = 0.04f
-                    p.vx *= 0.5f
-                    p.vz *= 0.5f
-                    p.vy = -p.vy * 0.25f
+                val minY = when (p.kind) {
+                    ParticleKind.DUST, ParticleKind.SMOKE, ParticleKind.MIST -> 0.06f
+                    else -> 0.03f
+                }
+                if (p.y < minY) {
+                    p.y = minY
+                    p.vx *= 0.45f
+                    p.vz *= 0.45f
+                    p.vy = if (p.kind == ParticleKind.SPARK || p.kind == ParticleKind.SPLINTER) -p.vy * 0.28f else 0f
                 }
             }
         }
@@ -1605,9 +1740,61 @@ class DungeonSimulation(
         val iter = slashEffects.iterator()
         while (iter.hasNext()) {
             val s = iter.next()
+            if (s.delay > 0f) {
+                s.delay = (s.delay - dt).coerceAtLeast(0f)
+                continue
+            }
             s.life -= dt
             if (s.life <= 0f) iter.remove()
         }
+    }
+
+    private fun updateDelayedVfx(dt: Float) {
+        val iter = delayedVfx.iterator()
+        while (iter.hasNext()) {
+            val d = iter.next()
+            d.delay -= dt
+            if (d.delay <= 0f) {
+                d.action()
+                iter.remove()
+            }
+        }
+    }
+
+    private fun updateGroundDecals(dt: Float) {
+        val iter = groundDecals.iterator()
+        while (iter.hasNext()) {
+            val g = iter.next()
+            g.life -= dt
+            if (g.life <= 0f) iter.remove()
+        }
+    }
+
+    private fun updateHeroLocomotionVfx(dt: Float) {
+        val isDashing = hero.dashTimer > 0f
+        if (isDashing) {
+            hero.dashDustTimer -= dt
+            if (hero.dashDustTimer <= 0f) {
+                hero.dashDustTimer = 0.06f
+                spawnDustPuff(hero.x, 0.09f, hero.z, 2, 0.14f, 0.7f, 0.54f, 0.50f, 0.44f, 0.24f, 0.22f)
+            }
+        } else if (hero.wasDashing) {
+            // Soft landing skid puff when dash ends
+            spawnDustPuff(hero.x + hero.dashDirX * 0.14f, 0.10f, hero.z + hero.dashDirZ * 0.14f, 4, 0.18f, 1.0f, 0.55f, 0.50f, 0.44f, 0.28f, 0.24f)
+        }
+        hero.wasDashing = isDashing
+
+        // Boot footstep dust synced to exact walkCycle sine zero-crossings
+        val s = sin(hero.walkCycle)
+        if (!isDashing && hero.currentSpeed > 0.45f) {
+            if ((hero.lastStepSin < 0f && s >= 0f) || (hero.lastStepSin > 0f && s <= 0f)) {
+                val side = if (s >= 0f) 0.14f else -0.14f
+                val px = hero.x + cos(hero.yaw) * side
+                val pz = hero.z - sin(hero.yaw) * side
+                spawnDustPuff(px, 0.06f, pz, 2, 0.08f, 0.48f, 0.52f, 0.48f, 0.42f, 0.22f, 0.19f)
+            }
+        }
+        hero.lastStepSin = s
     }
 
     private fun updateWorldTexts(dt: Float) {
@@ -1687,23 +1874,193 @@ class DungeonSimulation(
         }
     }
 
-    private fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float) {
+    private fun spawnDustPuff(
+        x: Float, y: Float, z: Float,
+        count: Int, spread: Float, speed: Float,
+        r: Float, g: Float, b: Float,
+        alpha: Float, size: Float
+    ) {
         if (particles.size > 160) return
         repeat(count) {
             val a = rng.nextFloat() * 6.283f
             val s = speed * (0.35f + rng.nextFloat() * 0.65f)
-            val life = 0.24f + rng.nextFloat() * 0.28f
+            val life = 0.34f + rng.nextFloat() * 0.26f
             particles.add(
                 ParticleSim(
-                    x = x, y = y, z = z,
-                    vx = cos(a) * s, vy = 1.6f + rng.nextFloat() * 2.8f, vz = sin(a) * s,
-                    life = life, maxLife = life,
-                    size = 0.08f + rng.nextFloat() * 0.07f,
-                    r = r, g = g, b = b
+                    x = x + (rng.nextFloat() - 0.5f) * spread,
+                    y = y + rng.nextFloat() * 0.08f,
+                    z = z + (rng.nextFloat() - 0.5f) * spread,
+                    vx = cos(a) * s,
+                    vy = 0.25f + rng.nextFloat() * 0.55f,
+                    vz = sin(a) * s,
+                    life = life,
+                    maxLife = life,
+                    size = size * (0.75f + rng.nextFloat() * 0.5f),
+                    r = r, g = g, b = b,
+                    gravity = 0.15f,
+                    kind = ParticleKind.DUST,
+                    alpha = alpha,
+                    drag = 3.2f,
+                    growRate = 1.35f
                 )
             )
         }
     }
+
+    private fun spawnSmokePuff(x: Float, y: Float, z: Float, dirX: Float, dirZ: Float, count: Int) {
+        if (particles.size > 160) return
+        repeat(count) {
+            val life = 0.28f + rng.nextFloat() * 0.20f
+            val s = 0.6f + rng.nextFloat() * 1.1f
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = dirX * s + (rng.nextFloat() - 0.5f) * 0.6f,
+                    vy = 0.35f + rng.nextFloat() * 0.5f,
+                    vz = dirZ * s + (rng.nextFloat() - 0.5f) * 0.6f,
+                    life = life, maxLife = life,
+                    size = 0.18f + rng.nextFloat() * 0.12f,
+                    r = 0.66f, g = 0.63f, b = 0.58f,
+                    gravity = -0.25f,
+                    kind = ParticleKind.SMOKE,
+                    alpha = 0.30f,
+                    drag = 3.5f,
+                    growRate = 1.5f
+                )
+            )
+        }
+    }
+
+    private fun spawnSparks(x: Float, y: Float, z: Float, dirX: Float, dirZ: Float, count: Int, speed: Float) {
+        if (particles.size > 160) return
+        repeat(count) {
+            val life = 0.10f + rng.nextFloat() * 0.12f
+            val spreadA = (rng.nextFloat() - 0.5f) * 1.8f
+            val baseA = if (abs(dirX) + abs(dirZ) > 0.05f) atan2(dirZ, dirX) else rng.nextFloat() * 6.283f
+            val a = baseA + spreadA
+            val s = speed * (0.55f + rng.nextFloat() * 0.55f)
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s,
+                    vy = 1.4f + rng.nextFloat() * 2.6f,
+                    vz = sin(a) * s,
+                    life = life, maxLife = life,
+                    size = 0.032f + rng.nextFloat() * 0.02f,
+                    r = 0.96f, g = 0.72f, b = 0.34f,
+                    gravity = 10.5f,
+                    kind = ParticleKind.SPARK,
+                    alpha = 0.85f,
+                    drag = 1.2f,
+                    growRate = 0f
+                )
+            )
+        }
+    }
+
+    private fun spawnBloodSpray(x: Float, y: Float, z: Float, dirX: Float, dirZ: Float, count: Int, speed: Float) {
+        if (particles.size > 160) return
+        val hasDir = abs(dirX) + abs(dirZ) > 0.05f
+        val baseA = if (hasDir) atan2(dirZ, dirX) else 0f
+        repeat(count) {
+            val a = if (hasDir) baseA + (rng.nextFloat() - 0.5f) * 1.4f else rng.nextFloat() * 6.283f
+            val s = speed * (0.40f + rng.nextFloat() * 0.65f)
+            val life = 0.22f + rng.nextFloat() * 0.22f
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s,
+                    vy = 1.2f + rng.nextFloat() * 2.2f,
+                    vz = sin(a) * s,
+                    life = life, maxLife = life,
+                    size = 0.045f + rng.nextFloat() * 0.035f,
+                    r = 0.44f + rng.nextFloat() * 0.12f, g = 0.06f, b = 0.05f,
+                    gravity = 11.5f,
+                    kind = ParticleKind.BLOOD,
+                    alpha = 0.88f,
+                    drag = 1.0f,
+                    growRate = 0f
+                )
+            )
+        }
+    }
+
+    private fun spawnSplinters(x: Float, y: Float, z: Float, count: Int) {
+        if (particles.size > 160) return
+        repeat(count) {
+            val a = rng.nextFloat() * 6.283f
+            val s = 1.8f + rng.nextFloat() * 2.4f
+            val life = 0.30f + rng.nextFloat() * 0.28f
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s,
+                    vy = 1.8f + rng.nextFloat() * 2.6f,
+                    vz = sin(a) * s,
+                    life = life, maxLife = life,
+                    size = 0.065f + rng.nextFloat() * 0.045f,
+                    r = 0.38f + rng.nextFloat() * 0.12f,
+                    g = 0.24f + rng.nextFloat() * 0.08f,
+                    b = 0.13f,
+                    gravity = 10.5f,
+                    kind = ParticleKind.SPLINTER,
+                    alpha = 1f,
+                    drag = 1.1f,
+                    growRate = 0f
+                )
+            )
+        }
+    }
+
+    private fun spawnHealMist(x: Float, y: Float, z: Float, count: Int) {
+        if (particles.size > 160) return
+        repeat(count) {
+            val a = rng.nextFloat() * 6.283f
+            val rOff = rng.nextFloat() * 0.26f
+            val life = 0.45f + rng.nextFloat() * 0.25f
+            particles.add(
+                ParticleSim(
+                    x = x + cos(a) * rOff,
+                    y = y + (rng.nextFloat() - 0.5f) * 0.3f,
+                    z = z + sin(a) * rOff,
+                    vx = cos(a) * 0.25f,
+                    vy = 0.75f + rng.nextFloat() * 0.55f,
+                    vz = sin(a) * 0.25f,
+                    life = life, maxLife = life,
+                    size = 0.18f + rng.nextFloat() * 0.10f,
+                    r = 0.68f, g = 0.26f, b = 0.20f,
+                    gravity = -0.35f,
+                    kind = ParticleKind.MIST,
+                    alpha = 0.24f,
+                    drag = 2.0f,
+                    growRate = 0.8f
+                )
+            )
+        }
+    }
+
+    private fun spawnGroundDecal(x: Float, z: Float, radius: Float, r: Float, g: Float, b: Float, maxAlpha: Float, life: Float) {
+        if (groundDecals.size >= 24) groundDecals.removeAt(0)
+        groundDecals.add(
+            GroundDecalSim(
+                x = x, z = z,
+                radius = radius,
+                yaw = rng.nextFloat() * 6.283f,
+                r = r, g = g, b = b,
+                maxAlpha = maxAlpha,
+                life = life,
+                maxLife = life
+            )
+        )
+    }
+
+    private data class Array5(
+        val delayFrac: Float,
+        val lifeFrac: Float,
+        val tiltDeg: Float,
+        val height: Float,
+        val reverse: Boolean
+    )
 
     private fun spawnText(x: Float, y: Float, z: Float, text: String, kind: FloatingTextKind, scale: Float = 1f) {
         if (worldTexts.size > 24) worldTexts.removeAt(0)

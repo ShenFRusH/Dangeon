@@ -18,11 +18,12 @@ import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.LootKind
+import com.example.game.ParticleKind
+import com.example.game.ParticleSim
 import com.example.game.PropKind
 import com.example.model.EnemyKind
 import com.example.model.HudSnapshot
 import com.example.model.ItemRarity
-import com.example.model.WeaponKind
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
@@ -49,6 +50,9 @@ class IsometricGLRenderer(
     private lateinit var verticalQuad: GlMesh
     private lateinit var slashArc: GlMesh
     private lateinit var fullRing: GlMesh
+    private lateinit var heroMeshes: HeroMeshSet
+    private lateinit var heroRenderer: HeroRenderer
+    private val heroAnimator = HeroAnimator()
 
     private var dungeonMeshes: DungeonMeshSet? = null
     private var builtGenerationId: Long = -1L
@@ -94,6 +98,8 @@ class IsometricGLRenderer(
         verticalQuad = MeshBuilder.buildVerticalQuad()
         slashArc = MeshBuilder.buildSlashArc(16, 0.42f, 1.0f, 130f)
         fullRing = MeshBuilder.buildSlashArc(28, 0.72f, 1.0f, 360f)
+        heroMeshes = HeroMeshSet.build()
+        heroRenderer = HeroRenderer(heroMeshes)
 
         builtGenerationId = -1L
         dungeonMeshes = null
@@ -172,13 +178,13 @@ class IsometricGLRenderer(
             Matrix.setLookAtM(
                 viewMatrix, 0,
                 camEyeX, camEyeY, camEyeZ,
-                camX + shakeX * 0.5f, 0.35f, camZ,
+                camX + shakeX * 0.5f, 0.55f, camZ,
                 0f, 1f, 0f
             )
             Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
             if (greyboxMode) {
-                renderGreyboxFrame(camEyeX, camEyeY, camEyeZ)
+                renderGreyboxFrame(camEyeX, camEyeY, camEyeZ, dt)
                 if (now - lastHudEmitMs >= 38L) {
                     lastHudEmitMs = now
                     pendingSnapshot = simulation.buildHudSnapshot(::projectWorldToNormScreen).copy(fps = currentFps)
@@ -295,7 +301,7 @@ class IsometricGLRenderer(
             }
 
             // Articulated Hero
-            drawHero()
+            drawHero(dt)
 
             // Articulated Enemies & Bosses
             for (e in floor.enemies) {
@@ -303,14 +309,28 @@ class IsometricGLRenderer(
                 drawEnemy(e)
             }
 
-            // Particles (lit tiny cubes)
+            // Solid physical debris particles (lit pass, NO glow/hitFlash)
             for (pt in simulation.particles) {
-                val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
-                val s = pt.size * (0.4f + frac * 0.6f)
-                drawBox(pt.x, pt.y, pt.z, time * 6f, s, s, s, textures.white, pt.r, pt.g, pt.b, 0.1f, hitFlash = 0.25f)
+                when (pt.kind) {
+                    ParticleKind.BLOOD -> {
+                        val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+                        val s = pt.size * (0.45f + frac * 0.55f)
+                        val yaw = atan2(pt.vx, pt.vz)
+                        val speed = hypot(pt.vx, pt.vz)
+                        val stretch = (1.1f + speed * 0.35f).coerceAtMost(2.8f)
+                        drawBox(pt.x, pt.y, pt.z, yaw, s * 0.72f, s * 0.72f, s * stretch, textures.white, pt.r, pt.g, pt.b, 0.25f)
+                    }
+                    ParticleKind.SPLINTER -> {
+                        val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+                        val s = pt.size * (0.55f + frac * 0.45f)
+                        val spin = pt.life * 9f + pt.x * 3f
+                        drawBox(pt.x, pt.y, pt.z, spin, s * 1.9f, s * 0.32f, s * 0.68f, textures.wood, pt.r, pt.g, pt.b, 0.04f)
+                    }
+                    else -> Unit
+                }
             }
 
-            // Unlit transparent pass (shadows, telegraphs, slash arcs, loot beacons, flames)
+            // Unlit transparent pass (shadows, decals, telegraphs, soft dust/smoke, steel slash smears)
             GLES20.glUseProgram(unlit.programId)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -323,6 +343,14 @@ class IsometricGLRenderer(
                 if (hypot(e.x - hero.x, e.z - hero.z) > 16f) continue
                 val s = e.kind.scale * 0.95f
                 drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.55f)
+            }
+
+            // Ground decals (blood stains, impact dust scuffs, scorch marks)
+            for (dec in simulation.groundDecals) {
+                val frac = (dec.life / dec.maxLife).coerceIn(0f, 1f)
+                val alpha = dec.maxAlpha * (if (frac > 0.85f) 1f else frac / 0.85f)
+                val d = dec.radius * 2f
+                drawGroundSprite(dec.x, 0.024f, dec.z, d, d, dec.yaw, textures.smokePuff, dec.r, dec.g, dec.b, alpha)
             }
 
             // Stairs warm lantern beacon when unlocked
@@ -351,16 +379,25 @@ class IsometricGLRenderer(
                 }
             }
 
-            // War cry active aura ring (grounded brass dust ring)
+            // War cry active aura ring (restrained muted brass dust ring)
             if (hero.cryActiveTimer > 0f) {
-                drawRing(hero.x, 0.045f, hero.z, 0.78f + sin(time * 8f) * 0.05f, 0.92f, 0.72f, 0.30f, 0.55f)
+                drawRing(hero.x, 0.045f, hero.z, 0.74f + sin(time * 6f) * 0.03f, 0.80f, 0.66f, 0.42f, 0.30f)
             }
 
-            // Additive pass for fire flames, slash arcs, and loot sheen pillars
+            // Soft camera-facing billboards for dust, smoke, and bandage mist
+            val camBillboardYaw = (PI / 4.0).toFloat()
+            drawSoftParticles(camBillboardYaw)
+
+            // Restrained feathered steel/air slash smears (non-additive, synced via delay)
+            for (s in simulation.slashEffects) {
+                if (s.additive || s.delay > 0f) continue
+                drawSlashEffect(s)
+            }
+
+            // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
             // Brazier flames (crossed vertical billboards facing isometric camera yaw ~45 deg)
-            val camBillboardYaw = (PI / 4.0).toFloat()
             for (b in floor.braziers) {
                 if (hypot(b.x - hero.x, b.z - hero.z) > 16f) continue
                 val fl = 0.85f + sin(time * 9.5f + b.phase) * 0.18f
@@ -380,21 +417,16 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Slash effects
+            // Crisp velocity-aligned metallic sparks
+            for (pt in simulation.particles) {
+                if (pt.kind != ParticleKind.SPARK) continue
+                drawSparkStreak(pt)
+            }
+
+            // Any additive slash overlays (reserved for rare heavy impacts)
             for (s in simulation.slashEffects) {
-                val frac = (s.life / s.maxLife).coerceIn(0f, 1f)
-                val mesh = if (s.fullCircle) fullRing else slashArc
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, s.x, 0.62f, s.z)
-                val rotDeg = (s.yaw * (180f / PI.toFloat())) + (if (s.fullCircle) (1f - frac) * 240f else (1f - frac) * 35f - 15f)
-                Matrix.rotateM(modelMatrix, 0, rotDeg, 0f, 1f, 0f)
-                val sc = s.radius * (0.85f + (1f - frac) * 0.22f)
-                Matrix.scaleM(modelMatrix, 0, sc, 1f, sc)
-                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-                GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
-                GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, frac * 0.72f)
-                mesh.drawUnlit(unlit)
+                if (!s.additive || s.delay > 0f) continue
+                drawSlashEffect(s)
             }
 
             GLES20.glDepthMask(true)
@@ -411,7 +443,7 @@ class IsometricGLRenderer(
         pendingSnapshot?.let(onHudSnapshot)
     }
 
-    private fun renderGreyboxFrame(camEyeX: Float, camEyeY: Float, camEyeZ: Float) {
+    private fun renderGreyboxFrame(camEyeX: Float, camEyeY: Float, camEyeZ: Float, dt: Float) {
         val hero = simulation.hero
         val time = simulation.elapsedTime
         val bgR = 0.078f; val bgG = 0.086f; val bgB = 0.098f
@@ -445,26 +477,10 @@ class IsometricGLRenderer(
             drawStaticLit(dm.capMesh, textures.white, 0.141f, 0.153f, 0.176f, 0.0f)
         }
 
-        // Simplified greybox hero mannequin + crisp facing direction arrow
-        val dashing = hero.dashTimer > 0f
-        val bodyR = if (dashing) 0.96f else 0.878f
-        val bodyG = if (dashing) 0.76f else 0.624f
-        val bodyB = if (dashing) 0.40f else 0.243f
-        val bob = sin(hero.walkCycle * 2f) * (if (hero.currentSpeed > 0.3f && !dashing) 0.03f else 0f)
-        drawCylinder(hero.x, 0.45f + bob, hero.z, 0.54f, 0.90f, textures.white, bodyR, bodyG, bodyB, 0.12f)
-        drawPart(hero.x, 0f, hero.z, hero.yaw, 0f, 1.06f + bob, 0f, 0f, 0.28f, 0.26f, 0.28f, 0.94f, 0.85f, 0.71f, 0.10f, 0f)
-        // Forward-pointing nose indicator (local +Z)
-        drawPart(hero.x, 0f, hero.z, hero.yaw, 0f, 0.62f + bob, 0.30f, 0f, 0.16f, 0.10f, 0.34f, 1.0f, 0.95f, 0.85f, 0.10f, 0f)
-        drawPart(hero.x, 0f, hero.z, hero.yaw, 0f, 0.62f + bob, 0.50f, 0f, 0.09f, 0.09f, 0.14f, 1.0f, 0.95f, 0.85f, 0.10f, 0f)
+        // Articulated hero model inside greybox sandbox for clear proportion & motion inspection
+        drawHero(dt)
 
-        // Subtle dash dust puffs
-        for (pt in simulation.particles) {
-            val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
-            val s = pt.size * (0.4f + frac * 0.6f)
-            drawBox(pt.x, pt.y, pt.z, time * 5f, s, s, s, textures.white, pt.r, pt.g, pt.b, 0.0f)
-        }
-
-        // Unlit pass: contact shadow + exact collision radius ring (highlights red on wall touch)
+        // Unlit pass: contact shadow + exact collision radius ring + soft footstep/dash dust
         GLES20.glUseProgram(unlit.programId)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -477,80 +493,16 @@ class IsometricGLRenderer(
         } else {
             drawRing(hero.x, 0.03f, hero.z, hero.radius, 0.88f, 0.62f, 0.24f, 0.85f)
         }
+        drawSoftParticles((PI / 4.0).toFloat())
 
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
-    private fun drawHero() {
-        val h = simulation.hero
-        val wpn = simulation.equippedWeapon.weaponKind ?: WeaponKind.SWORD
-        val hasShield = simulation.equippedOffhand != null
-        val stride = sin(h.walkCycle) * 0.28f
-        val swingProgress = if (h.attackTimer > 0f) 1f - (h.attackTimer / h.attackDuration).coerceIn(0f, 1f) else 0f
-        val swingAngle = if (h.attackTimer > 0f) {
-            val dir = if (h.comboStep % 2 == 1) 1f else -1f
-            (-1.2f + swingProgress * 2.4f) * dir
-        } else 0f
-        val dashLean = if (h.dashTimer > 0f) 0.45f else 0f
-        val flash = h.hitFlash
-
-        val (cloakR, cloakG, cloakB) = when (simulation.origin) {
-            com.example.model.HeroOrigin.MAN_AT_ARMS -> Triple(0.56f, 0.16f, 0.14f)
-            com.example.model.HeroOrigin.EXECUTIONER -> Triple(0.24f, 0.20f, 0.20f)
-            com.example.model.HeroOrigin.RANGER -> Triple(0.24f, 0.34f, 0.22f)
-        }
-        val armorR = if (simulation.equippedArmor != null) 0.62f else 0.48f
-        val armorG = if (simulation.equippedArmor != null) 0.64f else 0.46f
-        val armorB = if (simulation.equippedArmor != null) 0.68f else 0.44f
-
-        // Legs
-        drawPart(h.x, 0f, h.z, h.yaw, -0.14f, 0.24f, stride, 0f, 0.17f, 0.46f, 0.19f, 0.28f, 0.24f, 0.22f, 0.15f, flash)
-        drawPart(h.x, 0f, h.z, h.yaw, 0.14f, 0.24f, -stride, 0f, 0.17f, 0.46f, 0.19f, 0.28f, 0.24f, 0.22f, 0.15f, flash)
-        // Torso cuirass
-        drawPart(h.x, 0f, h.z, h.yaw + swingAngle * 0.25f, 0f, 0.72f, dashLean * 0.2f, 0f, 0.48f, 0.56f, 0.32f, armorR, armorG, armorB, 0.55f, flash)
-        // Surcoat / Cloak
-        drawPart(h.x, 0f, h.z, h.yaw, 0f, 0.58f, -0.18f, 0f, 0.42f, 0.62f, 0.10f, cloakR, cloakG, cloakB, 0.05f, flash)
-        // Pauldrons
-        drawPart(h.x, 0f, h.z, h.yaw, -0.32f, 0.90f, 0f, 0f, 0.22f, 0.22f, 0.26f, 0.68f, 0.66f, 0.64f, 0.65f, flash)
-        drawPart(h.x, 0f, h.z, h.yaw, 0.32f, 0.90f, 0f, 0f, 0.22f, 0.22f, 0.26f, 0.68f, 0.66f, 0.64f, 0.65f, flash)
-        // Helm / Head
-        val helmTone = if (simulation.equippedHelm != null) 0.74f else 0.58f
-        drawPart(h.x, 0f, h.z, h.yaw, 0f, 1.18f, dashLean * 0.15f, 0f, 0.30f, 0.32f, 0.30f, helmTone, helmTone * 0.96f, helmTone * 0.92f, 0.68f, flash)
-        // Bronze visor band
-        drawPart(h.x, 0f, h.z, h.yaw, 0f, 1.18f, 0.14f, 0f, 0.24f, 0.06f, 0.05f, 0.80f, 0.58f, 0.24f, 0.6f, flash)
-
-        // Shield (left hand)
-        if (hasShield) {
-            val shieldPush = if (h.skillAnimTimer > 0f) 0.32f else 0f
-            drawPart(h.x, 0f, h.z, h.yaw, -0.40f, 0.66f, 0.20f + shieldPush, 0.2f, 0.10f, 0.56f, 0.42f, 0.46f, 0.28f, 0.18f, 0.35f, flash)
-            drawPart(h.x, 0f, h.z, h.yaw, -0.45f, 0.66f, 0.20f + shieldPush, 0.2f, 0.05f, 0.38f, 0.08f, 0.78f, 0.60f, 0.26f, 0.65f, flash)
-        }
-
-        // Weapon (right hand, distinct silhouette per WeaponKind)
-        val wYaw = h.yaw + swingAngle
-        when (wpn) {
-            WeaponKind.SWORD -> {
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.72f, 0.58f, 0f, 0.07f, 0.10f, 1.05f, 0.86f, 0.88f, 0.92f, 0.85f, flash)
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.72f, 0.16f, 0f, 0.28f, 0.08f, 0.08f, 0.78f, 0.58f, 0.24f, 0.6f, flash)
-            }
-            WeaponKind.AXE -> {
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.76f, 0.58f, 0f, 0.08f, 0.08f, 1.25f, 0.44f, 0.28f, 0.16f, 0.15f, flash)
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.76f, 1.02f, 0f, 0.36f, 0.12f, 0.36f, 0.78f, 0.80f, 0.84f, 0.8f, flash)
-            }
-            WeaponKind.MACE -> {
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.74f, 0.48f, 0f, 0.08f, 0.08f, 0.95f, 0.42f, 0.28f, 0.16f, 0.2f, flash)
-                drawPart(h.x, 0f, h.z, wYaw, 0.36f, 0.74f, 0.88f, 0f, 0.24f, 0.24f, 0.24f, 0.72f, 0.74f, 0.78f, 0.8f, flash)
-            }
-            WeaponKind.SABER -> {
-                drawPart(h.x, 0f, h.z, wYaw, 0.34f, 0.70f, 0.52f, 0.08f, 0.06f, 0.11f, 0.92f, 0.88f, 0.90f, 0.94f, 0.85f, flash)
-            }
-            WeaponKind.HALBERD -> {
-                drawPart(h.x, 0f, h.z, wYaw, 0.38f, 0.78f, 0.78f, 0f, 0.07f, 0.07f, 1.65f, 0.44f, 0.28f, 0.16f, 0.15f, flash)
-                drawPart(h.x, 0f, h.z, wYaw, 0.38f, 0.78f, 1.38f, 0f, 0.30f, 0.10f, 0.44f, 0.82f, 0.84f, 0.88f, 0.85f, flash)
-            }
-        }
+    private fun drawHero(dt: Float) {
+        val pose = heroAnimator.update(simulation, dt)
+        heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
     }
 
     private fun drawEnemy(e: EnemySim) {
@@ -717,6 +669,60 @@ class IsometricGLRenderer(
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
         fullRing.drawUnlit(unlit)
+    }
+
+    private fun drawSoftParticles(camBillboardYaw: Float) {
+        for (pt in simulation.particles) {
+            if (pt.kind != ParticleKind.DUST && pt.kind != ParticleKind.SMOKE && pt.kind != ParticleKind.MIST) continue
+            val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            val env = if (frac > 0.80f) (1f - frac) / 0.20f else frac / 0.80f
+            val alpha = (pt.alpha * env).coerceIn(0f, 0.72f)
+            if (alpha <= 0.01f) continue
+            val s = pt.size * (1f + (1f - frac) * pt.growRate)
+            drawVerticalSprite(pt.x, (pt.y - s * 0.42f).coerceAtLeast(0.01f), pt.z, s, s * 0.88f, camBillboardYaw, textures.smokePuff, pt.r, pt.g, pt.b, alpha)
+        }
+    }
+
+    private fun drawSparkStreak(pt: ParticleSim) {
+        val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+        val horiz = hypot(pt.vx, pt.vz)
+        val speed = hypot(horiz, pt.vy)
+        val yawDeg = atan2(pt.vx, pt.vz) * (180f / PI.toFloat())
+        val pitchDeg = if (speed > 0.1f) -atan2(pt.vy, horiz) * (180f / PI.toFloat()) else 0f
+        val len = pt.size * (2.6f + speed * 0.55f).coerceAtMost(8.5f) * (0.4f + frac * 0.6f)
+        val thick = pt.size * (0.55f + frac * 0.45f)
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, pt.x, pt.y, pt.z)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+        Matrix.scaleM(modelMatrix, 0, thick, thick, len)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+        GLES20.glUniform4f(unlit.uColor, pt.r, pt.g, pt.b, (pt.alpha * frac).coerceIn(0f, 1f))
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
+        cube.drawUnlit(unlit)
+    }
+
+    private fun drawSlashEffect(s: com.example.game.SlashEffectSim) {
+        val frac = (s.life / s.maxLife).coerceIn(0f, 1f)
+        val env = sin(frac * PI).toFloat().coerceIn(0f, 1f)
+        val alpha = (s.alpha * env).coerceIn(0f, 0.85f)
+        if (alpha <= 0.01f) return
+        val mesh = if (s.fullCircle) fullRing else slashArc
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
+        val spin = if (s.fullCircle) (1f - frac) * 260f else (1f - frac) * (if (s.reverse) -45f else 45f)
+        Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()) + spin, 0f, 1f, 0f)
+        if (!s.fullCircle && s.tiltDeg != 0f) {
+            Matrix.rotateM(modelMatrix, 0, s.tiltDeg, 0f, 0f, 1f)
+        }
+        val sc = s.radius * (0.90f + (1f - frac) * 0.14f)
+        Matrix.scaleM(modelMatrix, 0, if (s.reverse) -sc else sc, 1f, sc)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.slashStreak)
+        GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, alpha)
+        mesh.drawUnlit(unlit)
     }
 
     private fun rarityRgb(rarity: ItemRarity): Triple<Float, Float, Float> = when (rarity) {

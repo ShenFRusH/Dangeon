@@ -22,6 +22,8 @@ class TextureAtlas(context: Context) {
     val stairs: Int
     val white: Int
     val radialGlow: Int
+    val slashStreak: Int
+    val smokePuff: Int
     val checkerGrid: Int
 
     init {
@@ -33,6 +35,8 @@ class TextureAtlas(context: Context) {
         stairs = uploadBitmap(createStairsBitmap(128), repeat = false, mipmap = true)
         white = uploadBitmap(createSolidBitmap(16, Color.WHITE), repeat = true, mipmap = false)
         radialGlow = uploadBitmap(createRadialGlowBitmap(128), repeat = false, mipmap = false)
+        slashStreak = uploadBitmap(createSlashStreakBitmap(128), repeat = false, mipmap = false)
+        smokePuff = uploadBitmap(createSmokePuffBitmap(96), repeat = false, mipmap = false)
         checkerGrid = uploadBitmap(createCheckerGridBitmap(128), repeat = true, mipmap = true)
     }
 
@@ -181,6 +185,60 @@ class TextureAtlas(context: Context) {
             )
         }
         c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+        return bmp
+    }
+
+    /**
+     * Feathered steel/air crescent smear: crisp outer leading edge (v=1), soft trailing fade (v=0),
+     * tapered smoothly at both arc ends (u=0..1).
+     */
+    private fun createSlashStreakBitmap(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        for (y in 0 until size) {
+            // y=0 is top (v=0 -> inner), y=size-1 is bottom (v=1 -> outer edge)
+            val v = y.toFloat() / (size - 1)
+            val edgeAlpha = when {
+                v > 0.88f -> (1f - v) / 0.12f
+                v > 0.72f -> 1f
+                else -> (v / 0.72f) * (v / 0.72f)
+            }
+            for (x in 0 until size) {
+                val u = x.toFloat() / (size - 1)
+                // Slight directional taper favoring the leading half of the arc
+                val tipFade = kotlin.math.sin(u * Math.PI).toFloat().coerceIn(0f, 1f)
+                val leadBias = (0.35f + 0.65f * u)
+                val a = (edgeAlpha * tipFade * leadBias * 255f).toInt().coerceIn(0, 255)
+                val lum = (205 + (v * 50f).toInt()).coerceIn(0, 255)
+                bmp.setPixel(x, y, Color.argb(a, lum, lum, lum))
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Irregular organic soft dust/smoke puff (never reads as a hard glowing sphere).
+     */
+    private fun createSmokePuffBitmap(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val rng = Random(1337)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        repeat(5) {
+            val ox = size * (0.38f + rng.nextFloat() * 0.24f)
+            val oy = size * (0.38f + rng.nextFloat() * 0.24f)
+            val rad = size * (0.28f + rng.nextFloat() * 0.18f)
+            p.shader = RadialGradient(
+                ox, oy, rad,
+                intArrayOf(
+                    Color.argb(125, 255, 255, 255),
+                    Color.argb(65, 240, 236, 230),
+                    Color.argb(0, 230, 224, 218)
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            c.drawCircle(ox, oy, rad, p)
+        }
         return bmp
     }
 
