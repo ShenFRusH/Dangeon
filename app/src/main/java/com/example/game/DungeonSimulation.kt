@@ -47,14 +47,14 @@ class DungeonSimulation(
     companion object {
         const val BAG_CAPACITY = 8
         const val BASE_MOVE_SPEED = 2.2f
-        const val MOVE_ACCEL = 5.0f
-        const val MOVE_DECEL = 5.0f
-        const val TURN_SPEED = 40.0f
-        const val JOYSTICK_DEADZONE = 0.20f
-        const val DASH_SPEED = 5.0f
-        const val DASH_DURATION = 0.15f
-        const val DASH_COOLDOWN = 1.25f
-        const val DASH_STAMINA_COST = 10f
+        const val MOVE_ACCEL = 10.0f
+        const val MOVE_DECEL = 9.0f
+        const val TURN_SPEED = 298.0f
+        const val JOYSTICK_DEADZONE = 0.11f
+        const val DASH_SPEED = 7.5f
+        const val DASH_DURATION = 0.17f
+        const val DASH_COOLDOWN = 1.19f
+        const val DASH_STAMINA_COST = 15f
         private const val INV_SQRT2 = 0.70710677f
         private const val WAR_CRY_COOLDOWN = 15.0f
         private const val WAR_CRY_DURATION = 4.0f
