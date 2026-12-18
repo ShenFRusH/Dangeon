@@ -10,14 +10,17 @@ import kotlin.math.sin
 
 /**
  * Joint angles (degrees) and root offsets for the articulated heavy-warrior rig.
- * Coordinate rules (RH: +Y up, +Z forward, +X weapon side, -X shield side):
+ * Coordinate rules (RH: +Y up, +Z forward, +X right/weapon side, -X left/shield side):
  * - Upward segments (torso, neck, head): +X leans FORWARD (+Z).
  * - Downward segments (thigh, calf, arm, cloak): -X swings FORWARD (+Z), +X swings BACK (-Z).
- * - Knee bend (calf backward): +X. Elbow bend (forearm forward/up): -X.
- * - Yaw (+Y): turns +Z toward +X (weapon side).
- * - Roll (+Z): lifts weapon arm (+X) outward; -Z lifts shield arm (-X) outward.
+ * - Knee bend (calf backward toward -Z): +X.
+ * - Elbow bend (forearm forward/up toward +Z): -X.
+ * - Ankle: +X tilts toes DOWN (plantarflexion), -X lifts toes UP (dorsiflexion).
+ * - Yaw (+Y): turns +Z toward +X (so left hip/shoulder advances forward).
+ * - Roll (+Z): lifts +X (right) side UP and drops -X (left) side DOWN.
  */
 class HeroPose {
+    var rootX = 0f
     var rootY = 0f
     var rootZ = 0f
     var pelvisYaw = 0f
@@ -72,7 +75,7 @@ class HeroPose {
     var extraSpinYaw = 0f
 
     fun resetToIdle() {
-        rootY = 0f; rootZ = 0f
+        rootX = 0f; rootY = 0f; rootZ = 0f
         pelvisYaw = 0f; pelvisRoll = 0f; pelvisPitch = 0f
         spineYaw = 0f; spinePitch = 0f; spineRoll = 0f; breathScale = 1f
         headYaw = 0f; headPitch = 0f
@@ -91,8 +94,14 @@ class HeroPose {
 }
 
 /**
- * Generates weighty, grounded animations tailored to a tall, heavy, broad-shouldered
- * warrior in plate armor carrying steel weapons.
+ * Biomechanically grounded animation generator for a heavy armored warrior.
+ * Key human-gait rules enforced:
+ * 1. Contralateral arm-leg swing (left leg forward pairs with right arm forward).
+ * 2. Correct swing vs stance knee phase (d/dθ sin θ = cos θ determines forward swing).
+ * 3. True inverted-pendulum CoM vertical curve (lowest at heel strike, highest at mid-stance).
+ * 4. Lateral hip shift and pelvic Trendelenburg tilt with spine counter-tilt.
+ * 5. Pelvis/ribcage counter-rotation (yaw) with head gaze stabilization.
+ * 6. Ground-aligned ankle compensation (heel strike -> flat mid-stance -> toe-off -> clearance).
  */
 class HeroAnimator {
     private val pose = HeroPose()
@@ -124,14 +133,12 @@ class HeroAnimator {
         val rawTurnRate = if (dt > 0.0005f) (yawDelta / dt).coerceIn(-12f, 12f) else 0f
         smoothedTurnRate += (rawTurnRate - smoothedTurnRate) * (10f * dt).coerceAtMost(1f)
 
-        // Trigger crisp hit recoil on upward spike of hitFlash
         if (h.hitFlash > lastHitFlash + 0.25f) {
             recoil = 1f
         }
         lastHitFlash = h.hitFlash
         recoil = (recoil - dt * 4.5f).coerceAtLeast(0f)
 
-        // Smooth blends
         val speedNorm = (h.currentSpeed / sim.stats.moveSpeed.coerceAtLeast(0.5f)).coerceIn(0f, 1.3f)
         val targetWalk = if (h.dashTimer <= 0f && h.currentSpeed > 0.2f) speedNorm.coerceAtMost(1f) else 0f
         walkBlend += (targetWalk - walkBlend) * (10f * dt).coerceAtMost(1f)
@@ -139,19 +146,19 @@ class HeroAnimator {
         val targetDash = if (h.dashTimer > 0f) 1f else 0f
         dashBlend += (targetDash - dashBlend) * (18f * dt).coerceAtMost(1f)
 
-        // 1. Base Heavy Warrior Idle Breathing (wide grounded stance, knees softly bent)
+        // 1. Heavy Warrior Idle Breathing (wide grounded stance, slight knee cushion)
         pose.resetToIdle()
-        val breath = sin(t * 2.1f) // slow deep breath (~0.33 Hz)
+        val breath = sin(t * 2.1f)
         val microShift = sin(t * 0.95f)
         pose.breathScale = 1f + breath * 0.024f
-        pose.rootY = -0.02f + breath * 0.012f
-        pose.pelvisYaw = -8f + microShift * 2.2f
+        pose.rootY = -0.02f + breath * 0.011f
+        pose.rootX = microShift * 0.012f
+        pose.pelvisYaw = -8f + microShift * 2.0f
         pose.spineYaw = 6f - microShift * 1.8f
-        pose.spinePitch = 4f - breath * 1.6f
+        pose.spinePitch = 4f - breath * 1.5f
         pose.headYaw = 2f
-        pose.headPitch = -2f + breath * 1.2f
+        pose.headPitch = -2f + breath * 1.1f
 
-        // Per-weapon natural ready carry angle
         when (wpn) {
             WeaponKind.HALBERD -> {
                 pose.rightArmPitch = -28f; pose.rightArmRoll = 16f; pose.rightElbowPitch = -58f
@@ -178,58 +185,101 @@ class HeroAnimator {
             pose.leftArmYaw = 18f
             pose.leftElbowPitch = -62f
         } else {
-            // Heavy open balance arm when carrying no shield (Executioner)
             pose.leftArmPitch = -10f + breath * 2f
             pose.leftArmRoll = -18f
             pose.leftArmYaw = 4f
             pose.leftElbowPitch = -34f
         }
 
-        // 2. Weighted Armored Walk Cycle (layered over idle via walkBlend)
+        // 2. Anatomically Correct Contralateral Human Walk Cycle
         if (walkBlend > 0.01f) {
             val w = walkBlend
-            val c = sin(h.walkCycle)
-            val s = cos(h.walkCycle)
-            val dbl = abs(c) // double-frequency grounded step drop
+            val c = sin(h.walkCycle) // +1 = Left heel strike (L forward, R back), -1 = Right heel strike
+            val s = cos(h.walkCycle) // +1 = Left swinging forward (R stance), -1 = Right swinging forward (L stance)
+            val dbl = abs(c)         // 1 at heel strike / double support, 0 at mid-stance
 
-            // Heavy vertical dip at each heel strike
-            pose.rootY += (0.045f * dbl - 0.042f) * w
-            pose.pelvisRoll += c * 4.5f * w
-            pose.pelvisYaw += c * 9.5f * w
-            pose.spineYaw -= c * 11.5f * w
-            pose.spineRoll -= c * 3.0f * w
-            pose.spinePitch += (8.5f + dbl * 2.5f) * w
-            pose.headPitch -= 6.5f * w
-            pose.headYaw += c * 2.5f * w
+            // Center of Mass: LOWEST at heel strike (dbl=1), HIGHEST at mid-stance (dbl=0)
+            pose.rootY = lerp(pose.rootY, (0.042f * (1f - dbl) - 0.052f), w)
+            // Lateral weight shift over supporting stance leg (s<0 => left stance => shift -X)
+            pose.rootX = lerp(pose.rootX, s * 0.026f, w)
 
-            // Left leg (opposite phase of right)
+            // Pelvis drops on unloaded swinging hip (+Z roll lifts +X right, drops -X left)
+            val walkPelvisRoll = s * 3.8f
+            // Left leg forward (c=+1) rotates left hip (-X) forward (+Z) => +Y yaw
+            val walkPelvisYaw = c * 8.5f
+            // Ribcage counter-rotates & counter-tilts opposite to pelvis
+            val walkSpineYaw = -c * 11.5f
+            val walkSpineRoll = -s * 3.2f
+            val walkSpinePitch = 8.0f + dbl * 2.4f
+
+            pose.pelvisRoll = lerp(pose.pelvisRoll, walkPelvisRoll, w)
+            pose.pelvisYaw = lerp(pose.pelvisYaw, walkPelvisYaw, w)
+            pose.spineYaw = lerp(pose.spineYaw, walkSpineYaw, w)
+            pose.spineRoll = lerp(pose.spineRoll, walkSpineRoll, w)
+            pose.spinePitch = lerp(pose.spinePitch, walkSpinePitch, w)
+            // Head stabilizes gaze forward downrange
+            pose.headYaw = lerp(pose.headYaw, -(walkPelvisYaw + walkSpineYaw) * 0.72f, w)
+            pose.headPitch = lerp(pose.headPitch, -6.5f - dbl * 1.4f, w)
+
+            // LEFT LEG: advances forward when s > 0 (d/dθ sinθ = cosθ > 0)
             val lSwing = c
-            val lLift = ((-s).coerceAtLeast(0f))
-            pose.leftThighPitch += (-lSwing * 32f - lLift * 8f) * w
-            pose.leftKneePitch += (8f + lLift * 36f + lSwing.coerceAtLeast(0f) * 10f) * w
-            pose.leftAnklePitch += (lSwing * 14f - lLift * 12f) * w
-
-            // Right leg
-            val rSwing = -c
-            val rLift = (s.coerceAtLeast(0f))
-            pose.rightThighPitch += (-rSwing * 32f - rLift * 8f) * w
-            pose.rightKneePitch += (8f + rLift * 36f + rSwing.coerceAtLeast(0f) * 10f) * w
-            pose.rightAnklePitch += (rSwing * 14f - rLift * 12f) * w
-
-            // Arms counterbalance with armored weight lag
-            val armSwing = c * 22f * w
-            if (hasShield) {
-                pose.leftArmPitch += (-8f - armSwing * 0.45f) * w
-                pose.leftElbowPitch -= 8f * w
-            } else {
-                pose.leftArmPitch += (-armSwing * 0.95f) * w
-                pose.leftElbowPitch -= (lLift * 10f) * w
+            val lForwardSwing = s.coerceAtLeast(0f)
+            val lLoading = (c * (-s)).coerceAtLeast(0f) // brief knee cushion just after heel strike
+            val lPushOff = ((-c).coerceAtLeast(0f) * (-s).coerceAtLeast(0f)) // heel lifts before toe-off
+            val lThigh = -lSwing * 30f - lForwardSwing * 6f
+            val lKnee = 6f + lForwardSwing * 44f + lLoading * 16f + lPushOff * 22f
+            // Ground-aligned ankle: heel-up at strike, flat at mid-stance, toe push-off, cleared on swing
+            val lAnkleTarget = when {
+                lForwardSwing > 0.1f -> -4f // clear stone cleanly
+                else -> -lSwing * 16f       // -16° dorsiflex at strike (c=+1), +16° push-off (c=-1)
             }
-            pose.rightArmPitch += (armSwing * 0.85f + 6f * w)
-            pose.rightElbowPitch -= (rLift * 8f + 6f) * w
+            val lAnkle = lAnkleTarget - (lThigh + lKnee) * 0.58f
+
+            pose.leftThighPitch = lerp(pose.leftThighPitch, lThigh, w)
+            pose.leftKneePitch = lerp(pose.leftKneePitch, lKnee, w)
+            pose.leftAnklePitch = lerp(pose.leftAnklePitch, lAnkle, w)
+
+            // RIGHT LEG: exact opposite phase (advances forward when s < 0)
+            val rSwing = -c
+            val rForwardSwing = (-s).coerceAtLeast(0f)
+            val rLoading = ((-c) * s).coerceAtLeast(0f)
+            val rPushOff = (c.coerceAtLeast(0f) * s.coerceAtLeast(0f))
+            val rThigh = -rSwing * 30f - rForwardSwing * 6f
+            val rKnee = 6f + rForwardSwing * 44f + rLoading * 16f + rPushOff * 22f
+            val rAnkleTarget = when {
+                rForwardSwing > 0.1f -> -4f
+                else -> -rSwing * 16f
+            }
+            val rAnkle = rAnkleTarget - (rThigh + rKnee) * 0.58f
+
+            pose.rightThighPitch = lerp(pose.rightThighPitch, rThigh, w)
+            pose.rightKneePitch = lerp(pose.rightKneePitch, rKnee, w)
+            pose.rightAnklePitch = lerp(pose.rightAnklePitch, rAnkle, w)
+
+            // CONTRALATERAL ARMS:
+            // c = +1 (LEFT leg forward)  => LEFT arm swings BACK (+pitch), RIGHT arm swings FORWARD (-pitch)
+            // c = -1 (RIGHT leg forward) => LEFT arm swings FORWARD (-pitch), RIGHT arm swings BACK (+pitch)
+            val leftFwdPhase = (-c).coerceAtLeast(0f)
+            val rightFwdPhase = c.coerceAtLeast(0f)
+
+            if (hasShield) {
+                // Shield arm braces across chest, modest natural counter-swing
+                pose.leftArmPitch += (c * 14f - 4f) * w
+                pose.leftArmYaw += c * 5f * w
+                pose.leftElbowPitch -= (6f + leftFwdPhase * 8f) * w
+            } else {
+                // Free balance arm (Executioner) swings fully in true opposition to left leg
+                pose.leftArmPitch += (c * 28f) * w
+                pose.leftElbowPitch -= (6f + leftFwdPhase * 18f) * w
+                pose.leftArmRoll -= (leftFwdPhase * 4f) * w
+            }
+            // Weapon arm swings in opposition to right leg (slightly damped for steel weight)
+            pose.rightArmPitch += (-c * 22f + 4f) * w
+            pose.rightElbowPitch -= (4f + rightFwdPhase * 14f) * w
+            pose.weaponPitch += (s * 5f) * w // subtle inertial blade lag
         }
 
-        // 3. Heavy 3-Hit Melee Combo (activeStep recovers the step that just started)
+        // 3. Heavy 3-Hit Melee Combo
         if (h.attackTimer > 0f && h.skillAnimTimer <= 0f) {
             val p = (1f - (h.attackTimer / h.attackDuration.coerceAtLeast(0.05f))).coerceIn(0f, 1f)
             val activeStep = (h.comboStep + 2) % 3
@@ -253,7 +303,7 @@ class HeroAnimator {
             }
         }
 
-        // 5. War Cry Defiant Roar (first 0.55s of active timer)
+        // 5. War Cry Defiant Roar
         val cryElapsed = (sim.tuning.warCryDurationSec - h.cryActiveTimer)
         if (h.cryActiveTimer > 0f && cryElapsed in 0f..0.55f) {
             val env = sin((cryElapsed / 0.55f) * PI.toFloat())
@@ -266,40 +316,49 @@ class HeroAnimator {
             pose.breathScale += 0.06f * env
         }
 
-        // 6. Directional Dash (forward shoulder charge OR standing backward evade step)
+        // 6. Directional Dash (forward charge OR standing backward evade step)
         if (dashBlend > 0.01f) {
             val d = dashBlend
             val forwardDot = sin(h.yaw) * h.dashDirX + cos(h.yaw) * h.dashDirZ
             val isBackDash = forwardDot < -0.2f
             if (isBackDash) {
-                // Standing back-dash: athletic defensive hop backward keeping guard raised
                 pose.rootY -= 0.06f * d
                 pose.spinePitch += 12f * d
                 pose.headPitch -= 10f * d
                 pose.leftThighPitch += 18f * d
                 pose.leftKneePitch += 32f * d
+                pose.leftAnklePitch -= 28f * d
                 pose.rightThighPitch -= 28f * d
                 pose.rightKneePitch += 36f * d
-                pose.leftArmPitch -= 32f * d
+                pose.rightAnklePitch -= 12f * d
+                pose.leftArmPitch -= 30f * d
                 pose.leftElbowPitch -= 22f * d
-                pose.rightArmPitch -= 14f * d
+                pose.rightArmPitch += 12f * d
                 pose.rightElbowPitch -= 16f * d
                 pose.shieldPushZ += 0.14f * d
             } else {
-                // Walking forward dash: low aggressive armored shoulder-charge
+                // Forward armored shoulder charge: opposite arm/leg counterbalance
                 pose.rootY -= 0.14f * d
                 pose.pelvisPitch += 14f * d
                 pose.spinePitch += 30f * d
                 pose.headPitch -= 26f * d
                 pose.leftThighPitch -= 42f * d
                 pose.leftKneePitch += 56f * d
+                pose.leftAnklePitch -= 14f * d
                 pose.rightThighPitch += 28f * d
                 pose.rightKneePitch += 32f * d
-                pose.rightArmPitch += 36f * d
-                pose.rightElbowPitch -= 28f * d
-                pose.leftArmPitch -= 24f * d
-                pose.leftArmRoll -= 8f * d
-                pose.shieldPushZ += 0.18f * d
+                pose.rightAnklePitch -= 36f * d
+                if (hasShield) {
+                    pose.leftArmPitch -= 28f * d
+                    pose.leftArmRoll -= 8f * d
+                    pose.rightArmPitch += 36f * d
+                    pose.shieldPushZ += 0.18f * d
+                } else {
+                    // Unshielded charge keeps right (weapon) arm trailing and left arm driving opposite right leg
+                    pose.rightArmPitch += 34f * d
+                    pose.rightElbowPitch -= 28f * d
+                    pose.leftArmPitch += 18f * d
+                }
             }
         }
 
@@ -313,7 +372,7 @@ class HeroAnimator {
             pose.leftArmPitch -= 10f * k
         }
 
-        // 8. Secondary Cloak Physics (damped spring reacting to speed, dash & turn spin)
+        // 8. Secondary Cloak Physics
         val forwardDashFactor = if (h.dashTimer > 0f) {
             val forwardDot = sin(h.yaw) * h.dashDirX + cos(h.yaw) * h.dashDirZ
             if (forwardDot >= -0.2f) 58f else -24f
@@ -339,7 +398,7 @@ class HeroAnimator {
     private fun applyComboAnimation(step: Int, p: Float, heavy: Float, hasShield: Boolean) {
         when (step) {
             0 -> {
-                // Step 1: Heavy Right-to-Left horizontal cleave (0..30 windup, 30..54 slash, 54..100 follow)
+                // Step 1: Heavy Right-to-Left horizontal cleave (left leg plants forward to receive torque)
                 if (p < 0.30f) {
                     val k = easeInOut(p / 0.30f)
                     pose.pelvisYaw += 18f * k
@@ -351,8 +410,11 @@ class HeroAnimator {
                     pose.rightElbowPitch = lerp(-44f, -34f, k)
                     pose.rightThighPitch += 14f * k
                     pose.rightKneePitch += 18f * k
+                    pose.rightAnklePitch -= 18f * k
                     pose.leftThighPitch -= 12f * k
-                    if (hasShield) pose.leftArmYaw += 18f * k
+                    pose.leftKneePitch += 16f * k
+                    pose.leftAnklePitch -= 4f * k
+                    if (hasShield) pose.leftArmYaw += 18f * k else pose.leftArmPitch -= 18f * k
                 } else if (p < 0.54f) {
                     val k = easeOutCubic((p - 0.30f) / 0.24f)
                     pose.rootY -= 0.06f * k
@@ -367,7 +429,10 @@ class HeroAnimator {
                     pose.weaponPitch = lerp(0f, 88f, k)
                     pose.leftThighPitch -= 18f * k
                     pose.leftKneePitch += 24f * k
+                    pose.leftAnklePitch -= 6f * k
                     pose.rightThighPitch += 10f * k
+                    pose.rightAnklePitch -= 12f * k
+                    if (!hasShield) pose.leftArmPitch += 22f * k // counterbalance pull
                 } else {
                     val k = easeInOut((p - 0.54f) / 0.46f)
                     pose.rootY -= 0.06f * (1f - k)
@@ -383,7 +448,7 @@ class HeroAnimator {
                 }
             }
             1 -> {
-                // Step 2: Cross-body Backhand slash (Left -> Right)
+                // Step 2: Cross-body Backhand slash (Left -> Right, driving off right foot)
                 if (p < 0.28f) {
                     val k = easeInOut(p / 0.28f)
                     pose.pelvisYaw -= 20f * k
@@ -409,6 +474,8 @@ class HeroAnimator {
                     pose.weaponPitch = lerp(0f, 92f, k)
                     pose.rightThighPitch -= 20f * k
                     pose.rightKneePitch += 24f * k
+                    pose.rightAnklePitch -= 4f * k
+                    if (!hasShield) pose.leftArmPitch -= 16f * k
                 } else {
                     val k = easeInOut((p - 0.52f) / 0.48f)
                     pose.rootY -= 0.05f * (1f - k)
@@ -424,7 +491,7 @@ class HeroAnimator {
                 }
             }
             else -> {
-                // Step 3: Heavy Overhead Finisher (0.85s: dramatic windup -> brutal slam -> heavy settle)
+                // Step 3: Heavy Overhead Finisher (0.85s: dramatic coil -> brutal slam -> settle)
                 if (p < 0.38f) {
                     val k = easeInOut(p / 0.38f)
                     pose.rootY += 0.04f * k
@@ -439,8 +506,10 @@ class HeroAnimator {
                     pose.leftElbowPitch = lerp(-52f, -48f, k)
                     pose.rightThighPitch += 16f * k
                     pose.rightKneePitch += 20f * k
+                    pose.rightAnklePitch -= 20f * k
                     pose.leftThighPitch -= 16f * k
                     pose.leftKneePitch += 22f * k
+                    pose.leftAnklePitch -= 6f * k
                 } else if (p < 0.56f) {
                     val k = easeOutCubic((p - 0.38f) / 0.18f)
                     pose.rootY = lerp(0.04f, -0.17f, k)
@@ -455,8 +524,10 @@ class HeroAnimator {
                     pose.leftArmPitch = lerp(-96f, -32f, k)
                     pose.leftThighPitch = lerp(-16f, -38f, k)
                     pose.leftKneePitch = lerp(22f, 52f, k)
+                    pose.leftAnklePitch = lerp(-6f, -16f, k)
                     pose.rightThighPitch = lerp(16f, 28f, k)
                     pose.rightKneePitch = lerp(20f, 32f, k)
+                    pose.rightAnklePitch = lerp(-20f, -38f, k)
                 } else {
                     val k = easeInOut((p - 0.56f) / 0.44f)
                     pose.rootY = lerp(-0.17f, 0f, k)
@@ -471,8 +542,10 @@ class HeroAnimator {
                     pose.leftArmPitch = lerp(-32f, -24f, k)
                     pose.leftThighPitch = lerp(-38f, -4f, k)
                     pose.leftKneePitch = lerp(52f, 10f, k)
+                    pose.leftAnklePitch = lerp(-16f, -6f, k)
                     pose.rightThighPitch = lerp(28f, 4f, k)
                     pose.rightKneePitch = lerp(32f, 10f, k)
+                    pose.rightAnklePitch = lerp(-38f, -14f, k)
                 }
             }
         }
@@ -492,7 +565,9 @@ class HeroAnimator {
         pose.rightArmPitch += 26f * k
         pose.leftThighPitch -= 32f * k
         pose.leftKneePitch += 42f * k
+        pose.leftAnklePitch -= 10f * k
         pose.rightThighPitch += 22f * k
+        pose.rightAnklePitch -= 26f * k
     }
 
     private fun applyWhirlwind(p: Float) {

@@ -51,6 +51,7 @@ class IsometricGLRenderer(
     private lateinit var slashArc: GlMesh
     private lateinit var fullRing: GlMesh
     private lateinit var heroMeshes: HeroMeshSet
+    private lateinit var heroTextures: HeroTextures
     private lateinit var heroRenderer: HeroRenderer
     private val heroAnimator = HeroAnimator()
 
@@ -99,7 +100,8 @@ class IsometricGLRenderer(
         slashArc = MeshBuilder.buildSlashArc(16, 0.42f, 1.0f, 130f)
         fullRing = MeshBuilder.buildSlashArc(28, 0.72f, 1.0f, 360f)
         heroMeshes = HeroMeshSet.build()
-        heroRenderer = HeroRenderer(heroMeshes)
+        heroTextures = HeroTextures()
+        heroRenderer = HeroRenderer(heroMeshes, heroTextures)
 
         builtGenerationId = -1L
         dungeonMeshes = null
