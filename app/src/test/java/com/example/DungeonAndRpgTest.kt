@@ -130,9 +130,9 @@ class DungeonAndRpgTest {
         val cfg = DevTuningConfig.DEFAULT.copy(
             fixedStickSpeed = true,
             moveSpeed = 4.15f,
-            moveAccel = 14.0f,
-            moveDecel = 10.0f,
-            joystickDeadzone = 0.10f
+            moveAccelUnits = 20,
+            moveDecelUnits = 20,
+            joystickDeadzoneUnits = 20
         )
         sim.updateTuning(cfg)
         sim.startSandbox()
@@ -169,29 +169,30 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun devTuningSanitizesAndAppliesMultipliers() {
+    fun devTuningSanitizesAndAppliesUnits() {
         val dirty = DevTuningConfig.DEFAULT.copy(
             moveSpeed = Float.NaN,
-            moveAccel = 999f,
-            moveDecel = -5f,
+            moveAccelUnits = 999,
+            moveDecelUnits = -5,
             heroRadius = 2.0f,
-            cameraZoom = Float.POSITIVE_INFINITY,
-            enemyHpMult = 0.01f
+            cameraZoomUnits = 200,
+            enemyHpUnits = 0
         )
         val clean = dirty.sanitized()
         assertEquals(DevTuningConfig.DEFAULT.moveSpeed, clean.moveSpeed, 0.001f)
-        assertEquals(40.0f, clean.moveAccel, 0.001f)
-        assertEquals(1.0f, clean.moveDecel, 0.001f)
+        assertEquals(60, clean.moveAccelUnits)
+        assertEquals(1, clean.moveDecelUnits)
         assertEquals(0.48f, clean.heroRadius, 0.001f)
-        assertEquals(DevTuningConfig.DEFAULT.cameraZoom, clean.cameraZoom, 0.001f)
-        assertTrue(clean.enemyHpMult >= 0.1f)
+        assertEquals(40, clean.cameraZoomUnits)
+        assertEquals(2, clean.enemyHpUnits)
+        assertEquals(20, DevTuningConfig.DEFAULT.heroHpUnits)
 
-        val edited = DevTuningConfig.DEFAULT.copy(moveSpeed = 6.0f, heroHpMult = 2.0f)
+        val edited = DevTuningConfig.DEFAULT.copy(moveSpeed = 6.0f, heroHpUnits = 40)
         assertEquals(2, edited.diffCount())
         assertEquals(1, edited.diffCount(DevTuningCategory.MOVEMENT))
         val resetMove = edited.resetCategory(DevTuningCategory.MOVEMENT)
         assertEquals(DevTuningConfig.DEFAULT.moveSpeed, resetMove.moveSpeed, 0.001f)
-        assertEquals(2.0f, resetMove.heroHpMult, 0.001f)
+        assertEquals(40, resetMove.heroHpUnits)
         assertEquals(1, resetMove.diffCount())
 
         val origin = HeroOrigin.MAN_AT_ARMS

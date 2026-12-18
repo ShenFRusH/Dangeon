@@ -165,7 +165,7 @@ fun SandboxScreen(
             VirtualThumbstick(
                 onMove = onMove,
                 baseSize = if (isCompact) 132.dp else 148.dp,
-                deadzoneFraction = tuning.joystickDeadzone,
+                deadzoneFraction = tuning.joystickDeadzoneFraction,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 6.dp, bottom = 10.dp)

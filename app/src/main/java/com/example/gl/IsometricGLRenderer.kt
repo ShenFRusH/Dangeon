@@ -154,17 +154,17 @@ class IsometricGLRenderer(
                 camZ = hero.z
                 camInitialized = true
             } else {
-                val smooth = (1f - kotlin.math.exp(-cfg.cameraSmooth * dt))
+                val smooth = (1f - kotlin.math.exp(-cfg.cameraSmoothRate * dt))
                 camX += (hero.x - camX) * smooth
                 camZ += (hero.z - camZ) * smooth
             }
 
-            val shake = if (greyboxMode) 0f else simulation.shakeIntensity * cfg.cameraShakeMult
+            val shake = if (greyboxMode) 0f else simulation.shakeIntensity * cfg.cameraShakeFactor
             val shakeX = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.4f else 0f
             val shakeY = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.3f else 0f
 
             val baseZoom = if (aspect < 0.85f) 1.28f else 1.0f
-            val zoom = baseZoom * cfg.cameraZoom
+            val zoom = baseZoom * cfg.cameraZoomFactor
             val camEyeX = camX + cfg.cameraDistOffset * zoom + shakeX
             val camEyeY = cfg.cameraHeight * zoom + shakeY
             val camEyeZ = camZ + cfg.cameraDistOffset * zoom

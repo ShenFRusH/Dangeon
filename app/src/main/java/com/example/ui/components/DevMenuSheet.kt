@@ -430,76 +430,77 @@ private fun CategoryControls(
     onUpdate: (DevTuningConfig) -> Unit
 ) {
     val d = DevTuningConfig.DEFAULT
+    val u = DevTuningConfig.UNIT_LABEL
     when (category) {
         DevTuningCategory.MOVEMENT -> {
             BoolRow("Фикс. скорость джойстика", "Любое отклонение задаёт полную скорость с разгоном и инерцией", c.fixedStickSpeed, d.fixedStickSpeed, "fixed_stick") { onUpdate(c.copy(fixedStickSpeed = it)) }
             FloatRow("Скорость бега", c.moveSpeed, d.moveSpeed, 1.5f..10.0f, 0.05f, "кл/с", "move_speed") { onUpdate(c.copy(moveSpeed = it)) }
-            FloatRow("Разгон", c.moveAccel, d.moveAccel, 1.0f..40.0f, 0.5f, "", "move_accel") { onUpdate(c.copy(moveAccel = it)) }
-            FloatRow("Торможение (инерция)", c.moveDecel, d.moveDecel, 1.0f..40.0f, 0.5f, "", "move_decel", "Меньше — длиннее скольжение") { onUpdate(c.copy(moveDecel = it)) }
-            FloatRow("Скорость поворота", c.turnSpeed, d.turnSpeed, 2.0f..40.0f, 0.5f, "", "turn_speed") { onUpdate(c.copy(turnSpeed = it)) }
-            FloatRow("Мёртвая зона джойстика", c.joystickDeadzone, d.joystickDeadzone, 0.02f..0.45f, 0.01f, "", "deadzone") { onUpdate(c.copy(joystickDeadzone = it)) }
+            IntRow("Разгон", c.moveAccelUnits, d.moveAccelUnits, 1..60, 1, u, "move_accel") { onUpdate(c.copy(moveAccelUnits = it)) }
+            IntRow("Торможение (инерция)", c.moveDecelUnits, d.moveDecelUnits, 1..80, 1, u, "move_decel", "Меньше — длиннее скольжение") { onUpdate(c.copy(moveDecelUnits = it)) }
+            IntRow("Скорость поворота", c.turnSpeedUnits, d.turnSpeedUnits, 2..50, 1, u, "turn_speed") { onUpdate(c.copy(turnSpeedUnits = it)) }
+            IntRow("Мёртвая зона джойстика", c.joystickDeadzoneUnits, d.joystickDeadzoneUnits, 4..90, 1, u, "deadzone") { onUpdate(c.copy(joystickDeadzoneUnits = it)) }
             FloatRow("Скорость рывка", c.dashSpeed, d.dashSpeed, 4.0f..24.0f, 0.2f, "кл/с", "dash_speed") { onUpdate(c.copy(dashSpeed = it)) }
             FloatRow("Длительность рывка", c.dashDuration, d.dashDuration, 0.08f..0.60f, 0.01f, "с", "dash_dur") { onUpdate(c.copy(dashDuration = it)) }
             FloatRow("Откат рывка", c.dashCooldown, d.dashCooldown, 0.05f..3.0f, 0.05f, "с", "dash_cd") { onUpdate(c.copy(dashCooldown = it)) }
-            FloatRow("Цена рывка (вын.)", c.dashStaminaCost, d.dashStaminaCost, 0f..80f, 1f, "", "dash_cost") { onUpdate(c.copy(dashStaminaCost = it)) }
+            FloatRow("Цена рывка", c.dashStaminaCost, d.dashStaminaCost, 0f..80f, 1f, "ед.", "dash_cost") { onUpdate(c.copy(dashStaminaCost = it)) }
             IntRow("Буфер нажатия", c.inputBufferMs, d.inputBufferMs, 40..400, 10, "мс", "input_buf") { onUpdate(c.copy(inputBufferMs = it)) }
             FloatRow("Радиус коллизии героя", c.heroRadius, d.heroRadius, 0.18f..0.48f, 0.01f, "кл.", "hero_radius") { onUpdate(c.copy(heroRadius = it)) }
         }
         DevTuningCategory.CAMERA -> {
-            FloatRow("Зум (удаление)", c.cameraZoom, d.cameraZoom, 0.55f..2.0f, 0.05f, "×", "cam_zoom") { onUpdate(c.copy(cameraZoom = it)) }
-            FloatRow("Гориз. смещение", c.cameraDistOffset, d.cameraDistOffset, 4.0f..18.0f, 0.2f, "", "cam_dist") { onUpdate(c.copy(cameraDistOffset = it)) }
-            FloatRow("Высота камеры", c.cameraHeight, d.cameraHeight, 4.0f..22.0f, 0.2f, "", "cam_height") { onUpdate(c.copy(cameraHeight = it)) }
-            FloatRow("Плавность следования", c.cameraSmooth, d.cameraSmooth, 1.0f..25.0f, 0.5f, "", "cam_smooth") { onUpdate(c.copy(cameraSmooth = it)) }
+            IntRow("Отдаление камеры", c.cameraZoomUnits, d.cameraZoomUnits, 11..40, 1, u, "cam_zoom") { onUpdate(c.copy(cameraZoomUnits = it)) }
+            FloatRow("Гориз. смещение", c.cameraDistOffset, d.cameraDistOffset, 4.0f..18.0f, 0.2f, "кл.", "cam_dist") { onUpdate(c.copy(cameraDistOffset = it)) }
+            FloatRow("Высота камеры", c.cameraHeight, d.cameraHeight, 4.0f..22.0f, 0.2f, "кл.", "cam_height") { onUpdate(c.copy(cameraHeight = it)) }
+            IntRow("Плавность следования", c.cameraSmoothUnits, d.cameraSmoothUnits, 2..66, 1, u, "cam_smooth") { onUpdate(c.copy(cameraSmoothUnits = it)) }
             FloatRow("FOV (портрет)", c.cameraFovPortrait, d.cameraFovPortrait, 24f..72f, 1f, "°", "cam_fov_p") { onUpdate(c.copy(cameraFovPortrait = it)) }
             FloatRow("FOV (альбом)", c.cameraFovLandscape, d.cameraFovLandscape, 20f..65f, 1f, "°", "cam_fov_l") { onUpdate(c.copy(cameraFovLandscape = it)) }
-            FloatRow("Сила тряски", c.cameraShakeMult, d.cameraShakeMult, 0.0f..2.5f, 0.1f, "×", "cam_shake") { onUpdate(c.copy(cameraShakeMult = it)) }
+            IntRow("Сила тряски", c.cameraShakeUnits, d.cameraShakeUnits, 0..50, 1, u, "cam_shake") { onUpdate(c.copy(cameraShakeUnits = it)) }
         }
         DevTuningCategory.HERO -> {
             BoolRow("Неуязвимость (тест)", "Герой не получает урон в забеге", c.godMode, d.godMode, "god_mode") { onUpdate(c.copy(godMode = it)) }
-            FloatRow("Множитель ОЗ", c.heroHpMult, d.heroHpMult, 0.2f..5.0f, 0.1f, "×", "hero_hp") { onUpdate(c.copy(heroHpMult = it)) }
-            FloatRow("Множитель выносливости", c.heroStaminaMult, d.heroStaminaMult, 0.2f..5.0f, 0.1f, "×", "hero_stam") { onUpdate(c.copy(heroStaminaMult = it)) }
-            FloatRow("Реген выносливости", c.heroStaminaRegenMult, d.heroStaminaRegenMult, 0.2f..5.0f, 0.1f, "×", "hero_regen") { onUpdate(c.copy(heroStaminaRegenMult = it)) }
-            FloatRow("Множитель урона", c.heroDamageMult, d.heroDamageMult, 0.2f..5.0f, 0.1f, "×", "hero_dmg") { onUpdate(c.copy(heroDamageMult = it)) }
-            FloatRow("Множитель брони", c.heroArmorMult, d.heroArmorMult, 0.0f..5.0f, 0.1f, "×", "hero_armor") { onUpdate(c.copy(heroArmorMult = it)) }
-            FloatRow("Скорость атаки", c.heroAttackSpeedMult, d.heroAttackSpeedMult, 0.4f..3.0f, 0.05f, "×", "hero_aspd") { onUpdate(c.copy(heroAttackSpeedMult = it)) }
+            IntRow("Здоровье героя (ОЗ)", c.heroHpUnits, d.heroHpUnits, 4..100, 1, u, "hero_hp") { onUpdate(c.copy(heroHpUnits = it)) }
+            IntRow("Запас выносливости", c.heroStaminaUnits, d.heroStaminaUnits, 4..100, 1, u, "hero_stam") { onUpdate(c.copy(heroStaminaUnits = it)) }
+            IntRow("Реген выносливости", c.heroStaminaRegenUnits, d.heroStaminaRegenUnits, 4..100, 1, u, "hero_regen") { onUpdate(c.copy(heroStaminaRegenUnits = it)) }
+            IntRow("Урон героя", c.heroDamageUnits, d.heroDamageUnits, 4..100, 1, u, "hero_dmg") { onUpdate(c.copy(heroDamageUnits = it)) }
+            IntRow("Броня героя", c.heroArmorUnits, d.heroArmorUnits, 0..100, 1, u, "hero_armor") { onUpdate(c.copy(heroArmorUnits = it)) }
+            IntRow("Скорость атаки", c.heroAttackSpeedUnits, d.heroAttackSpeedUnits, 8..60, 1, u, "hero_aspd") { onUpdate(c.copy(heroAttackSpeedUnits = it)) }
             FloatRow("Бонус шанса крита", c.heroCritChanceBonus, d.heroCritChanceBonus, -20f..100f, 1f, "%", "hero_crit") { onUpdate(c.copy(heroCritChanceBonus = it)) }
-            FloatRow("Базовый крит. урон", c.heroCritMult, d.heroCritMult, 1.0f..4.0f, 0.05f, "×", "hero_cmult") { onUpdate(c.copy(heroCritMult = it)) }
-            FloatRow("Лечение фляги", c.flaskHealMult, d.flaskHealMult, 0.2f..3.0f, 0.1f, "×", "flask_heal") { onUpdate(c.copy(flaskHealMult = it)) }
-            IntRow("Доп. заряды фляги", c.extraFlasks, d.extraFlasks, -2..10, 1, "", "extra_flask") { onUpdate(c.copy(extraFlasks = it)) }
+            IntRow("Сила крита", c.heroCritDamageUnits, d.heroCritDamageUnits, 12..50, 1, u, "hero_cmult") { onUpdate(c.copy(heroCritDamageUnits = it)) }
+            IntRow("Лечение фляги", c.flaskHealUnits, d.flaskHealUnits, 4..60, 1, u, "flask_heal") { onUpdate(c.copy(flaskHealUnits = it)) }
+            IntRow("Доп. заряды фляги", c.extraFlasks, d.extraFlasks, -2..10, 1, "шт.", "extra_flask") { onUpdate(c.copy(extraFlasks = it)) }
         }
         DevTuningCategory.COMBAT -> {
-            FloatRow("Дальность удара", c.meleeRangeMult, d.meleeRangeMult, 0.5f..2.5f, 0.05f, "×", "c_range") { onUpdate(c.copy(meleeRangeMult = it)) }
-            FloatRow("Шаг вперёд при ударе", c.meleeLungeMult, d.meleeLungeMult, 0.0f..2.5f, 0.1f, "×", "c_lunge") { onUpdate(c.copy(meleeLungeMult = it)) }
-            FloatRow("Отдача (отбрасывание)", c.knockbackMult, d.knockbackMult, 0.0f..3.0f, 0.1f, "×", "c_kb") { onUpdate(c.copy(knockbackMult = it)) }
-            FloatRow("Пауза при ударе", c.hitStopMult, d.hitStopMult, 0.0f..3.0f, 0.1f, "×", "c_hitstop") { onUpdate(c.copy(hitStopMult = it)) }
+            IntRow("Дальность удара", c.meleeRangeUnits, d.meleeRangeUnits, 10..50, 1, u, "c_range") { onUpdate(c.copy(meleeRangeUnits = it)) }
+            IntRow("Шаг вперёд при ударе", c.meleeLungeUnits, d.meleeLungeUnits, 0..50, 1, u, "c_lunge") { onUpdate(c.copy(meleeLungeUnits = it)) }
+            IntRow("Отдача (отбрасывание)", c.knockbackUnits, d.knockbackUnits, 0..60, 1, u, "c_kb") { onUpdate(c.copy(knockbackUnits = it)) }
+            IntRow("Пауза при ударе", c.hitStopUnits, d.hitStopUnits, 0..60, 1, u, "c_hitstop") { onUpdate(c.copy(hitStopUnits = it)) }
             FloatRow("Окно сброса комбо", c.comboResetSec, d.comboResetSec, 0.3f..2.5f, 0.05f, "с", "c_combo") { onUpdate(c.copy(comboResetSec = it)) }
-            FloatRow("Скорость при ударе", c.attackMoveSlow, d.attackMoveSlow, 0.0f..1.0f, 0.02f, "×", "c_slow") { onUpdate(c.copy(attackMoveSlow = it)) }
-            FloatRow("Множитель откатов", c.cooldownMult, d.cooldownMult, 0.1f..3.0f, 0.05f, "×", "c_cd") { onUpdate(c.copy(cooldownMult = it)) }
+            IntRow("Подвижность при ударе", c.attackMoveSpeedUnits, d.attackMoveSpeedUnits, 0..48, 1, u, "c_slow") { onUpdate(c.copy(attackMoveSpeedUnits = it)) }
+            IntRow("Откаты умений", c.cooldownUnits, d.cooldownUnits, 2..60, 1, u, "c_cd") { onUpdate(c.copy(cooldownUnits = it)) }
             FloatRow("Неуязвимость рывка (+)", c.dashInvulnBonusSec, d.dashInvulnBonusSec, 0.0f..0.5f, 0.01f, "с", "c_iframe") { onUpdate(c.copy(dashInvulnBonusSec = it)) }
         }
         DevTuningCategory.ENEMIES -> {
-            FloatRow("ОЗ врагов", c.enemyHpMult, d.enemyHpMult, 0.1f..5.0f, 0.1f, "×", "e_hp") { onUpdate(c.copy(enemyHpMult = it)) }
-            FloatRow("Урон врагов", c.enemyDamageMult, d.enemyDamageMult, 0.1f..5.0f, 0.1f, "×", "e_dmg") { onUpdate(c.copy(enemyDamageMult = it)) }
-            FloatRow("Скорость врагов", c.enemySpeedMult, d.enemySpeedMult, 0.2f..3.0f, 0.05f, "×", "e_spd") { onUpdate(c.copy(enemySpeedMult = it)) }
-            FloatRow("Дальность агра", c.enemyAggroMult, d.enemyAggroMult, 0.2f..2.5f, 0.1f, "×", "e_aggro") { onUpdate(c.copy(enemyAggroMult = it)) }
-            FloatRow("Время замаха", c.enemyWindupMult, d.enemyWindupMult, 0.3f..3.0f, 0.05f, "×", "e_windup") { onUpdate(c.copy(enemyWindupMult = it)) }
-            FloatRow("Пауза между атаками", c.enemyCooldownMult, d.enemyCooldownMult, 0.3f..3.0f, 0.05f, "×", "e_cd") { onUpdate(c.copy(enemyCooldownMult = it)) }
-            FloatRow("Кол-во врагов (спавн)", c.enemySpawnMult, d.enemySpawnMult, 0.0f..3.0f, 0.1f, "×", "e_spawn", "Применится на следующем этаже") { onUpdate(c.copy(enemySpawnMult = it)) }
+            IntRow("ОЗ врагов", c.enemyHpUnits, d.enemyHpUnits, 2..100, 1, u, "e_hp") { onUpdate(c.copy(enemyHpUnits = it)) }
+            IntRow("Урон врагов", c.enemyDamageUnits, d.enemyDamageUnits, 2..100, 1, u, "e_dmg") { onUpdate(c.copy(enemyDamageUnits = it)) }
+            IntRow("Скорость врагов", c.enemySpeedUnits, d.enemySpeedUnits, 4..60, 1, u, "e_spd") { onUpdate(c.copy(enemySpeedUnits = it)) }
+            IntRow("Дальность агра", c.enemyAggroUnits, d.enemyAggroUnits, 4..50, 1, u, "e_aggro") { onUpdate(c.copy(enemyAggroUnits = it)) }
+            IntRow("Время замаха", c.enemyWindupUnits, d.enemyWindupUnits, 6..60, 1, u, "e_windup") { onUpdate(c.copy(enemyWindupUnits = it)) }
+            IntRow("Пауза между атаками", c.enemyCooldownUnits, d.enemyCooldownUnits, 6..60, 1, u, "e_cd") { onUpdate(c.copy(enemyCooldownUnits = it)) }
+            IntRow("Кол-во врагов (спавн)", c.enemySpawnUnits, d.enemySpawnUnits, 0..60, 1, u, "e_spawn", "Применится на следующем этаже") { onUpdate(c.copy(enemySpawnUnits = it)) }
         }
         DevTuningCategory.ITEMS -> {
-            FloatRow("Шанс выпадения", c.itemDropChanceMult, d.itemDropChanceMult, 0.0f..4.0f, 0.1f, "×", "i_drop") { onUpdate(c.copy(itemDropChanceMult = it)) }
-            FloatRow("Бонус качества", c.itemQualityBonus, d.itemQualityBonus, -0.5f..1.5f, 0.05f, "", "i_qual") { onUpdate(c.copy(itemQualityBonus = it)) }
-            FloatRow("Сила статов предметов", c.itemStatMult, d.itemStatMult, 0.2f..4.0f, 0.1f, "×", "i_stat", "Для новых найденных вещей") { onUpdate(c.copy(itemStatMult = it)) }
-            FloatRow("Золото", c.goldMult, d.goldMult, 0.0f..5.0f, 0.1f, "×", "i_gold") { onUpdate(c.copy(goldMult = it)) }
-            FloatRow("Железная руда", c.ironMult, d.ironMult, 0.0f..5.0f, 0.1f, "×", "i_iron") { onUpdate(c.copy(ironMult = it)) }
-            FloatRow("Опыт", c.xpMult, d.xpMult, 0.1f..5.0f, 0.1f, "×", "i_xp") { onUpdate(c.copy(xpMult = it)) }
+            IntRow("Шанс выпадения", c.itemDropChanceUnits, d.itemDropChanceUnits, 0..80, 1, u, "i_drop") { onUpdate(c.copy(itemDropChanceUnits = it)) }
+            IntRow("Качество предметов", c.itemQualityUnits, d.itemQualityUnits, 0..80, 1, u, "i_qual") { onUpdate(c.copy(itemQualityUnits = it)) }
+            IntRow("Сила статов предметов", c.itemStatUnits, d.itemStatUnits, 4..80, 1, u, "i_stat", "Для новых найденных вещей") { onUpdate(c.copy(itemStatUnits = it)) }
+            IntRow("Золото", c.goldUnits, d.goldUnits, 0..100, 1, u, "i_gold") { onUpdate(c.copy(goldUnits = it)) }
+            IntRow("Железная руда", c.ironUnits, d.ironUnits, 0..100, 1, u, "i_iron") { onUpdate(c.copy(ironUnits = it)) }
+            IntRow("Опыт", c.xpUnits, d.xpUnits, 2..100, 1, u, "i_xp") { onUpdate(c.copy(xpUnits = it)) }
             FloatRow("Магнит лута", c.lootMagnetRadius, d.lootMagnetRadius, 0.5f..8.0f, 0.1f, "кл.", "i_mag") { onUpdate(c.copy(lootMagnetRadius = it)) }
         }
         DevTuningCategory.DUNGEON -> {
-            IntRow("Сдвиг числа комнат", c.roomCountDelta, d.roomCountDelta, -4..6, 1, "", "d_rooms") { onUpdate(c.copy(roomCountDelta = it)) }
+            IntRow("Сдвиг числа комнат", c.roomCountDelta, d.roomCountDelta, -4..6, 1, "комн.", "d_rooms") { onUpdate(c.copy(roomCountDelta = it)) }
             IntRow("Полуширина коридора", c.corridorHalfWidth, d.corridorHalfWidth, 1..2, 1, "кл.", "d_corr", "1 = 3 кл., 2 = 5 кл.") { onUpdate(c.copy(corridorHalfWidth = it)) }
             FloatRow("Радиус обзора (туман)", c.fogRevealRadius, d.fogRevealRadius, 3.0f..18.0f, 0.2f, "кл.", "d_fog", "Применяется сразу") { onUpdate(c.copy(fogRevealRadius = it)) }
-            FloatRow("Кол-во ящиков/бочек", c.propCountMult, d.propCountMult, 0.0f..3.0f, 0.1f, "×", "d_props") { onUpdate(c.copy(propCountMult = it)) }
+            IntRow("Кол-во ящиков/бочек", c.propCountUnits, d.propCountUnits, 0..60, 1, u, "d_props") { onUpdate(c.copy(propCountUnits = it)) }
         }
     }
 }

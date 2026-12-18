@@ -68,10 +68,10 @@ object LootAndPerks {
         forcedSlot: EquipSlot? = null,
         tuning: DevTuningConfig = DevTuningConfig.DEFAULT
     ): GearItem {
-        val rarity = rollRarity(floor, qualityBonus + tuning.itemQualityBonus, rng, minRarity)
+        val rarity = rollRarity(floor, qualityBonus + tuning.itemQualityDelta, rng, minRarity)
         val slot = forcedSlot ?: EquipSlot.entries[rng.nextInt(EquipSlot.entries.size)]
         val floorScale = 1f + (floor - 1) * 0.24f
-        val mult = floorScale * rarity.statMult * tuning.itemStatMult * (0.9f + rng.nextFloat() * 0.2f)
+        val mult = floorScale * rarity.statMult * tuning.itemStatFactor * (0.9f + rng.nextFloat() * 0.2f)
 
         val prefix = prefixes[rarity]!!.random(rng)
         val suffix = suffixes[rarity]?.let { if (rng.nextFloat() < 0.7f) " ${it.random(rng)}" else "" } ?: ""
@@ -211,32 +211,32 @@ object LootAndPerks {
         fun forge(f: ForgeUpgradeType) = forgeLevels[f] ?: 0
 
         val baseHp = 95 + tVit * 18 + gear.sumOf { it.bonusHp } + forge(ForgeUpgradeType.FIT_ARMOR) * 15
-        val hpMult = (1f + stacks(PerkId.IRON_RESOLVE) * 0.25f) * tuning.heroHpMult
+        val hpMult = (1f + stacks(PerkId.IRON_RESOLVE) * 0.25f) * tuning.heroHpFactor
         val maxHp = (baseHp * hpMult).roundToInt().coerceAtLeast(10)
 
         val maxStamina = ((80f + tEnd * 12f + gear.sumOf { it.bonusStamina } + forge(ForgeUpgradeType.DRILL_STAMINA) * 12f) *
-            tuning.heroStaminaMult).coerceAtLeast(20f)
+            tuning.heroStaminaFactor).coerceAtLeast(20f)
         val staminaRegen = (24f + tEnd * 1.4f) * (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f) *
-            tuning.heroStaminaRegenMult
+            tuning.heroStaminaRegenFactor
 
         val rawDmg = (weapon.totalDamage + tStr * 3).toFloat()
         val dmgMult = (1f + stacks(PerkId.KEEN_EDGE) * 0.18f) *
             (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f) *
-            tuning.heroDamageMult
+            tuning.heroDamageFactor
         val dmgMin = (rawDmg * dmgMult * 0.88f).roundToInt().coerceAtLeast(1)
         val dmgMax = (rawDmg * dmgMult * 1.12f).roundToInt().coerceAtLeast(dmgMin + 1)
 
         val totalArmor = ((tEnd * 2 + gear.sumOf { it.armor } +
             forge(ForgeUpgradeType.FIT_ARMOR) * 3 +
-            stacks(PerkId.TEMPERED_PLATE) * 14) * tuning.heroArmorMult).roundToInt().coerceAtLeast(0)
+            stacks(PerkId.TEMPERED_PLATE) * 14) * tuning.heroArmorFactor).roundToInt().coerceAtLeast(0)
 
         val critChance = (5f + tAgi * 2.5f + gear.sumOf { it.critBonusPct } +
             stacks(PerkId.COLD_NERVE) * 12f + tuning.heroCritChanceBonus).coerceIn(0f, 100f)
-        val critMult = (tuning.heroCritMult + stacks(PerkId.MORTAL_THRUST) * 0.40f).coerceAtLeast(1f)
+        val critMult = (tuning.heroCritDamageBase + stacks(PerkId.MORTAL_THRUST) * 0.40f).coerceAtLeast(1f)
 
         val wpnSpeed = weapon.weaponKind?.speedMult ?: 1f
         val attackSpeedMult = (wpnSpeed * (1f + (tAgi - 4) * 0.03f).coerceIn(0.8f, 1.85f) *
-            tuning.heroAttackSpeedMult).coerceIn(0.3f, 4.0f)
+            tuning.heroAttackSpeedFactor).coerceIn(0.3f, 4.0f)
 
         val moveSpeed = (tuning.moveSpeed + (tAgi - 4) * 0.08f) *
             (if (stacks(PerkId.TIRELESS_MARCH) > 0) 1.14f else 1f)
@@ -244,9 +244,9 @@ object LootAndPerks {
         val satchel = forge(ForgeUpgradeType.FIELD_SATCHEL)
         val extraFlask = if (satchel > 0) satchel / 2 + 1 else 0
         val maxFlasks = (3 + extraFlask + stacks(PerkId.SPARE_FLASK) + tuning.extraFlasks).coerceIn(0, 15)
-        val flaskHealAmount = (maxHp * (0.42f + satchel * 0.06f) * tuning.flaskHealMult).roundToInt().coerceAtLeast(10)
+        val flaskHealAmount = (maxHp * (0.42f + satchel * 0.06f) * tuning.flaskHealFactor).roundToInt().coerceAtLeast(10)
 
-        val cooldownMult = ((if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f) * tuning.cooldownMult)
+        val cooldownMult = ((if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f) * tuning.cooldownFactor)
             .coerceIn(0.05f, 5.0f)
         val dashCost = (tuning.dashStaminaCost * (if (stacks(PerkId.TIRELESS_MARCH) > 0) 0.8f else 1f))
             .coerceAtLeast(0f)

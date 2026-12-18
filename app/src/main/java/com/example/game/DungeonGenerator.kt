@@ -281,7 +281,7 @@ object DungeonGenerator {
                 }
                 RoomRole.TREASURE -> {
                     braziers.add(BrazierLight(r.cx, r.z + 1.3f, rng.nextFloat() * 6.28f))
-                    val treasureProps = (5f * tuning.propCountMult).roundToInt().coerceIn(0, 14)
+                    val treasureProps = (5f * tuning.propCountFactor).roundToInt().coerceIn(0, 14)
                     repeat(treasureProps) {
                         val px = r.x + 1.3f + rng.nextFloat() * (r.w - 2.6f)
                         val pz = r.z + 1.3f + rng.nextFloat() * (r.h - 2.6f)
@@ -296,10 +296,10 @@ object DungeonGenerator {
                         }
                     }
                     // Guard treasure room
-                    if (tuning.enemySpawnMult > 0f) {
+                    if (tuning.enemySpawnFactor > 0f) {
                         val guardKind = if (floorNumber >= 2) EnemyKind.EXECUTIONER else EnemyKind.SPEARMAN
                         enemies.add(spawnEnemy(nextEnemyId++, guardKind, r.cx, r.cz, floorNumber, rng, tuning))
-                        if (tuning.enemySpawnMult >= 0.7f) {
+                        if (tuning.enemySpawnFactor >= 0.7f) {
                             enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.LOOTER, r.cx + 1.4f, r.cz + 1.1f, floorNumber, rng, tuning))
                         }
                     }
@@ -316,7 +316,7 @@ object DungeonGenerator {
                     braziers.add(BrazierLight(r.cx - 1.5f, r.cz - 1.2f, 0.8f))
                     braziers.add(BrazierLight(r.cx + 1.5f, r.cz - 1.2f, 2.6f))
                     val baseCount = 2 + (floorNumber / 2).coerceAtMost(2)
-                    val count = (baseCount * tuning.enemySpawnMult).roundToInt().coerceIn(0, 10)
+                    val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 10)
                     repeat(count) { i ->
                         val angle = i * (6.283f / count)
                         val ex = (r.cx + kotlin.math.cos(angle) * 2.0f).coerceIn(r.x + 1.2f, r.x + r.w - 1.2f)
@@ -330,7 +330,7 @@ object DungeonGenerator {
                     if (rng.nextFloat() < 0.65f) {
                         braziers.add(BrazierLight(r.x + r.w - 1.3f, r.z + 1.3f, rng.nextFloat() * 6.28f))
                     }
-                    val combatProps = (rng.nextInt(1, 4) * tuning.propCountMult).roundToInt().coerceIn(0, 10)
+                    val combatProps = (rng.nextInt(1, 4) * tuning.propCountFactor).roundToInt().coerceIn(0, 10)
                     repeat(combatProps) {
                         val px = r.x + 1.2f + rng.nextFloat() * (r.w - 2.4f)
                         val pz = r.z + 1.2f + rng.nextFloat() * (r.h - 2.4f)
@@ -345,7 +345,7 @@ object DungeonGenerator {
                         }
                     }
                     val baseCount = rng.nextInt(2, 5 + (floorNumber / 3).coerceAtMost(2))
-                    val count = (baseCount * tuning.enemySpawnMult).roundToInt().coerceIn(0, 14)
+                    val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 14)
                     repeat(count) {
                         val ex = r.x + 1.5f + rng.nextFloat() * (r.w - 3.0f)
                         val ez = r.z + 1.5f + rng.nextFloat() * (r.h - 3.0f)
@@ -407,7 +407,7 @@ object DungeonGenerator {
     ): EnemySim {
         val hpScale = 1f + (floor - 1) * 0.26f
         val dmgScale = 1f + (floor - 1) * 0.19f
-        val hp = (kind.baseHp * hpScale * tuning.enemyHpMult).roundToInt().coerceAtLeast(1).toFloat()
+        val hp = (kind.baseHp * hpScale * tuning.enemyHpFactor).roundToInt().coerceAtLeast(1).toFloat()
         val dmg = (kind.baseDamage * dmgScale).roundToInt()
         val armor = kind.armor + (floor - 1) * 2
         val name = if (kind.isBoss && floor >= 9) "${kind.title} (Тиран)" else kind.title
