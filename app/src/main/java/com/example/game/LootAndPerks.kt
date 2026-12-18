@@ -70,8 +70,8 @@ object LootAndPerks {
     ): GearItem {
         val rarity = rollRarity(floor, qualityBonus + tuning.itemQualityDelta, rng, minRarity)
         val slot = forcedSlot ?: EquipSlot.entries[rng.nextInt(EquipSlot.entries.size)]
-        val floorScale = 1f + (floor - 1) * 0.24f
-        val mult = floorScale * rarity.statMult * tuning.itemStatFactor * (0.9f + rng.nextFloat() * 0.2f)
+        val floorScale = 1f + (floor - 1) * 0.16f
+        val mult = floorScale * rarity.statMult * tuning.itemStatFactor * (0.88f + rng.nextFloat() * 0.20f)
 
         val prefix = prefixes[rarity]!!.random(rng)
         val suffix = suffixes[rarity]?.let { if (rng.nextFloat() < 0.7f) " ${it.random(rng)}" else "" } ?: ""
@@ -86,7 +86,7 @@ object LootAndPerks {
             ItemRarity.MASTERWORK -> 2
             ItemRarity.RELIC -> 3
         }
-        val statAmt = (1 + floor / 2).coerceAtLeast(1)
+        val statAmt = (1 + floor / 3).coerceAtLeast(1)
         repeat(statRolls) {
             when (rng.nextInt(4)) {
                 0 -> bonusStr += statAmt
@@ -102,16 +102,20 @@ object LootAndPerks {
                 val kind = WeaponKind.entries.random(rng)
                 val base = weaponBaseNames[kind]!!.random(rng)
                 val baseDmg = when (kind) {
-                    WeaponKind.SWORD -> 13f
-                    WeaponKind.AXE -> 17f
-                    WeaponKind.MACE -> 15f
-                    WeaponKind.SABER -> 12f
-                    WeaponKind.HALBERD -> 16f
+                    WeaponKind.SWORD -> 8f
+                    WeaponKind.AXE -> 11f
+                    WeaponKind.MACE -> 10f
+                    WeaponKind.SABER -> 9f
+                    WeaponKind.HALBERD -> 11f
                 }
                 val crit = when (kind) {
-                    WeaponKind.SABER -> 6 + rarity.ordinal * 4
-                    WeaponKind.HALBERD -> 4 + rarity.ordinal * 3
-                    else -> if (rarity.ordinal >= 2) rarity.ordinal * 3 else 0
+                    WeaponKind.SABER -> 5 + rarity.ordinal * 3
+                    WeaponKind.HALBERD -> 3 + rarity.ordinal * 2
+                    else -> when (rarity) {
+                        ItemRarity.MASTERWORK -> 4
+                        ItemRarity.RELIC -> 7
+                        else -> 0
+                    }
                 }
                 GearItem(
                     id = id,
@@ -119,7 +123,7 @@ object LootAndPerks {
                     slot = slot,
                     rarity = rarity,
                     weaponKind = kind,
-                    damage = (baseDmg * mult).roundToInt().coerceAtLeast(8),
+                    damage = (baseDmg * mult).roundToInt().coerceAtLeast(6),
                     critBonusPct = crit,
                     bonusStr = bonusStr,
                     bonusAgi = bonusAgi,
@@ -134,8 +138,8 @@ object LootAndPerks {
                     name = "$prefix $base$suffix",
                     slot = slot,
                     rarity = rarity,
-                    armor = (9f * mult).roundToInt().coerceAtLeast(4),
-                    bonusHp = (12f * mult).roundToInt(),
+                    armor = (5f * mult).roundToInt().coerceAtLeast(3),
+                    bonusHp = (7f * mult).roundToInt(),
                     bonusStr = bonusStr,
                     bonusAgi = bonusAgi,
                     bonusVit = bonusVit,
@@ -149,9 +153,9 @@ object LootAndPerks {
                     name = "$prefix $base$suffix",
                     slot = slot,
                     rarity = rarity,
-                    armor = (13f * mult).roundToInt().coerceAtLeast(6),
-                    bonusHp = (24f * mult).roundToInt(),
-                    bonusStamina = if (rarity.ordinal >= 1) (6f * rarity.ordinal).roundToInt() else 0,
+                    armor = (8f * mult).roundToInt().coerceAtLeast(4),
+                    bonusHp = (12f * mult).roundToInt(),
+                    bonusStamina = if (rarity.ordinal >= 1) 4 * rarity.ordinal else 0,
                     bonusStr = bonusStr,
                     bonusAgi = bonusAgi,
                     bonusVit = bonusVit,
@@ -165,9 +169,13 @@ object LootAndPerks {
                     name = "$prefix $base$suffix",
                     slot = slot,
                     rarity = rarity,
-                    armor = (7f * mult).roundToInt().coerceAtLeast(3),
-                    bonusHp = (14f * mult).roundToInt(),
-                    critBonusPct = if (rarity.ordinal >= 2) 3 * rarity.ordinal else 0,
+                    armor = (4f * mult).roundToInt().coerceAtLeast(2),
+                    bonusHp = (6f * mult).roundToInt(),
+                    critBonusPct = when (rarity) {
+                        ItemRarity.MASTERWORK -> 4
+                        ItemRarity.RELIC -> 6
+                        else -> 0
+                    },
                     bonusStr = bonusStr,
                     bonusAgi = bonusAgi,
                     bonusVit = bonusVit,
@@ -178,11 +186,11 @@ object LootAndPerks {
     }
 
     private fun rollRarity(floor: Int, qualityBonus: Float, rng: Random, minRarity: ItemRarity): ItemRarity {
-        val roll = rng.nextFloat() + qualityBonus + (floor - 1) * 0.045f
+        val roll = rng.nextFloat() + qualityBonus + (floor - 1) * 0.035f
         val chosen = when {
-            roll > 1.28f -> ItemRarity.RELIC
-            roll > 0.96f -> ItemRarity.MASTERWORK
-            roll > 0.56f -> ItemRarity.FORGED
+            roll > 1.42f -> ItemRarity.RELIC
+            roll > 1.08f -> ItemRarity.MASTERWORK
+            roll > 0.68f -> ItemRarity.FORGED
             else -> ItemRarity.WORN
         }
         return if (chosen.ordinal < minRarity.ordinal) minRarity else chosen

@@ -111,7 +111,7 @@ fun GameScreen(
     onCloseOverlay: () -> Unit,
     onEquipItem: (String) -> Unit,
     onSalvageItem: (String) -> Unit,
-    onConfirmLevelUp: (StatAttribute, PerkId) -> Unit,
+    onConfirmLevelUp: (StatAttribute, PerkId?) -> Unit,
     onAnvilRest: () -> Unit,
     onAnvilSharpen: () -> Unit,
     onAnvilForge: () -> Unit,

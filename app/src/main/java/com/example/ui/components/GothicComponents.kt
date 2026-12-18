@@ -416,13 +416,13 @@ fun VirtualThumbstick(
             .size(baseSize)
             .pointerInput(Unit) {
                 val maxRadius = size.width * 0.38f
-                val center = Offset(size.width * 0.5f, size.height * 0.5f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val anchor = down.position
                     active = true
                     fun updateFrom(pos: Offset) {
-                        val dx = pos.x - center.x
-                        val dy = pos.y - center.y
+                        val dx = pos.x - anchor.x
+                        val dy = pos.y - anchor.y
                         val dist = hypot(dx, dy)
                         val clamped = dist.coerceAtMost(maxRadius)
                         val nx = if (dist > 1f) (dx / dist) * clamped else 0f
@@ -432,7 +432,7 @@ fun VirtualThumbstick(
                         onMove((nx / maxRadius), (-ny / maxRadius))
                     }
                     updateFrom(down.position)
-                    var pointerId = down.id
+                    val pointerId = down.id
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break

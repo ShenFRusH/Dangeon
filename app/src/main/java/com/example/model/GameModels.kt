@@ -123,10 +123,10 @@ enum class ItemRarity(
     val salvageGold: Int,
     val salvageIron: Int
 ) {
-    WORN("Поношенное", 1.0f, 0xFF9A9288, 12, 2),
-    FORGED("Кованое", 1.32f, 0xFFCBD4DC, 26, 5),
-    MASTERWORK("Мастерское", 1.72f, 0xFFD4A244, 55, 11),
-    RELIC("Именное", 2.20f, 0xFFD14B3A, 110, 22)
+    WORN("Поношенное", 1.00f, 0xFF9A9288, 8, 1),
+    FORGED("Кованое", 1.22f, 0xFFCBD4DC, 18, 3),
+    MASTERWORK("Мастерское", 1.48f, 0xFFD4A244, 38, 7),
+    RELIC("Именное", 1.80f, 0xFFD14B3A, 80, 15)
 }
 
 @JsonClass(generateAdapter = true)
@@ -147,7 +147,7 @@ data class GearItem(
     val bonusEnd: Int = 0,
     val sharpenCount: Int = 0
 ) {
-    val totalDamage: Int get() = damage + sharpenCount * 3
+    val totalDamage: Int get() = damage + sharpenCount * 2
     val displayName: String get() = if (sharpenCount > 0) "$name +$sharpenCount" else name
 }
 

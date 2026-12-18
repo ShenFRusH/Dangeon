@@ -487,8 +487,6 @@ private fun CategoryControls(
             FloatRow("Шаг вперёд (шаг 3)", c.lungeDistStep3, d.lungeDistStep3, 0f..2.5f, fivePctFloat(d.lungeDistStep3), "кл.", "c_lunge3") { onUpdate(c.copy(lungeDistStep3 = it)) }
             FloatRow("Отдача (шаг 1–2)", c.knockbackDistStep12, d.knockbackDistStep12, 0f..3.0f, fivePctFloat(d.knockbackDistStep12), "кл.", "c_kb12") { onUpdate(c.copy(knockbackDistStep12 = it)) }
             FloatRow("Отдача (шаг 3)", c.knockbackDistStep3, d.knockbackDistStep3, 0f..3.5f, fivePctFloat(d.knockbackDistStep3), "кл.", "c_kb3") { onUpdate(c.copy(knockbackDistStep3 = it)) }
-            FloatRow("Hit-stop (шаг 1–2)", c.hitStopStep12Sec, d.hitStopStep12Sec, 0f..1.0f, fivePctFloat(d.hitStopStep12Sec), "с", "c_hs12") { onUpdate(c.copy(hitStopStep12Sec = it)) }
-            FloatRow("Hit-stop (шаг 3)", c.hitStopStep3Sec, d.hitStopStep3Sec, 0f..1.5f, fivePctFloat(d.hitStopStep3Sec), "с", "c_hs3") { onUpdate(c.copy(hitStopStep3Sec = it)) }
             FloatRow("Скорость при ударе", c.attackMoveSpeedRatio, d.attackMoveSpeedRatio, 0f..1.0f, fivePctFloat(d.attackMoveSpeedRatio), "", "c_slow") { onUpdate(c.copy(attackMoveSpeedRatio = it)) }
             FloatRow("Откат боевого клича", c.warCryCooldownSec, d.warCryCooldownSec, 1.0f..45.0f, fivePctFloat(d.warCryCooldownSec), "с", "c_cry_cd") { onUpdate(c.copy(warCryCooldownSec = it)) }
             FloatRow("Длит. боевого клича", c.warCryDurationSec, d.warCryDurationSec, 0.5f..20.0f, fivePctFloat(d.warCryDurationSec), "с", "c_cry_dur") { onUpdate(c.copy(warCryDurationSec = it)) }

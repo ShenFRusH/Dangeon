@@ -226,4 +226,59 @@ class DungeonAndRpgTest {
         )
         assertEquals(0, execStats.armor)
     }
+
+    @Test
+    fun dashDirectionStandingBackAndWalkingFacing() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        sim.startSandbox()
+
+        // Default hero yaw faces (-X, -Z) up-screen
+        val startYaw = sim.hero.yaw
+        val fx = kotlin.math.sin(startYaw)
+        val fz = kotlin.math.cos(startYaw)
+        val startX = sim.hero.x
+        val startZ = sim.hero.z
+
+        // Standing dash goes BACKWARD while keeping facing direction
+        input.triggerDash()
+        repeat(5) { sim.step(0.016f) }
+        val backDx = sim.hero.x - startX
+        val backDz = sim.hero.z - startZ
+        assertTrue("Expected backward dash, got dot=${backDx * fx + backDz * fz}", backDx * fx + backDz * fz < -0.1f)
+        assertEquals("Hero should keep facing forward during backstep", startYaw, sim.hero.yaw, 0.001f)
+
+        // Reset and walk with stick pointing screen-right; dash should follow hero.yaw, NOT stick direction
+        sim.resetSandbox()
+        val walkYaw = sim.hero.yaw
+        val wfx = kotlin.math.sin(walkYaw)
+        val wfz = kotlin.math.cos(walkYaw)
+        input.setMove(1f, 0f)
+        sim.step(0.016f) // tiny turn at 40°/s
+        val yawBeforeDash = sim.hero.yaw
+        val bx = sim.hero.x
+        val bz = sim.hero.z
+        input.triggerDash()
+        repeat(4) { sim.step(0.016f) }
+        val moveDx = sim.hero.x - bx
+        val moveDz = sim.hero.z - bz
+        val len = hypot(moveDx, moveDz)
+        assertTrue("Expected forward movement on dash", len > 0.1f)
+        val alignedDot = (moveDx / len) * kotlin.math.sin(yawBeforeDash) + (moveDz / len) * kotlin.math.cos(yawBeforeDash)
+        assertTrue("Walking dash should follow facing yaw, got dot=$alignedDot (orig dot=${wfx * kotlin.math.sin(yawBeforeDash) + wfz * kotlin.math.cos(yawBeforeDash)})", alignedDot > 0.96f)
+    }
+
+    @Test
+    fun hardcoreItemBalanceApplied() {
+        assertEquals(1.00f, ItemRarity.WORN.statMult, 0.001f)
+        assertEquals(1.22f, ItemRarity.FORGED.statMult, 0.001f)
+        assertEquals(1.48f, ItemRarity.MASTERWORK.statMult, 0.001f)
+        assertEquals(1.80f, ItemRarity.RELIC.statMult, 0.001f)
+        assertEquals(8, ItemRarity.WORN.salvageGold)
+        assertEquals(1, ItemRarity.WORN.salvageIron)
+
+        val sharpened = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS).copy(sharpenCount = 2)
+        assertEquals(7 + 4, sharpened.totalDamage)
+    }
 }

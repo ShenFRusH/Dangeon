@@ -2,7 +2,9 @@ package com.example.game
 
 import android.os.SystemClock
 
-class InputState {
+class InputState(
+    private val clockMs: () -> Long = SystemClock::uptimeMillis
+) {
     @Volatile
     var bufferWindowMs: Long = 170L
 
@@ -36,23 +38,23 @@ class InputState {
     }
 
     fun triggerAttack() {
-        attackPressedAt = SystemClock.uptimeMillis()
+        attackPressedAt = clockMs()
     }
 
     fun triggerDash() {
-        dashPressedAt = SystemClock.uptimeMillis()
+        dashPressedAt = clockMs()
     }
 
     fun triggerSkill() {
-        skillPressedAt = SystemClock.uptimeMillis()
+        skillPressedAt = clockMs()
     }
 
     fun triggerCry() {
-        cryPressedAt = SystemClock.uptimeMillis()
+        cryPressedAt = clockMs()
     }
 
     fun triggerFlask() {
-        flaskPressedAt = SystemClock.uptimeMillis()
+        flaskPressedAt = clockMs()
     }
 
     fun consumeAttack(): Boolean {
@@ -62,7 +64,7 @@ class InputState {
         }
         val ts = attackPressedAt
         if (ts == 0L) return false
-        if (SystemClock.uptimeMillis() - ts <= bufferWindowMs) {
+        if (clockMs() - ts <= bufferWindowMs) {
             attackPressedAt = 0L
             return true
         }
@@ -76,7 +78,7 @@ class InputState {
 
     private inline fun consume(ts: Long, clear: () -> Unit): Boolean {
         if (ts == 0L) return false
-        val ok = SystemClock.uptimeMillis() - ts <= bufferWindowMs
+        val ok = clockMs() - ts <= bufferWindowMs
         if (ok) clear()
         return ok
     }

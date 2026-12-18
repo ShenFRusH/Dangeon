@@ -286,7 +286,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         _overlay.value = GameOverlay.Inventory(simulation.salvageItem(itemId))
     }
 
-    fun confirmLevelUp(attr: StatAttribute, perk: PerkId) {
+    fun confirmLevelUp(attr: StatAttribute, perk: PerkId?) {
         _overlay.value = GameOverlay.None
         simulation.applyLevelUp(attr, perk)
     }

@@ -372,12 +372,12 @@ private fun itemShortStats(item: GearItem): String = buildList {
 @Composable
 fun LevelUpOverlay(
     offer: LevelUpOffer,
-    onConfirm: (StatAttribute, PerkId) -> Unit
+    onConfirm: (StatAttribute, PerkId?) -> Unit
 ) {
     // Prevent dismissing level-up without picking a reward
     BackHandler(enabled = true) {}
     var chosenAttr by remember(offer) { mutableStateOf(StatAttribute.STR) }
-    var chosenPerk by remember(offer) { mutableStateOf(offer.perkChoices.first()) }
+    var chosenPerk by remember(offer) { mutableStateOf(offer.perkChoices.firstOrNull()) }
 
     OverlayScrim {
         GothicPanel(
@@ -436,36 +436,38 @@ fun LevelUpOverlay(
                 }
                 Text(chosenAttr.summary, style = MaterialTheme.typography.bodySmall, color = AntiqueBrass)
 
-                Spacer(Modifier.height(2.dp))
-                Text(stringResource(R.string.levelup_perk_step), style = MaterialTheme.typography.labelLarge, color = ParchmentInk)
+                if (offer.perkChoices.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(stringResource(R.string.levelup_perk_step), style = MaterialTheme.typography.labelLarge, color = ParchmentInk)
 
-                offer.perkChoices.forEach { perk ->
-                    val sel = perk == chosenPerk
-                    GothicClickableCard(
-                        selected = sel,
-                        onClick = { chosenPerk = perk },
-                        accentBorder = BrassBright,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("levelup_perk_${perk.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    offer.perkChoices.forEach { perk ->
+                        val sel = perk == chosenPerk
+                        GothicClickableCard(
+                            selected = sel,
+                            onClick = { chosenPerk = perk },
+                            accentBorder = BrassBright,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("levelup_perk_${perk.name.lowercase()}")
                         ) {
-                            Text(perk.title, style = MaterialTheme.typography.titleLarge, color = if (sel) BrassBright else ParchmentInk)
-                            Text(perk.tag.uppercase(), style = MaterialTheme.typography.labelSmall, color = TorchEmber)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(perk.title, style = MaterialTheme.typography.titleLarge, color = if (sel) BrassBright else ParchmentInk)
+                                Text(perk.tag.uppercase(), style = MaterialTheme.typography.labelSmall, color = TorchEmber)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(perk.description, style = MaterialTheme.typography.bodySmall, color = AshLinen)
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(perk.description, style = MaterialTheme.typography.bodySmall, color = AshLinen)
                     }
                 }
 
                 Spacer(Modifier.height(6.dp))
                 IronPrimaryButton(
                     text = stringResource(R.string.levelup_confirm),
-                    onClick = { onConfirm(chosenAttr, chosenPerk) },
+                    onClick = { onConfirm(chosenAttr, if (offer.perkChoices.isNotEmpty()) chosenPerk else null) },
                     modifier = Modifier.fillMaxWidth(),
                     tag = "levelup_confirm_button"
                 )

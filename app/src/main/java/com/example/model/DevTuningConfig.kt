@@ -71,8 +71,6 @@ data class DevTuningConfig(
     val lungeDistStep3: Float = 0.50f,
     val knockbackDistStep12: Float = 0.20f,
     val knockbackDistStep3: Float = 0.40f,
-    val hitStopStep12Sec: Float = 0.20f,
-    val hitStopStep3Sec: Float = 0.60f,
     val attackMoveSpeedRatio: Float = 0.15f,
     val warCryCooldownSec: Float = 15.0f,
     val warCryDurationSec: Float = 4.0f,
@@ -187,8 +185,6 @@ data class DevTuningConfig(
             lungeDistStep3 = clean(lungeDistStep3, DEFAULT.lungeDistStep3, 0f, 2.5f),
             knockbackDistStep12 = clean(knockbackDistStep12, DEFAULT.knockbackDistStep12, 0f, 3.0f),
             knockbackDistStep3 = clean(knockbackDistStep3, DEFAULT.knockbackDistStep3, 0f, 3.5f),
-            hitStopStep12Sec = clean(hitStopStep12Sec, DEFAULT.hitStopStep12Sec, 0f, 1.0f),
-            hitStopStep3Sec = clean(hitStopStep3Sec, DEFAULT.hitStopStep3Sec, 0f, 1.5f),
             attackMoveSpeedRatio = clean(attackMoveSpeedRatio, DEFAULT.attackMoveSpeedRatio, 0f, 1.0f),
             warCryCooldownSec = clean(warCryCooldownSec, DEFAULT.warCryCooldownSec, 1.0f, 45.0f),
             warCryDurationSec = clean(warCryDurationSec, DEFAULT.warCryDurationSec, 0.5f, 20.0f),
@@ -276,8 +272,6 @@ data class DevTuningConfig(
             lungeDistStep3 = DEFAULT.lungeDistStep3,
             knockbackDistStep12 = DEFAULT.knockbackDistStep12,
             knockbackDistStep3 = DEFAULT.knockbackDistStep3,
-            hitStopStep12Sec = DEFAULT.hitStopStep12Sec,
-            hitStopStep3Sec = DEFAULT.hitStopStep3Sec,
             attackMoveSpeedRatio = DEFAULT.attackMoveSpeedRatio,
             warCryCooldownSec = DEFAULT.warCryCooldownSec,
             warCryDurationSec = DEFAULT.warCryDurationSec,
@@ -402,8 +396,6 @@ data class DevTuningConfig(
                 f("Шаг вперёд (шаг 3)", lungeDistStep3, DEFAULT.lungeDistStep3, "кл.")
                 f("Отдача (шаг 1–2)", knockbackDistStep12, DEFAULT.knockbackDistStep12, "кл.")
                 f("Отдача (шаг 3)", knockbackDistStep3, DEFAULT.knockbackDistStep3, "кл.")
-                f("Hit-stop (шаг 1–2)", hitStopStep12Sec, DEFAULT.hitStopStep12Sec, "с")
-                f("Hit-stop (шаг 3)", hitStopStep3Sec, DEFAULT.hitStopStep3Sec, "с")
                 f("Скорость при ударе", attackMoveSpeedRatio, DEFAULT.attackMoveSpeedRatio)
                 f("Откат боевого клича", warCryCooldownSec, DEFAULT.warCryCooldownSec, "с")
                 f("Длит. боевого клича", warCryDurationSec, DEFAULT.warCryDurationSec, "с")
