@@ -206,7 +206,8 @@ class SlashEffectSim(
     val tiltDeg: Float = 0f,
     val reverse: Boolean = false,
     val alpha: Float = 0.50f,
-    val additive: Boolean = false
+    val additive: Boolean = false,
+    val isThrust: Boolean = false
 )
 
 class DelayedVfx(
@@ -258,8 +259,14 @@ class HeroSim(
     var lungeDirZ: Float = 1f,
     var lungeSpeed: Float = 0f,
     var lastStepSin: Float = 0f,
+    var lastStepCos: Float = 1f,
     var wasDashing: Boolean = false,
-    var dashDustTimer: Float = 0f
+    var dashDustTimer: Float = 0f,
+    var flaskAnimTimer: Float = 0f,
+    var flaskAnimDuration: Float = 0.75f,
+    var flaskHealPending: Boolean = false,
+    var flaskGulpStage: Int = 0,
+    var staminaEmptySfxCooldown: Float = 0f
 ) {
     var radius: Float = 0.25f
 }

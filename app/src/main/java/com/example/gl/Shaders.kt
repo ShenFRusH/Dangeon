@@ -91,10 +91,12 @@ class LitProgram {
                 vec3 N = normalize(vNormal);
                 vec3 V = normalize(uCameraPos - vWorldPos);
 
-                // Subtle cold directional moonlight/fill from upper-left
+                // Subtle warm-cool hemisphere ambient fill + directional moonlight from upper-left
+                float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+                vec3 hemiTint = mix(vec3(0.86, 0.78, 0.72), vec3(0.92, 0.96, 1.06), hemi);
                 vec3 dirL = normalize(vec3(-0.35, 0.85, -0.4));
-                float dirDiff = max(dot(N, dirL), 0.0) * 0.32;
-                vec3 lighting = uAmbient * (0.72 + dirDiff * 1.4);
+                float dirDiff = max(dot(N, dirL), 0.0) * 0.34;
+                vec3 lighting = uAmbient * hemiTint * (0.76 + dirDiff * 1.38);
 
                 // Point lights: 0 = hero lantern/torch, 1..4 = nearest dungeon braziers
                 for (int i = 0; i < 5; i++) {
@@ -123,10 +125,13 @@ class LitProgram {
                 float ao = clamp(0.78 + vWorldPos.y * 0.16, 0.78, 1.05);
                 vec3 color = albedo * lighting * ao;
 
-                // Subtle crisp rim highlight for characters when metallic/lit
+                // Subtle Fresnel rim highlight (gentle on skin/cloth, crisp on forged steel)
+                float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.1);
                 if (uSpecStrength > 0.12) {
-                    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-                    color += vec3(0.45, 0.36, 0.28) * rim * uSpecStrength;
+                    color += vec3(0.46, 0.38, 0.30) * rim * uSpecStrength;
+                } else {
+                    float rimMask = clamp(0.05 + uSpecStrength * 0.65, 0.05, 0.12);
+                    color += mix(vec3(0.26, 0.22, 0.20), vec3(0.32, 0.34, 0.38), hemi) * rim * rimMask;
                 }
 
                 // Restrained hit flash (subtle warm impact glint)

@@ -569,6 +569,7 @@ fun GameScreen(
                         onHoldChanged = onAttackHold,
                         accentColor = AntiqueBrass,
                         fillColor = BloodCrimson,
+                        enabled = hud.canAffordAttack,
                         tag = "hud_attack_button",
                         modifier = Modifier.align(Alignment.TopStart).offset(x = 108.dp, y = 114.dp)
                     )

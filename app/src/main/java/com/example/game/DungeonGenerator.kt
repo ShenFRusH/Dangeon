@@ -299,7 +299,7 @@ object DungeonGenerator {
                     if (tuning.enemySpawnFactor > 0f) {
                         val guardKind = if (floorNumber >= 2) EnemyKind.EXECUTIONER else EnemyKind.SPEARMAN
                         enemies.add(spawnEnemy(nextEnemyId++, guardKind, r.cx, r.cz, floorNumber, rng, tuning))
-                        if (tuning.enemySpawnFactor >= 0.7f) {
+                        if (tuning.enemySpawnFactor >= 1.2f) {
                             enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.LOOTER, r.cx + 1.4f, r.cz + 1.1f, floorNumber, rng, tuning))
                         }
                     }
@@ -315,7 +315,7 @@ object DungeonGenerator {
                 RoomRole.STAIRS -> {
                     braziers.add(BrazierLight(r.cx - 1.5f, r.cz - 1.2f, 0.8f))
                     braziers.add(BrazierLight(r.cx + 1.5f, r.cz - 1.2f, 2.6f))
-                    val baseCount = 2 + (floorNumber / 2).coerceAtMost(2)
+                    val baseCount = 1 + (floorNumber / 3).coerceAtMost(2)
                     val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 10)
                     repeat(count) { i ->
                         val angle = i * (6.283f / count)
@@ -344,7 +344,7 @@ object DungeonGenerator {
                             )
                         }
                     }
-                    val baseCount = rng.nextInt(2, 5 + (floorNumber / 3).coerceAtMost(2))
+                    val baseCount = rng.nextInt(1, 3 + (floorNumber / 4).coerceAtMost(2))
                     val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 14)
                     repeat(count) {
                         val ex = r.x + 1.5f + rng.nextFloat() * (r.w - 3.0f)

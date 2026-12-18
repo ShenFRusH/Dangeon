@@ -61,6 +61,7 @@ data class DevTuningConfig(
     val hitInvulnSec: Float = 0.20f,
 
     // 4. Combat concrete timings & distances
+    val attackStaminaCost: Float = 8.0f,
     val comboResetSec: Float = 0.75f,
     val attackDurStep12Sec: Float = 0.50f,
     val attackDurStep3Sec: Float = 0.85f,
@@ -175,6 +176,7 @@ data class DevTuningConfig(
             flaskHealPct = clean(flaskHealPct, DEFAULT.flaskHealPct, 1f, 100f),
             hitInvulnSec = clean(hitInvulnSec, DEFAULT.hitInvulnSec, 0f, 2.0f),
 
+            attackStaminaCost = clean(attackStaminaCost, DEFAULT.attackStaminaCost, 0f, 60f),
             comboResetSec = clean(comboResetSec, DEFAULT.comboResetSec, 0.2f, 3.0f),
             attackDurStep12Sec = clean(attackDurStep12Sec, DEFAULT.attackDurStep12Sec, 0.08f, 1.0f),
             attackDurStep3Sec = clean(attackDurStep3Sec, DEFAULT.attackDurStep3Sec, 0.08f, 1.2f),
@@ -262,6 +264,7 @@ data class DevTuningConfig(
             hitInvulnSec = DEFAULT.hitInvulnSec
         )
         DevTuningCategory.COMBAT -> copy(
+            attackStaminaCost = DEFAULT.attackStaminaCost,
             comboResetSec = DEFAULT.comboResetSec,
             attackDurStep12Sec = DEFAULT.attackDurStep12Sec,
             attackDurStep3Sec = DEFAULT.attackDurStep3Sec,
@@ -386,6 +389,7 @@ data class DevTuningConfig(
                 f("Неуязвимость после удара", hitInvulnSec, DEFAULT.hitInvulnSec, "с")
             }
             DevTuningCategory.COMBAT -> {
+                f("Цена удара (выносл.)", attackStaminaCost, DEFAULT.attackStaminaCost, "ед.")
                 f("Окно сброса комбо", comboResetSec, DEFAULT.comboResetSec, "с")
                 f("Длит. удара (шаг 1–2)", attackDurStep12Sec, DEFAULT.attackDurStep12Sec, "с")
                 f("Длит. удара (шаг 3)", attackDurStep3Sec, DEFAULT.attackDurStep3Sec, "с")

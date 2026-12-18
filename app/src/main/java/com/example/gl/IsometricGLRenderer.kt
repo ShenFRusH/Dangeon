@@ -736,6 +736,20 @@ class IsometricGLRenderer(
         val env = sin(frac * PI).toFloat().coerceIn(0f, 1f)
         val alpha = (s.alpha * env).coerceIn(0f, 0.85f)
         if (alpha <= 0.01f) return
+        if (s.isThrust) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
+            Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()), 0f, 1f, 0f)
+            val len = s.radius * (0.65f + (1f - frac) * 0.55f)
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, len * 0.50f)
+            Matrix.scaleM(modelMatrix, 0, 0.28f, 1f, len)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.slashStreak)
+            GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, alpha)
+            groundQuad.drawUnlit(unlit)
+            return
+        }
         val mesh = if (s.fullCircle) fullRing else slashArc
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)

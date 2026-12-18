@@ -367,4 +367,147 @@ class DungeonAndRpgTest {
         assertEquals(null, sim.equippedArmor)
         assertEquals(null, sim.stats.dominantArmorClass)
     }
+
+    private fun captureAudio(sim: DungeonSimulation): MutableList<com.example.model.AudioEvent> {
+        val events = mutableListOf<com.example.model.AudioEvent>()
+        sim.listener = object : DungeonSimulation.Listener {
+            override fun onAudio(event: com.example.model.AudioEvent) { events.add(event) }
+            override fun onHaptic(heavy: Boolean) = Unit
+            override fun onLevelUp(offer: com.example.model.LevelUpOffer) = Unit
+            override fun onOpenAnvil(state: com.example.model.AnvilState) = Unit
+            override fun onFloorChanged(snapshot: com.example.model.ActiveRunData) = Unit
+            override fun onRunEnded(summary: com.example.model.RunSummaryData) = Unit
+        }
+        return events
+    }
+
+    @Test
+    fun attackStaminaCostConfigAndBlocking() {
+        assertEquals(8.0f, DevTuningConfig.DEFAULT.attackStaminaCost, 0.001f)
+        assertEquals(0f, DevTuningConfig.DEFAULT.copy(attackStaminaCost = -5f).sanitized().attackStaminaCost, 0.001f)
+        assertEquals(60f, DevTuningConfig.DEFAULT.copy(attackStaminaCost = 999f).sanitized().attackStaminaCost, 0.001f)
+
+        val edited = DevTuningConfig.DEFAULT.copy(attackStaminaCost = 14.5f)
+        assertEquals(1, edited.diffCount())
+        assertEquals(8.0f, edited.resetCategory(DevTuningCategory.COMBAT).attackStaminaCost, 0.001f)
+
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val audio = captureAudio(sim)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+
+        assertEquals(8.0f, sim.attackStaminaCostFor(0), 0.001f)
+        assertEquals(8.0f, sim.attackStaminaCostFor(1), 0.001f)
+        assertEquals(10.0f, sim.attackStaminaCostFor(2), 0.001f)
+
+        // Attack consumes stamina on step 1
+        val staminaBefore = sim.hero.stamina
+        input.triggerAttack()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue("Expected attack to start", sim.hero.attackTimer > 0f)
+        assertTrue("Expected stamina to drop on attack", sim.hero.stamina < staminaBefore - 5f)
+
+        // Let attack settle, then drain stamina and hold attack across many ticks: blocked & no hold-spam
+        repeat(60) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertEquals(0f, sim.hero.attackTimer, 0.001f)
+        audio.clear()
+        input.attackHeld = true
+        repeat(10) {
+            sim.hero.stamina = 0f
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertEquals(0f, sim.hero.attackTimer, 0.001f)
+        val emptyCount = audio.count { it == com.example.model.AudioEvent.STAMINA_EMPTY }
+        assertEquals("STAMINA_EMPTY should fire once while holding attack", 1, emptyCount)
+        assertTrue(!sim.buildHudSnapshot { _, _, _ -> null }.canAffordAttack)
+    }
+
+    @Test
+    fun flaskDrinkAnimationAndDashCancelRefund() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val audio = captureAudio(sim)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+
+        sim.hero.hp = 10f
+        val initialCharges = sim.hero.flaskCharges
+        val healAmt = sim.stats.flaskHealAmount
+        assertTrue(initialCharges >= 1)
+        assertTrue(healAmt > 0)
+
+        // Start drinking: delayed heal, FLASK_OPEN immediately
+        input.triggerFlask()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue("Flask animation should be active", sim.hero.flaskAnimTimer > 0f)
+        assertTrue("Heal should still be pending", sim.hero.flaskHealPending)
+        assertEquals(initialCharges - 1, sim.hero.flaskCharges)
+        assertEquals(10f, sim.hero.hp, 0.001f)
+        assertTrue(audio.contains(com.example.model.AudioEvent.FLASK_OPEN))
+        assertTrue(!sim.buildHudSnapshot { _, _, _ -> null }.canAffordAttack)
+
+        // Dash immediately cancels drink & refunds charge
+        input.triggerDash()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertEquals(0f, sim.hero.flaskAnimTimer, 0.001f)
+        assertTrue(!sim.hero.flaskHealPending)
+        assertEquals(initialCharges, sim.hero.flaskCharges)
+        assertEquals(10f, sim.hero.hp, 0.001f)
+        assertTrue(audio.contains(com.example.model.AudioEvent.DASH))
+
+        // Wait for dash to finish, then drink to completion
+        repeat(15) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        audio.clear()
+        input.triggerFlask()
+        // Advance ~0.40s past first gulp (0.22s) and heal (0.32s)
+        repeat(26) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertEquals((10f + healAmt).coerceAtMost(sim.stats.maxHp.toFloat()), sim.hero.hp, 0.01f)
+        assertTrue(!sim.hero.flaskHealPending)
+        assertEquals(initialCharges - 1, sim.hero.flaskCharges)
+        assertTrue(audio.contains(com.example.model.AudioEvent.FLASK_GULP))
+
+        // Advance past second gulp (0.44s), exhale (0.62s), and end (0.75s)
+        repeat(30) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertEquals(0f, sim.hero.flaskAnimTimer, 0.001f)
+        assertEquals(2, audio.count { it == com.example.model.AudioEvent.FLASK_GULP })
+        assertTrue(audio.contains(com.example.model.AudioEvent.FLASK_EXHALE))
+    }
+
+    @Test
+    fun rebalancedEnemiesAndAudioCatalog() {
+        assertEquals(62, com.example.model.EnemyKind.LOOTER.baseHp)
+        assertEquals(198, com.example.model.EnemyKind.EXECUTIONER.baseHp)
+        assertEquals(505, com.example.model.EnemyKind.BOSS_WARDEN.baseHp)
+        assertEquals(820, com.example.model.EnemyKind.BOSS_INQUISITOR.baseHp)
+
+        val counts = (1..10).map { seed ->
+            DungeonGenerator.generate(floorNumber = 1, seed = seed * 7919L).enemies.size
+        }
+        val avg = counts.average()
+        assertTrue("Expected positive enemy count, got $counts", counts.all { it > 0 })
+        assertTrue("Expected fewer enemies on floor 1 (avg < 18), got $avg ($counts)", avg < 18.0)
+
+        assertTrue(DungeonGenerator.generate(3, seed = 42L).enemies.any { it.kind.isBoss })
+        assertTrue(DungeonGenerator.generate(6, seed = 42L).enemies.any { it.kind.isBoss })
+
+        assertEquals(6, com.example.model.ArmorSetId.entries.size)
+        assertEquals(39, com.example.model.AudioEvent.entries.size)
+    }
 }

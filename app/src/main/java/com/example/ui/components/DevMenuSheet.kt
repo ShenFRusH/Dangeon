@@ -477,6 +477,7 @@ private fun CategoryControls(
             FloatRow("Неуязвимость после удара", c.hitInvulnSec, d.hitInvulnSec, 0f..2.0f, fivePctFloat(d.hitInvulnSec), "с", "hit_iframe") { onUpdate(c.copy(hitInvulnSec = it)) }
         }
         DevTuningCategory.COMBAT -> {
+            FloatRow("Цена удара (выносл.)", c.attackStaminaCost, d.attackStaminaCost, 0f..60f, 0.5f, "ед.", "c_stam_cost", "Шаг 1–2: ×1.0, шаг 3: ×1.25") { onUpdate(c.copy(attackStaminaCost = it)) }
             FloatRow("Окно сброса комбо", c.comboResetSec, d.comboResetSec, 0.2f..3.0f, fivePctFloat(d.comboResetSec), "с", "c_combo") { onUpdate(c.copy(comboResetSec = it)) }
             FloatRow("Длит. удара (шаг 1–2)", c.attackDurStep12Sec, d.attackDurStep12Sec, 0.08f..1.0f, fivePctFloat(d.attackDurStep12Sec), "с", "c_dur12") { onUpdate(c.copy(attackDurStep12Sec = it)) }
             FloatRow("Длит. удара (шаг 3)", c.attackDurStep3Sec, d.attackDurStep3Sec, 0.08f..1.2f, fivePctFloat(d.attackDurStep3Sec), "с", "c_dur3") { onUpdate(c.copy(attackDurStep3Sec = it)) }
