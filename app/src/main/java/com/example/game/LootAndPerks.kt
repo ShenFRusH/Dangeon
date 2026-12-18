@@ -56,7 +56,7 @@ object LootAndPerks {
                 slot = EquipSlot.OFFHAND,
                 rarity = ItemRarity.WORN,
                 armor = origin.startingShieldArmor,
-                bonusHp = if (origin == HeroOrigin.MAN_AT_ARMS) 15 else 0
+                bonusHp = origin.startingShieldBonusHp
             )
         } else null
 
@@ -210,41 +210,42 @@ object LootAndPerks {
         fun stacks(p: PerkId) = perks.count { it == p }
         fun forge(f: ForgeUpgradeType) = forgeLevels[f] ?: 0
 
-        val baseHp = 95 + tVit * 18 + gear.sumOf { it.bonusHp } + forge(ForgeUpgradeType.FIT_ARMOR) * 15
-        val hpMult = (1f + stacks(PerkId.IRON_RESOLVE) * 0.25f) * tuning.heroHpFactor
-        val maxHp = (baseHp * hpMult).roundToInt().coerceAtLeast(10)
+        val baseHp = tuning.baseHp + tVit * tuning.hpPerVit + gear.sumOf { it.bonusHp } + forge(ForgeUpgradeType.FIT_ARMOR) * 15
+        val hpMult = 1f + stacks(PerkId.IRON_RESOLVE) * 0.25f
+        val maxHp = (baseHp * hpMult).roundToInt().coerceAtLeast(1)
 
-        val maxStamina = ((80f + tEnd * 12f + gear.sumOf { it.bonusStamina } + forge(ForgeUpgradeType.DRILL_STAMINA) * 12f) *
-            tuning.heroStaminaFactor).coerceAtLeast(20f)
-        val staminaRegen = (24f + tEnd * 1.4f) * (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f) *
-            tuning.heroStaminaRegenFactor
+        val maxStamina = (tuning.baseStamina.toFloat() + tEnd * tuning.staminaPerEnd +
+            gear.sumOf { it.bonusStamina } + forge(ForgeUpgradeType.DRILL_STAMINA) * 12f)
+            .coerceAtLeast(5f)
+        val staminaRegen = (tuning.baseStaminaRegen + tEnd * tuning.staminaRegenPerEnd) *
+            (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f)
 
-        val rawDmg = (weapon.totalDamage + tStr * 3).toFloat()
+        val rawDmg = (weapon.totalDamage + tStr * tuning.damagePerStr).toFloat()
         val dmgMult = (1f + stacks(PerkId.KEEN_EDGE) * 0.18f) *
-            (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f) *
-            tuning.heroDamageFactor
-        val dmgMin = (rawDmg * dmgMult * 0.88f).roundToInt().coerceAtLeast(1)
-        val dmgMax = (rawDmg * dmgMult * 1.12f).roundToInt().coerceAtLeast(dmgMin + 1)
+            (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f)
+        val dmgMin = (rawDmg * dmgMult * (tuning.damageSpreadMinPct / 100f)).roundToInt().coerceAtLeast(1)
+        val dmgMax = (rawDmg * dmgMult * (tuning.damageSpreadMaxPct / 100f)).roundToInt().coerceAtLeast(dmgMin)
 
-        val totalArmor = ((tEnd * 2 + gear.sumOf { it.armor } +
+        // Armor from END removed per user specification
+        val totalArmor = (gear.sumOf { it.armor } +
             forge(ForgeUpgradeType.FIT_ARMOR) * 3 +
-            stacks(PerkId.TEMPERED_PLATE) * 14) * tuning.heroArmorFactor).roundToInt().coerceAtLeast(0)
+            stacks(PerkId.TEMPERED_PLATE) * 14).coerceAtLeast(0)
 
-        val critChance = (5f + tAgi * 2.5f + gear.sumOf { it.critBonusPct } +
-            stacks(PerkId.COLD_NERVE) * 12f + tuning.heroCritChanceBonus).coerceIn(0f, 100f)
-        val critMult = (tuning.heroCritDamageBase + stacks(PerkId.MORTAL_THRUST) * 0.40f).coerceAtLeast(1f)
+        val critChance = (tuning.baseCritChancePct + tAgi * tuning.critPerAgiPct +
+            gear.sumOf { it.critBonusPct } + stacks(PerkId.COLD_NERVE) * 12f).coerceIn(0f, 100f)
+        val critMult = (tuning.baseCritDamagePct / 100f + stacks(PerkId.MORTAL_THRUST) * 0.40f).coerceAtLeast(1f)
 
         val wpnSpeed = weapon.weaponKind?.speedMult ?: 1f
-        val attackSpeedMult = (wpnSpeed * (1f + (tAgi - 4) * 0.03f).coerceIn(0.8f, 1.85f) *
-            tuning.heroAttackSpeedFactor).coerceIn(0.3f, 4.0f)
+        val attackSpeedMult = (wpnSpeed * (1f + (tAgi - 4) * (tuning.attackSpeedPerAgiPct / 100f))
+            .coerceIn(0.5f, 2.5f)).coerceIn(0.3f, 4.0f)
 
-        val moveSpeed = (tuning.moveSpeed + (tAgi - 4) * 0.08f) *
+        val moveSpeed = (tuning.moveSpeed + (tAgi - 4) * tuning.moveSpeedPerAgi) *
             (if (stacks(PerkId.TIRELESS_MARCH) > 0) 1.14f else 1f)
 
         val satchel = forge(ForgeUpgradeType.FIELD_SATCHEL)
         val extraFlask = if (satchel > 0) satchel / 2 + 1 else 0
-        val maxFlasks = (3 + extraFlask + stacks(PerkId.SPARE_FLASK) + tuning.extraFlasks).coerceIn(0, 15)
-        val flaskHealAmount = (maxHp * (0.42f + satchel * 0.06f) * tuning.flaskHealFactor).roundToInt().coerceAtLeast(10)
+        val maxFlasks = (tuning.baseFlasks + extraFlask + stacks(PerkId.SPARE_FLASK)).coerceIn(0, 15)
+        val flaskHealAmount = (maxHp * (tuning.flaskHealPct / 100f + satchel * 0.06f)).roundToInt().coerceAtLeast(1)
 
         val cooldownMult = ((if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f) * tuning.cooldownFactor)
             .coerceIn(0.05f, 5.0f)

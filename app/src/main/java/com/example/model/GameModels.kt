@@ -24,12 +24,14 @@ enum class HeroOrigin(
     val baseEnd: Int,
     val skillCooldown: Float,
     val skillStaminaCost: Float,
+    val skillStunSec: Float,
     val startingWeaponKind: WeaponKind,
     val startingWeaponName: String,
     val startingWeaponDmg: Int,
     val hasStartingShield: Boolean,
     val startingShieldName: String,
-    val startingShieldArmor: Int
+    val startingShieldArmor: Int,
+    val startingShieldBonusHp: Int
 ) {
     MAN_AT_ARMS(
         title = "Латник",
@@ -37,19 +39,21 @@ enum class HeroOrigin(
         description = "Ветеран крепостной стражи. Тяжёлый меч, щит и крепкая выдержка.",
         skillName = "Удар щитом",
         skillShort = "Щит",
-        skillDesc = "Мощный толчок вперёд: урон, отбрасывание и оглушение на 1,8 с.",
-        baseStr = 6,
-        baseAgi = 4,
-        baseVit = 8,
-        baseEnd = 7,
+        skillDesc = "Мощный толчок вперёд: урон, отбрасывание и оглушение на 1,2 с.",
+        baseStr = 4,
+        baseAgi = 6,
+        baseVit = 4,
+        baseEnd = 5,
         skillCooldown = 4.5f,
-        skillStaminaCost = 28f,
+        skillStaminaCost = 10f,
+        skillStunSec = 1.2f,
         startingWeaponKind = WeaponKind.SWORD,
         startingWeaponName = "Гарнизонный меч",
-        startingWeaponDmg = 13,
+        startingWeaponDmg = 7,
         hasStartingShield = true,
         startingShieldName = "Обитый каплевидный щит",
-        startingShieldArmor = 10
+        startingShieldArmor = 4,
+        startingShieldBonusHp = 8
     ),
     EXECUTIONER(
         title = "Палач",
@@ -58,18 +62,20 @@ enum class HeroOrigin(
         skillName = "Рассекающий вихрь",
         skillShort = "Вихрь",
         skillDesc = "Широкий круговой удар вокруг себя, наносящий кровотечение всем врагам.",
-        baseStr = 9,
-        baseAgi = 5,
-        baseVit = 7,
+        baseStr = 6,
+        baseAgi = 3,
+        baseVit = 6,
         baseEnd = 5,
         skillCooldown = 5.5f,
         skillStaminaCost = 34f,
+        skillStunSec = 0.35f,
         startingWeaponKind = WeaponKind.AXE,
         startingWeaponName = "Тяжёлая секира палача",
-        startingWeaponDmg = 18,
+        startingWeaponDmg = 8,
         hasStartingShield = false,
         startingShieldName = "",
-        startingShieldArmor = 0
+        startingShieldArmor = 0,
+        startingShieldBonusHp = 0
     ),
     RANGER(
         title = "Следопыт",
@@ -84,17 +90,19 @@ enum class HeroOrigin(
         baseEnd = 6,
         skillCooldown = 3.2f,
         skillStaminaCost = 22f,
+        skillStunSec = 0f,
         startingWeaponKind = WeaponKind.SABER,
         startingWeaponName = "Тесак егеря",
         startingWeaponDmg = 12,
         hasStartingShield = true,
         startingShieldName = "Малый кулачный баклер",
-        startingShieldArmor = 5
+        startingShieldArmor = 5,
+        startingShieldBonusHp = 0
     )
 }
 
 enum class WeaponKind(val label: String, val range: Float, val arcDeg: Float, val speedMult: Float) {
-    SWORD("Меч", 2.05f, 115f, 1.0f),
+    SWORD("Меч", 1.3f, 70f, 1.0f),
     AXE("Секира", 2.35f, 130f, 0.84f),
     MACE("Булава", 1.95f, 105f, 0.92f),
     SABER("Тесак", 1.90f, 110f, 1.16f),

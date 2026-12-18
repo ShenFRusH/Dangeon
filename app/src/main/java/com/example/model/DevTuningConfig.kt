@@ -7,8 +7,8 @@ import kotlin.math.abs
 enum class DevTuningCategory(val title: String, val subtitle: String) {
     MOVEMENT("Движение", "Физика, джойстик, рывок и коллизии"),
     CAMERA("Камера", "Отдаление, высота, плавность и угол обзора"),
-    HERO("Герой", "Характеристики ГГ, броня и фляга"),
-    COMBAT("Бой", "Дальность, отдача, комбо и откаты"),
+    HERO("Герой", "Базовые характеристики, крит, фляга и реген"),
+    COMBAT("Бой", "Комбо, шаг, отдача, hit-stop и боевой клич"),
     ENEMIES("Мобы", "Здоровье, урон, скорость и ИИ врагов"),
     ITEMS("Предметы", "Лут, качество, статы, золото и опыт"),
     DUNGEON("Этажи", "Генерация подземелий (следующий этаж)")
@@ -16,21 +16,23 @@ enum class DevTuningCategory(val title: String, val subtitle: String) {
 
 @JsonClass(generateAdapter = true)
 data class DevTuningConfig(
-    // Movement & Physics (abstract parameters in у.е., baseline = 20)
+    // 1. Movement, Dash & Collisions (concrete physical units)
     val fixedStickSpeed: Boolean = true,
-    val moveSpeed: Float = 4.15f,
-    val moveAccelUnits: Int = BASE_UNITS,
-    val moveDecelUnits: Int = BASE_UNITS,
-    val turnSpeedUnits: Int = BASE_UNITS,
-    val joystickDeadzoneUnits: Int = BASE_UNITS,
-    val dashSpeed: Float = 12.2f,
-    val dashDuration: Float = 0.22f,
-    val dashCooldown: Float = 0.85f,
-    val dashStaminaCost: Float = 25f,
-    val inputBufferMs: Int = 170,
-    val heroRadius: Float = 0.36f,
+    val moveSpeed: Float = 2.2f,
+    val moveSpeedPerAgi: Float = 0.02f,
+    val moveAccel: Float = 5.0f,
+    val moveDecel: Float = 5.0f,
+    val turnSpeedDeg: Float = 40.0f,
+    val joystickDeadzone: Float = 0.20f,
+    val dashSpeed: Float = 5.0f,
+    val dashDuration: Float = 0.15f,
+    val dashCooldown: Float = 1.25f,
+    val dashStaminaCost: Float = 10.0f,
+    val dashInvulnBonusSec: Float = 0.08f,
+    val inputBufferMs: Int = 100,
+    val heroRadius: Float = 0.25f,
 
-    // Camera
+    // 2. Camera
     val cameraZoomUnits: Int = BASE_UNITS,
     val cameraDistOffset: Float = 9.2f,
     val cameraHeight: Float = 11.4f,
@@ -39,30 +41,47 @@ data class DevTuningConfig(
     val cameraFovLandscape: Float = 33f,
     val cameraShakeUnits: Int = BASE_UNITS,
 
-    // Hero stats
-    val heroHpUnits: Int = BASE_UNITS,
-    val heroStaminaUnits: Int = BASE_UNITS,
-    val heroStaminaRegenUnits: Int = BASE_UNITS,
-    val heroDamageUnits: Int = BASE_UNITS,
-    val heroArmorUnits: Int = BASE_UNITS,
-    val heroAttackSpeedUnits: Int = BASE_UNITS,
-    val heroCritChanceBonus: Float = 0f,
-    val heroCritDamageUnits: Int = BASE_UNITS,
-    val flaskHealUnits: Int = BASE_UNITS,
-    val extraFlasks: Int = 0,
+    // 3. Hero concrete stats (from Section 2)
     val godMode: Boolean = false,
+    val baseHp: Int = 15,
+    val hpPerVit: Int = 2,
+    val baseStamina: Int = 20,
+    val staminaPerEnd: Int = 5,
+    val baseStaminaRegen: Float = 5.0f,
+    val staminaRegenPerEnd: Float = 1.5f,
+    val damagePerStr: Int = 2,
+    val damageSpreadMinPct: Int = 85,
+    val damageSpreadMaxPct: Int = 100,
+    val baseCritChancePct: Float = 5.0f,
+    val critPerAgiPct: Float = 2.5f,
+    val baseCritDamagePct: Float = 150.0f,
+    val attackSpeedPerAgiPct: Float = 5.0f,
+    val baseFlasks: Int = 3,
+    val flaskHealPct: Float = 25.0f,
+    val hitInvulnSec: Float = 0.20f,
 
-    // Combat
+    // 4. Combat concrete timings & distances
+    val comboResetSec: Float = 0.75f,
+    val attackDurStep12Sec: Float = 0.25f,
+    val attackDurStep3Sec: Float = 0.35f,
+    val comboDmgStep1: Float = 1.00f,
+    val comboDmgStep2: Float = 1.05f,
+    val comboDmgStep3: Float = 1.15f,
+    val lungeDistStep12: Float = 0.20f,
+    val lungeDistStep3: Float = 0.50f,
+    val knockbackDistStep12: Float = 0.20f,
+    val knockbackDistStep3: Float = 0.40f,
+    val hitStopStep12Sec: Float = 0.20f,
+    val hitStopStep3Sec: Float = 0.60f,
+    val attackMoveSpeedRatio: Float = 0.15f,
+    val warCryCooldownSec: Float = 15.0f,
+    val warCryDurationSec: Float = 4.0f,
+    val warCryMoveBonusPct: Float = 15.0f,
+    val warCryAttackSpeedBonusPct: Float = 20.0f,
     val meleeRangeUnits: Int = BASE_UNITS,
-    val meleeLungeUnits: Int = BASE_UNITS,
-    val knockbackUnits: Int = BASE_UNITS,
-    val hitStopUnits: Int = BASE_UNITS,
-    val comboResetSec: Float = 0.95f,
-    val attackMoveSpeedUnits: Int = BASE_UNITS,
     val cooldownUnits: Int = BASE_UNITS,
-    val dashInvulnBonusSec: Float = 0.08f,
 
-    // Enemies & AI
+    // 5. Enemies & AI (у.е., baseline = 20)
     val enemyHpUnits: Int = BASE_UNITS,
     val enemyDamageUnits: Int = BASE_UNITS,
     val enemySpeedUnits: Int = BASE_UNITS,
@@ -71,45 +90,28 @@ data class DevTuningConfig(
     val enemyCooldownUnits: Int = BASE_UNITS,
     val enemySpawnUnits: Int = BASE_UNITS,
 
-    // Items & Loot
+    // 6. Items & Loot
     val itemDropChanceUnits: Int = BASE_UNITS,
     val itemQualityUnits: Int = BASE_UNITS,
     val itemStatUnits: Int = BASE_UNITS,
     val goldUnits: Int = BASE_UNITS,
     val ironUnits: Int = BASE_UNITS,
     val xpUnits: Int = BASE_UNITS,
-    val lootMagnetRadius: Float = 2.2f,
+    val lootMagnetRadius: Float = 1.5f,
 
-    // Dungeon generation & visibility
+    // 7. Dungeon generation & visibility
     val roomCountDelta: Int = 0,
     val corridorHalfWidth: Int = 1,
     val fogRevealRadius: Float = 7.2f,
     val propCountUnits: Int = BASE_UNITS
 ) {
     // Internal derived values (no backing fields — ignored by Moshi JSON)
-    val moveAccelRate: Float get() = BASE_MOVE_ACCEL * (moveAccelUnits / BASE_UNITS_F)
-    val moveDecelRate: Float get() = BASE_MOVE_DECEL * (moveDecelUnits / BASE_UNITS_F)
-    val turnSpeedRate: Float get() = BASE_TURN_SPEED * (turnSpeedUnits / BASE_UNITS_F)
-    val joystickDeadzoneFraction: Float get() = BASE_DEADZONE * (joystickDeadzoneUnits / BASE_UNITS_F)
-
+    val turnSpeedRadPerSec: Float get() = turnSpeedDeg * (Math.PI.toFloat() / 180f)
     val cameraZoomFactor: Float get() = cameraZoomUnits / BASE_UNITS_F
     val cameraSmoothRate: Float get() = BASE_CAM_SMOOTH * (cameraSmoothUnits / BASE_UNITS_F)
     val cameraShakeFactor: Float get() = cameraShakeUnits / BASE_UNITS_F
 
-    val heroHpFactor: Float get() = heroHpUnits / BASE_UNITS_F
-    val heroStaminaFactor: Float get() = heroStaminaUnits / BASE_UNITS_F
-    val heroStaminaRegenFactor: Float get() = heroStaminaRegenUnits / BASE_UNITS_F
-    val heroDamageFactor: Float get() = heroDamageUnits / BASE_UNITS_F
-    val heroArmorFactor: Float get() = heroArmorUnits / BASE_UNITS_F
-    val heroAttackSpeedFactor: Float get() = heroAttackSpeedUnits / BASE_UNITS_F
-    val heroCritDamageBase: Float get() = BASE_CRIT_DAMAGE * (heroCritDamageUnits / BASE_UNITS_F)
-    val flaskHealFactor: Float get() = flaskHealUnits / BASE_UNITS_F
-
     val meleeRangeFactor: Float get() = meleeRangeUnits / BASE_UNITS_F
-    val meleeLungeFactor: Float get() = meleeLungeUnits / BASE_UNITS_F
-    val knockbackFactor: Float get() = knockbackUnits / BASE_UNITS_F
-    val hitStopFactor: Float get() = hitStopUnits / BASE_UNITS_F
-    val attackMoveSpeedRatio: Float get() = (BASE_ATTACK_MOVE_RATIO * (attackMoveSpeedUnits / BASE_UNITS_F)).coerceIn(0f, 1f)
     val cooldownFactor: Float get() = cooldownUnits / BASE_UNITS_F
 
     val enemyHpFactor: Float get() = enemyHpUnits / BASE_UNITS_F
@@ -132,18 +134,24 @@ data class DevTuningConfig(
         fun clean(v: Float, def: Float, min: Float, max: Float): Float =
             if (v.isFinite()) v.coerceIn(min, max) else def
 
+        val minSpread = damageSpreadMinPct.coerceIn(10, 150)
+        val maxSpread = damageSpreadMaxPct.coerceIn(minSpread, 200)
+
         return copy(
-            moveSpeed = clean(moveSpeed, DEFAULT.moveSpeed, 1.5f, 10.0f),
-            moveAccelUnits = moveAccelUnits.coerceIn(1, 60),
-            moveDecelUnits = moveDecelUnits.coerceIn(1, 80),
-            turnSpeedUnits = turnSpeedUnits.coerceIn(2, 50),
-            joystickDeadzoneUnits = joystickDeadzoneUnits.coerceIn(4, 90),
-            dashSpeed = clean(dashSpeed, DEFAULT.dashSpeed, 4.0f, 24.0f),
-            dashDuration = clean(dashDuration, DEFAULT.dashDuration, 0.08f, 0.60f),
-            dashCooldown = clean(dashCooldown, DEFAULT.dashCooldown, 0.05f, 3.0f),
+            moveSpeed = clean(moveSpeed, DEFAULT.moveSpeed, 0.5f, 10.0f),
+            moveSpeedPerAgi = clean(moveSpeedPerAgi, DEFAULT.moveSpeedPerAgi, 0.0f, 0.5f),
+            moveAccel = clean(moveAccel, DEFAULT.moveAccel, 0.5f, 60.0f),
+            moveDecel = clean(moveDecel, DEFAULT.moveDecel, 0.5f, 60.0f),
+            turnSpeedDeg = clean(turnSpeedDeg, DEFAULT.turnSpeedDeg, 10f, 720f),
+            joystickDeadzone = clean(joystickDeadzone, DEFAULT.joystickDeadzone, 0.02f, 0.50f),
+            dashSpeed = clean(dashSpeed, DEFAULT.dashSpeed, 1.0f, 24.0f),
+            dashDuration = clean(dashDuration, DEFAULT.dashDuration, 0.05f, 0.60f),
+            dashCooldown = clean(dashCooldown, DEFAULT.dashCooldown, 0.05f, 4.0f),
             dashStaminaCost = clean(dashStaminaCost, DEFAULT.dashStaminaCost, 0f, 80f),
-            inputBufferMs = inputBufferMs.coerceIn(40, 400),
-            heroRadius = clean(heroRadius, DEFAULT.heroRadius, 0.18f, 0.48f),
+            dashInvulnBonusSec = clean(dashInvulnBonusSec, DEFAULT.dashInvulnBonusSec, 0.0f, 0.8f),
+            inputBufferMs = inputBufferMs.coerceIn(20, 400),
+            heroRadius = clean(heroRadius, DEFAULT.heroRadius, 0.15f, 0.48f),
+
             cameraZoomUnits = cameraZoomUnits.coerceIn(11, 40),
             cameraDistOffset = clean(cameraDistOffset, DEFAULT.cameraDistOffset, 4.0f, 18.0f),
             cameraHeight = clean(cameraHeight, DEFAULT.cameraHeight, 4.0f, 22.0f),
@@ -151,24 +159,44 @@ data class DevTuningConfig(
             cameraFovPortrait = clean(cameraFovPortrait, DEFAULT.cameraFovPortrait, 24f, 72f),
             cameraFovLandscape = clean(cameraFovLandscape, DEFAULT.cameraFovLandscape, 20f, 65f),
             cameraShakeUnits = cameraShakeUnits.coerceIn(0, 50),
-            heroHpUnits = heroHpUnits.coerceIn(4, 100),
-            heroStaminaUnits = heroStaminaUnits.coerceIn(4, 100),
-            heroStaminaRegenUnits = heroStaminaRegenUnits.coerceIn(4, 100),
-            heroDamageUnits = heroDamageUnits.coerceIn(4, 100),
-            heroArmorUnits = heroArmorUnits.coerceIn(0, 100),
-            heroAttackSpeedUnits = heroAttackSpeedUnits.coerceIn(8, 60),
-            heroCritChanceBonus = clean(heroCritChanceBonus, DEFAULT.heroCritChanceBonus, -20f, 100f),
-            heroCritDamageUnits = heroCritDamageUnits.coerceIn(12, 50),
-            flaskHealUnits = flaskHealUnits.coerceIn(4, 60),
-            extraFlasks = extraFlasks.coerceIn(-2, 10),
+
+            baseHp = baseHp.coerceIn(1, 500),
+            hpPerVit = hpPerVit.coerceIn(0, 50),
+            baseStamina = baseStamina.coerceIn(5, 300),
+            staminaPerEnd = staminaPerEnd.coerceIn(0, 40),
+            baseStaminaRegen = clean(baseStaminaRegen, DEFAULT.baseStaminaRegen, 0.5f, 80f),
+            staminaRegenPerEnd = clean(staminaRegenPerEnd, DEFAULT.staminaRegenPerEnd, 0f, 15f),
+            damagePerStr = damagePerStr.coerceIn(0, 30),
+            damageSpreadMinPct = minSpread,
+            damageSpreadMaxPct = maxSpread,
+            baseCritChancePct = clean(baseCritChancePct, DEFAULT.baseCritChancePct, 0f, 100f),
+            critPerAgiPct = clean(critPerAgiPct, DEFAULT.critPerAgiPct, 0f, 20f),
+            baseCritDamagePct = clean(baseCritDamagePct, DEFAULT.baseCritDamagePct, 100f, 400f),
+            attackSpeedPerAgiPct = clean(attackSpeedPerAgiPct, DEFAULT.attackSpeedPerAgiPct, 0f, 30f),
+            baseFlasks = baseFlasks.coerceIn(0, 15),
+            flaskHealPct = clean(flaskHealPct, DEFAULT.flaskHealPct, 1f, 100f),
+            hitInvulnSec = clean(hitInvulnSec, DEFAULT.hitInvulnSec, 0f, 2.0f),
+
+            comboResetSec = clean(comboResetSec, DEFAULT.comboResetSec, 0.2f, 3.0f),
+            attackDurStep12Sec = clean(attackDurStep12Sec, DEFAULT.attackDurStep12Sec, 0.08f, 1.0f),
+            attackDurStep3Sec = clean(attackDurStep3Sec, DEFAULT.attackDurStep3Sec, 0.08f, 1.2f),
+            comboDmgStep1 = clean(comboDmgStep1, DEFAULT.comboDmgStep1, 0.2f, 3.0f),
+            comboDmgStep2 = clean(comboDmgStep2, DEFAULT.comboDmgStep2, 0.2f, 3.0f),
+            comboDmgStep3 = clean(comboDmgStep3, DEFAULT.comboDmgStep3, 0.2f, 4.0f),
+            lungeDistStep12 = clean(lungeDistStep12, DEFAULT.lungeDistStep12, 0f, 2.0f),
+            lungeDistStep3 = clean(lungeDistStep3, DEFAULT.lungeDistStep3, 0f, 2.5f),
+            knockbackDistStep12 = clean(knockbackDistStep12, DEFAULT.knockbackDistStep12, 0f, 3.0f),
+            knockbackDistStep3 = clean(knockbackDistStep3, DEFAULT.knockbackDistStep3, 0f, 3.5f),
+            hitStopStep12Sec = clean(hitStopStep12Sec, DEFAULT.hitStopStep12Sec, 0f, 1.0f),
+            hitStopStep3Sec = clean(hitStopStep3Sec, DEFAULT.hitStopStep3Sec, 0f, 1.5f),
+            attackMoveSpeedRatio = clean(attackMoveSpeedRatio, DEFAULT.attackMoveSpeedRatio, 0f, 1.0f),
+            warCryCooldownSec = clean(warCryCooldownSec, DEFAULT.warCryCooldownSec, 1.0f, 45.0f),
+            warCryDurationSec = clean(warCryDurationSec, DEFAULT.warCryDurationSec, 0.5f, 20.0f),
+            warCryMoveBonusPct = clean(warCryMoveBonusPct, DEFAULT.warCryMoveBonusPct, 0f, 100f),
+            warCryAttackSpeedBonusPct = clean(warCryAttackSpeedBonusPct, DEFAULT.warCryAttackSpeedBonusPct, 0f, 100f),
             meleeRangeUnits = meleeRangeUnits.coerceIn(10, 50),
-            meleeLungeUnits = meleeLungeUnits.coerceIn(0, 50),
-            knockbackUnits = knockbackUnits.coerceIn(0, 60),
-            hitStopUnits = hitStopUnits.coerceIn(0, 60),
-            comboResetSec = clean(comboResetSec, DEFAULT.comboResetSec, 0.3f, 2.5f),
-            attackMoveSpeedUnits = attackMoveSpeedUnits.coerceIn(0, 48),
             cooldownUnits = cooldownUnits.coerceIn(2, 60),
-            dashInvulnBonusSec = clean(dashInvulnBonusSec, DEFAULT.dashInvulnBonusSec, 0.0f, 0.5f),
+
             enemyHpUnits = enemyHpUnits.coerceIn(2, 100),
             enemyDamageUnits = enemyDamageUnits.coerceIn(2, 100),
             enemySpeedUnits = enemySpeedUnits.coerceIn(4, 60),
@@ -176,6 +204,7 @@ data class DevTuningConfig(
             enemyWindupUnits = enemyWindupUnits.coerceIn(6, 60),
             enemyCooldownUnits = enemyCooldownUnits.coerceIn(6, 60),
             enemySpawnUnits = enemySpawnUnits.coerceIn(0, 60),
+
             itemDropChanceUnits = itemDropChanceUnits.coerceIn(0, 80),
             itemQualityUnits = itemQualityUnits.coerceIn(0, 80),
             itemStatUnits = itemStatUnits.coerceIn(4, 80),
@@ -183,6 +212,7 @@ data class DevTuningConfig(
             ironUnits = ironUnits.coerceIn(0, 100),
             xpUnits = xpUnits.coerceIn(2, 100),
             lootMagnetRadius = clean(lootMagnetRadius, DEFAULT.lootMagnetRadius, 0.5f, 8.0f),
+
             roomCountDelta = roomCountDelta.coerceIn(-4, 6),
             corridorHalfWidth = corridorHalfWidth.coerceIn(1, 2),
             fogRevealRadius = clean(fogRevealRadius, DEFAULT.fogRevealRadius, 3.0f, 18.0f),
@@ -194,14 +224,16 @@ data class DevTuningConfig(
         DevTuningCategory.MOVEMENT -> copy(
             fixedStickSpeed = DEFAULT.fixedStickSpeed,
             moveSpeed = DEFAULT.moveSpeed,
-            moveAccelUnits = DEFAULT.moveAccelUnits,
-            moveDecelUnits = DEFAULT.moveDecelUnits,
-            turnSpeedUnits = DEFAULT.turnSpeedUnits,
-            joystickDeadzoneUnits = DEFAULT.joystickDeadzoneUnits,
+            moveSpeedPerAgi = DEFAULT.moveSpeedPerAgi,
+            moveAccel = DEFAULT.moveAccel,
+            moveDecel = DEFAULT.moveDecel,
+            turnSpeedDeg = DEFAULT.turnSpeedDeg,
+            joystickDeadzone = DEFAULT.joystickDeadzone,
             dashSpeed = DEFAULT.dashSpeed,
             dashDuration = DEFAULT.dashDuration,
             dashCooldown = DEFAULT.dashCooldown,
             dashStaminaCost = DEFAULT.dashStaminaCost,
+            dashInvulnBonusSec = DEFAULT.dashInvulnBonusSec,
             inputBufferMs = DEFAULT.inputBufferMs,
             heroRadius = DEFAULT.heroRadius
         )
@@ -215,27 +247,44 @@ data class DevTuningConfig(
             cameraShakeUnits = DEFAULT.cameraShakeUnits
         )
         DevTuningCategory.HERO -> copy(
-            heroHpUnits = DEFAULT.heroHpUnits,
-            heroStaminaUnits = DEFAULT.heroStaminaUnits,
-            heroStaminaRegenUnits = DEFAULT.heroStaminaRegenUnits,
-            heroDamageUnits = DEFAULT.heroDamageUnits,
-            heroArmorUnits = DEFAULT.heroArmorUnits,
-            heroAttackSpeedUnits = DEFAULT.heroAttackSpeedUnits,
-            heroCritChanceBonus = DEFAULT.heroCritChanceBonus,
-            heroCritDamageUnits = DEFAULT.heroCritDamageUnits,
-            flaskHealUnits = DEFAULT.flaskHealUnits,
-            extraFlasks = DEFAULT.extraFlasks,
-            godMode = DEFAULT.godMode
+            godMode = DEFAULT.godMode,
+            baseHp = DEFAULT.baseHp,
+            hpPerVit = DEFAULT.hpPerVit,
+            baseStamina = DEFAULT.baseStamina,
+            staminaPerEnd = DEFAULT.staminaPerEnd,
+            baseStaminaRegen = DEFAULT.baseStaminaRegen,
+            staminaRegenPerEnd = DEFAULT.staminaRegenPerEnd,
+            damagePerStr = DEFAULT.damagePerStr,
+            damageSpreadMinPct = DEFAULT.damageSpreadMinPct,
+            damageSpreadMaxPct = DEFAULT.damageSpreadMaxPct,
+            baseCritChancePct = DEFAULT.baseCritChancePct,
+            critPerAgiPct = DEFAULT.critPerAgiPct,
+            baseCritDamagePct = DEFAULT.baseCritDamagePct,
+            attackSpeedPerAgiPct = DEFAULT.attackSpeedPerAgiPct,
+            baseFlasks = DEFAULT.baseFlasks,
+            flaskHealPct = DEFAULT.flaskHealPct,
+            hitInvulnSec = DEFAULT.hitInvulnSec
         )
         DevTuningCategory.COMBAT -> copy(
-            meleeRangeUnits = DEFAULT.meleeRangeUnits,
-            meleeLungeUnits = DEFAULT.meleeLungeUnits,
-            knockbackUnits = DEFAULT.knockbackUnits,
-            hitStopUnits = DEFAULT.hitStopUnits,
             comboResetSec = DEFAULT.comboResetSec,
-            attackMoveSpeedUnits = DEFAULT.attackMoveSpeedUnits,
-            cooldownUnits = DEFAULT.cooldownUnits,
-            dashInvulnBonusSec = DEFAULT.dashInvulnBonusSec
+            attackDurStep12Sec = DEFAULT.attackDurStep12Sec,
+            attackDurStep3Sec = DEFAULT.attackDurStep3Sec,
+            comboDmgStep1 = DEFAULT.comboDmgStep1,
+            comboDmgStep2 = DEFAULT.comboDmgStep2,
+            comboDmgStep3 = DEFAULT.comboDmgStep3,
+            lungeDistStep12 = DEFAULT.lungeDistStep12,
+            lungeDistStep3 = DEFAULT.lungeDistStep3,
+            knockbackDistStep12 = DEFAULT.knockbackDistStep12,
+            knockbackDistStep3 = DEFAULT.knockbackDistStep3,
+            hitStopStep12Sec = DEFAULT.hitStopStep12Sec,
+            hitStopStep3Sec = DEFAULT.hitStopStep3Sec,
+            attackMoveSpeedRatio = DEFAULT.attackMoveSpeedRatio,
+            warCryCooldownSec = DEFAULT.warCryCooldownSec,
+            warCryDurationSec = DEFAULT.warCryDurationSec,
+            warCryMoveBonusPct = DEFAULT.warCryMoveBonusPct,
+            warCryAttackSpeedBonusPct = DEFAULT.warCryAttackSpeedBonusPct,
+            meleeRangeUnits = DEFAULT.meleeRangeUnits,
+            cooldownUnits = DEFAULT.cooldownUnits
         )
         DevTuningCategory.ENEMIES -> copy(
             enemyHpUnits = DEFAULT.enemyHpUnits,
@@ -301,14 +350,16 @@ data class DevTuningConfig(
             DevTuningCategory.MOVEMENT -> {
                 b("Фикс. скорость джойстика", fixedStickSpeed, DEFAULT.fixedStickSpeed)
                 f("Скорость бега", moveSpeed, DEFAULT.moveSpeed, "кл/с")
-                i("Разгон", moveAccelUnits, DEFAULT.moveAccelUnits, UNIT_LABEL)
-                i("Торможение (инерция)", moveDecelUnits, DEFAULT.moveDecelUnits, UNIT_LABEL)
-                i("Скорость поворота", turnSpeedUnits, DEFAULT.turnSpeedUnits, UNIT_LABEL)
-                i("Мёртвая зона джойстика", joystickDeadzoneUnits, DEFAULT.joystickDeadzoneUnits, UNIT_LABEL)
+                f("Скорость бега за ЛОВ", moveSpeedPerAgi, DEFAULT.moveSpeedPerAgi, "кл/с")
+                f("Разгон", moveAccel, DEFAULT.moveAccel, "кл/с²")
+                f("Торможение (инерция)", moveDecel, DEFAULT.moveDecel, "кл/с²")
+                f("Скорость поворота", turnSpeedDeg, DEFAULT.turnSpeedDeg, "°/с")
+                f("Мёртвая зона джойстика", joystickDeadzone, DEFAULT.joystickDeadzone)
                 f("Скорость рывка", dashSpeed, DEFAULT.dashSpeed, "кл/с")
                 f("Длительность рывка", dashDuration, DEFAULT.dashDuration, "с")
                 f("Откат рывка", dashCooldown, DEFAULT.dashCooldown, "с")
                 f("Цена рывка", dashStaminaCost, DEFAULT.dashStaminaCost, "ед.")
+                f("Доп. неуязвимость рывка", dashInvulnBonusSec, DEFAULT.dashInvulnBonusSec, "с")
                 i("Буфер нажатия", inputBufferMs, DEFAULT.inputBufferMs, "мс")
                 f("Радиус героя", heroRadius, DEFAULT.heroRadius, "кл.")
             }
@@ -323,26 +374,43 @@ data class DevTuningConfig(
             }
             DevTuningCategory.HERO -> {
                 b("Неуязвимость", godMode, DEFAULT.godMode)
-                i("Здоровье героя (ОЗ)", heroHpUnits, DEFAULT.heroHpUnits, UNIT_LABEL)
-                i("Запас выносливости", heroStaminaUnits, DEFAULT.heroStaminaUnits, UNIT_LABEL)
-                i("Реген выносливости", heroStaminaRegenUnits, DEFAULT.heroStaminaRegenUnits, UNIT_LABEL)
-                i("Урон героя", heroDamageUnits, DEFAULT.heroDamageUnits, UNIT_LABEL)
-                i("Броня героя", heroArmorUnits, DEFAULT.heroArmorUnits, UNIT_LABEL)
-                i("Скорость атаки", heroAttackSpeedUnits, DEFAULT.heroAttackSpeedUnits, UNIT_LABEL)
-                f("Бонус шанса крита", heroCritChanceBonus, DEFAULT.heroCritChanceBonus, "%")
-                i("Сила крита", heroCritDamageUnits, DEFAULT.heroCritDamageUnits, UNIT_LABEL)
-                i("Лечение фляги", flaskHealUnits, DEFAULT.flaskHealUnits, UNIT_LABEL)
-                i("Доп. заряды фляги", extraFlasks, DEFAULT.extraFlasks, "шт.")
+                i("Базовое ОЗ", baseHp, DEFAULT.baseHp, "ед.")
+                i("ОЗ за 1 СТО", hpPerVit, DEFAULT.hpPerVit, "ед.")
+                i("Базовая выносливость", baseStamina, DEFAULT.baseStamina, "ед.")
+                i("Выносливость за 1 ВЫД", staminaPerEnd, DEFAULT.staminaPerEnd, "ед.")
+                f("Базовый реген вын.", baseStaminaRegen, DEFAULT.baseStaminaRegen, "ед/с")
+                f("Реген вын. за 1 ВЫД", staminaRegenPerEnd, DEFAULT.staminaRegenPerEnd, "ед/с")
+                i("Урон за 1 СИЛ", damagePerStr, DEFAULT.damagePerStr, "ед.")
+                i("Мин. разброс урона", damageSpreadMinPct, DEFAULT.damageSpreadMinPct, "%")
+                i("Макс. разброс урона", damageSpreadMaxPct, DEFAULT.damageSpreadMaxPct, "%")
+                f("Базовый шанс крита", baseCritChancePct, DEFAULT.baseCritChancePct, "%")
+                f("Крит за 1 ЛОВ", critPerAgiPct, DEFAULT.critPerAgiPct, "%")
+                f("Базовая сила крита", baseCritDamagePct, DEFAULT.baseCritDamagePct, "%")
+                f("Скор. атаки за 1 ЛОВ", attackSpeedPerAgiPct, DEFAULT.attackSpeedPerAgiPct, "%")
+                i("Базовые заряды фляги", baseFlasks, DEFAULT.baseFlasks, "шт.")
+                f("Лечение фляги", flaskHealPct, DEFAULT.flaskHealPct, "%")
+                f("Неуязвимость после удара", hitInvulnSec, DEFAULT.hitInvulnSec, "с")
             }
             DevTuningCategory.COMBAT -> {
-                i("Дальность удара", meleeRangeUnits, DEFAULT.meleeRangeUnits, UNIT_LABEL)
-                i("Шаг вперёд при ударе", meleeLungeUnits, DEFAULT.meleeLungeUnits, UNIT_LABEL)
-                i("Отдача (отбрасывание)", knockbackUnits, DEFAULT.knockbackUnits, UNIT_LABEL)
-                i("Пауза при ударе", hitStopUnits, DEFAULT.hitStopUnits, UNIT_LABEL)
                 f("Окно сброса комбо", comboResetSec, DEFAULT.comboResetSec, "с")
-                i("Подвижность при ударе", attackMoveSpeedUnits, DEFAULT.attackMoveSpeedUnits, UNIT_LABEL)
+                f("Длит. удара (шаг 1–2)", attackDurStep12Sec, DEFAULT.attackDurStep12Sec, "с")
+                f("Длит. удара (шаг 3)", attackDurStep3Sec, DEFAULT.attackDurStep3Sec, "с")
+                f("Урон комбо (шаг 1)", comboDmgStep1, DEFAULT.comboDmgStep1)
+                f("Урон комбо (шаг 2)", comboDmgStep2, DEFAULT.comboDmgStep2)
+                f("Урон комбо (шаг 3)", comboDmgStep3, DEFAULT.comboDmgStep3)
+                f("Шаг вперёд (шаг 1–2)", lungeDistStep12, DEFAULT.lungeDistStep12, "кл.")
+                f("Шаг вперёд (шаг 3)", lungeDistStep3, DEFAULT.lungeDistStep3, "кл.")
+                f("Отдача (шаг 1–2)", knockbackDistStep12, DEFAULT.knockbackDistStep12, "кл.")
+                f("Отдача (шаг 3)", knockbackDistStep3, DEFAULT.knockbackDistStep3, "кл.")
+                f("Hit-stop (шаг 1–2)", hitStopStep12Sec, DEFAULT.hitStopStep12Sec, "с")
+                f("Hit-stop (шаг 3)", hitStopStep3Sec, DEFAULT.hitStopStep3Sec, "с")
+                f("Скорость при ударе", attackMoveSpeedRatio, DEFAULT.attackMoveSpeedRatio)
+                f("Откат боевого клича", warCryCooldownSec, DEFAULT.warCryCooldownSec, "с")
+                f("Длит. боевого клича", warCryDurationSec, DEFAULT.warCryDurationSec, "с")
+                f("Бонус бега (клич)", warCryMoveBonusPct, DEFAULT.warCryMoveBonusPct, "%")
+                f("Бонус атаки (клич)", warCryAttackSpeedBonusPct, DEFAULT.warCryAttackSpeedBonusPct, "%")
+                i("Дальность удара", meleeRangeUnits, DEFAULT.meleeRangeUnits, UNIT_LABEL)
                 i("Откаты умений", cooldownUnits, DEFAULT.cooldownUnits, UNIT_LABEL)
-                f("Доп. неуязвимость рывка", dashInvulnBonusSec, DEFAULT.dashInvulnBonusSec, "с")
             }
             DevTuningCategory.ENEMIES -> {
                 i("ОЗ врагов", enemyHpUnits, DEFAULT.enemyHpUnits, UNIT_LABEL)
@@ -376,14 +444,7 @@ data class DevTuningConfig(
         const val BASE_UNITS = 20
         const val UNIT_LABEL = "у.е."
         private const val BASE_UNITS_F = 20f
-
-        private const val BASE_MOVE_ACCEL = 14.0f
-        private const val BASE_MOVE_DECEL = 10.0f
-        private const val BASE_TURN_SPEED = 16.0f
-        private const val BASE_DEADZONE = 0.10f
         private const val BASE_CAM_SMOOTH = 7.5f
-        private const val BASE_CRIT_DAMAGE = 1.65f
-        private const val BASE_ATTACK_MOVE_RATIO = 0.42f
 
         val DEFAULT = DevTuningConfig()
 

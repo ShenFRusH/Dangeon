@@ -129,42 +129,43 @@ class DungeonAndRpgTest {
         val sim = DungeonSimulation(input)
         val cfg = DevTuningConfig.DEFAULT.copy(
             fixedStickSpeed = true,
-            moveSpeed = 4.15f,
-            moveAccelUnits = 20,
-            moveDecelUnits = 20,
-            joystickDeadzoneUnits = 20
+            moveSpeed = 2.2f,
+            moveSpeedPerAgi = 0f,
+            moveAccel = 5.0f,
+            moveDecel = 5.0f,
+            joystickDeadzone = 0.20f
         )
         sim.updateTuning(cfg)
         sim.startSandbox()
         fun speed(): Float = sim.buildHudSnapshot { _, _, _ -> null }.heroSpeed
 
         // Inside deadzone: stays completely still
-        input.setMove(0f, -0.05f)
+        input.setMove(0f, -0.10f)
         repeat(5) { sim.step(0.016f) }
         assertEquals(0f, speed(), 0.001f)
 
-        // Slight deflection past deadzone ramps up smoothly (not instant snap) toward full speed
-        input.setMove(0f, -0.20f)
+        // Slight deflection past deadzone ramps up linearly (5.0 * 0.016 = 0.08 кл/с after 1 step)
+        input.setMove(0f, -0.25f)
         sim.step(0.016f)
         val afterOneStep = speed()
-        assertTrue("Expected gradual acceleration, got $afterOneStep", afterOneStep > 0.2f && afterOneStep < cfg.moveSpeed * 0.7f)
+        assertTrue("Expected gradual acceleration, got $afterOneStep", afterOneStep > 0.05f && afterOneStep < cfg.moveSpeed * 0.2f)
 
-        repeat(60) { sim.step(0.016f) }
+        repeat(50) { sim.step(0.016f) }
         val cruiseSpeed = speed()
         assertEquals(
             "Slight deflection should reach full fixed move speed",
             cfg.moveSpeed,
             cruiseSpeed,
-            0.15f
+            0.1f
         )
 
         // Releasing stick keeps stopping inertia, then settles cleanly to 0
         input.setMove(0f, 0f)
         repeat(2) { sim.step(0.016f) }
         val afterRelease = speed()
-        assertTrue("Expected stopping inertia after release, got $afterRelease", afterRelease > 0.5f && afterRelease < cruiseSpeed)
+        assertTrue("Expected stopping inertia after release, got $afterRelease", afterRelease > 1.5f && afterRelease < cruiseSpeed)
 
-        repeat(90) { sim.step(0.016f) }
+        repeat(50) { sim.step(0.016f) }
         assertEquals(0f, speed(), 0.001f)
     }
 
@@ -172,29 +173,30 @@ class DungeonAndRpgTest {
     fun devTuningSanitizesAndAppliesUnits() {
         val dirty = DevTuningConfig.DEFAULT.copy(
             moveSpeed = Float.NaN,
-            moveAccelUnits = 999,
-            moveDecelUnits = -5,
+            moveAccel = 999f,
+            moveDecel = -5f,
             heroRadius = 2.0f,
             cameraZoomUnits = 200,
             enemyHpUnits = 0
         )
         val clean = dirty.sanitized()
         assertEquals(DevTuningConfig.DEFAULT.moveSpeed, clean.moveSpeed, 0.001f)
-        assertEquals(60, clean.moveAccelUnits)
-        assertEquals(1, clean.moveDecelUnits)
+        assertEquals(60f, clean.moveAccel, 0.001f)
+        assertEquals(0.5f, clean.moveDecel, 0.001f)
         assertEquals(0.48f, clean.heroRadius, 0.001f)
         assertEquals(40, clean.cameraZoomUnits)
         assertEquals(2, clean.enemyHpUnits)
-        assertEquals(20, DevTuningConfig.DEFAULT.heroHpUnits)
+        assertEquals(8, DungeonSimulation.BAG_CAPACITY)
 
-        val edited = DevTuningConfig.DEFAULT.copy(moveSpeed = 6.0f, heroHpUnits = 40)
+        val edited = DevTuningConfig.DEFAULT.copy(moveSpeed = 6.0f, baseHp = 30)
         assertEquals(2, edited.diffCount())
         assertEquals(1, edited.diffCount(DevTuningCategory.MOVEMENT))
         val resetMove = edited.resetCategory(DevTuningCategory.MOVEMENT)
         assertEquals(DevTuningConfig.DEFAULT.moveSpeed, resetMove.moveSpeed, 0.001f)
-        assertEquals(40, resetMove.heroHpUnits)
+        assertEquals(30, resetMove.baseHp)
         assertEquals(1, resetMove.diffCount())
 
+        // Verify Level-1 MAN_AT_ARMS exact stats from spec
         val origin = HeroOrigin.MAN_AT_ARMS
         val wpn = LootAndPerks.startingWeapon(origin)
         val off = LootAndPerks.startingOffhand(origin)
@@ -202,10 +204,26 @@ class DungeonAndRpgTest {
             origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
             wpn, off, null, null, emptyList(), emptyMap(), DevTuningConfig.DEFAULT
         )
-        val boostedStats = LootAndPerks.computeHeroStats(
-            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
-            wpn, off, null, null, emptyList(), emptyMap(), edited
+        assertEquals(31, baseStats.maxHp) // 15 + 4*2 + 8 shield bonus HP
+        assertEquals(45f, baseStats.maxStamina, 0.01f) // 20 + 5*5
+        assertEquals(12.5f, baseStats.staminaRegen, 0.01f) // 5 + 5*1.5
+        assertEquals(4, baseStats.armor) // Shield only, no armor from END
+        assertEquals(13, baseStats.damageMin) // (7 + 4*2) * 0.85 rounded = 13
+        assertEquals(15, baseStats.damageMax) // 7 + 4*2 = 15
+        assertEquals(20f, baseStats.critChancePct, 0.01f) // 5 + 6*2.5
+        assertEquals(1.5f, baseStats.critMult, 0.01f)
+        assertEquals(2.24f, baseStats.moveSpeed, 0.01f) // 2.2 + (6-4)*0.02
+        assertEquals(1.10f, baseStats.attackSpeedMult, 0.01f) // 1.0 * (1 + (6-4)*0.05)
+        assertEquals(3, baseStats.maxFlasks)
+        assertEquals(8, baseStats.flaskHealAmount) // 25% of 31 rounded = 8
+
+        // Verify EXECUTIONER has 0 armor (no armor from END)
+        val exec = HeroOrigin.EXECUTIONER
+        val execStats = LootAndPerks.computeHeroStats(
+            exec.baseStr, exec.baseAgi, exec.baseVit, exec.baseEnd,
+            LootAndPerks.startingWeapon(exec), LootAndPerks.startingOffhand(exec),
+            null, null, emptyList(), emptyMap(), DevTuningConfig.DEFAULT
         )
-        assertEquals(baseStats.maxHp * 2, boostedStats.maxHp)
+        assertEquals(0, execStats.armor)
     }
 }

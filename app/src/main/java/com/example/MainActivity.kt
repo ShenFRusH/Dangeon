@@ -131,7 +131,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 hud = hud,
                 overlay = overlay,
                 anvilNotice = anvilNotice,
-                joystickDeadzone = devTuning.joystickDeadzoneFraction,
+                joystickDeadzone = devTuning.joystickDeadzone,
                 onHudSnapshot = viewModel::onHudSnapshot,
                 onMove = viewModel.inputState::setMove,
                 onAttackPress = viewModel.inputState::triggerAttack,

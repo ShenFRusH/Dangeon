@@ -215,9 +215,13 @@ class HeroSim(
     var cryActiveTimer: Float = 0f,
     var hitFlash: Float = 0f,
     var currentSpeed: Float = 0f,
-    var touchingWall: Boolean = false
+    var touchingWall: Boolean = false,
+    var lungeTimer: Float = 0f,
+    var lungeDirX: Float = 0f,
+    var lungeDirZ: Float = 1f,
+    var lungeSpeed: Float = 0f
 ) {
-    var radius: Float = 0.36f
+    var radius: Float = 0.25f
 }
 
 class DungeonFloor(
