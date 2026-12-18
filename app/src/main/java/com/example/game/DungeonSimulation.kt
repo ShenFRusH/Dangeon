@@ -1,0 +1,1768 @@
+package com.example.game
+
+import com.example.model.ActiveRunData
+import com.example.model.AnvilState
+import com.example.model.AudioEvent
+import com.example.model.ComputedHeroStats
+import com.example.model.EnemyBarItem
+import com.example.model.EnemyKind
+import com.example.model.EquipSlot
+import com.example.model.FloatingTextItem
+import com.example.model.FloatingTextKind
+import com.example.model.ForgeUpgradeType
+import com.example.model.GearItem
+import com.example.model.HeroOrigin
+import com.example.model.HudSnapshot
+import com.example.model.InteractPrompt
+import com.example.model.InventoryState
+import com.example.model.ItemRarity
+import com.example.model.LevelUpOffer
+import com.example.model.MinimapSnapshot
+import com.example.model.PerkId
+import com.example.model.RunSummaryData
+import com.example.model.StatAttribute
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class DungeonSimulation(
+    val input: InputState
+) {
+    interface Listener {
+        fun onAudio(event: AudioEvent)
+        fun onHaptic(heavy: Boolean)
+        fun onLevelUp(offer: LevelUpOffer)
+        fun onOpenAnvil(state: AnvilState)
+        fun onFloorChanged(snapshot: ActiveRunData)
+        fun onRunEnded(summary: RunSummaryData)
+    }
+
+    companion object {
+        const val BAG_CAPACITY = 16
+        const val BASE_MOVE_SPEED = 4.15f
+        const val MOVE_ACCEL = 14.0f
+        const val TURN_SPEED = 16.0f
+        const val JOYSTICK_DEADZONE = 0.10f
+        const val DASH_SPEED = 12.2f
+        const val DASH_DURATION = 0.22f
+        const val DASH_COOLDOWN = 0.85f
+        const val DASH_STAMINA_COST = 25f
+        private const val INV_SQRT2 = 0.70710677f
+        private const val WAR_CRY_COOLDOWN = 11.0f
+        private const val WAR_CRY_DURATION = 6.0f
+    }
+
+    val lock = Any()
+
+    @Volatile
+    var paused: Boolean = false
+
+    @Volatile
+    var sandboxMode: Boolean = false
+        private set
+
+    private var sandboxResetCounter: Long = 1L
+
+    @Volatile
+    var listener: Listener? = null
+
+    private val rng = Random(System.currentTimeMillis())
+    private var nextId = 1000
+    private var runEnded = false
+
+    var origin: HeroOrigin = HeroOrigin.MAN_AT_ARMS
+        private set
+    private var runSeed: Long = 1L
+    private var forgeLevels: Map<ForgeUpgradeType, Int> = emptyMap()
+
+    var level: Int = 1; private set
+    var xp: Int = 0; private set
+    var xpToNext: Int = 55; private set
+    private var baseStr = 6
+    private var baseAgi = 4
+    private var baseVit = 8
+    private var baseEnd = 7
+
+    var runGold: Int = 0; private set
+    var runIron: Int = 0; private set
+    var kills: Int = 0; private set
+    var totalDamageDealt: Int = 0; private set
+
+    private val perks = mutableListOf<PerkId>()
+    var equippedWeapon: GearItem = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS); private set
+    var equippedOffhand: GearItem? = LootAndPerks.startingOffhand(HeroOrigin.MAN_AT_ARMS); private set
+    var equippedArmor: GearItem? = null; private set
+    var equippedHelm: GearItem? = null; private set
+    private val bag = mutableListOf<GearItem>()
+
+    private var anvilRestUsed = false
+    private var anvilSharpenPurchases = 0
+    private var pendingLevelUps = 0
+    private var lastHitEnemyId: Int? = null
+    private var lastHitTimer: Float = 0f
+    private var toastMessage: String? = null
+    private var toastTimer: Float = 0f
+
+    var stats: ComputedHeroStats = recalcStatsInternal(); private set
+    val hero = HeroSim()
+    var floor: DungeonFloor = DungeonGenerator.generate(1, 1L); private set
+
+    val lootDrops = mutableListOf<LootDropSim>()
+    val projectiles = mutableListOf<ProjectileSim>()
+    val particles = mutableListOf<ParticleSim>()
+    val slashEffects = mutableListOf<SlashEffectSim>()
+    val worldTexts = mutableListOf<FloatingWorldText>()
+
+    var elapsedTime: Float = 0f; private set
+    var shakeIntensity: Float = 0f; private set
+    var damageFlashAlpha: Float = 0f; private set
+    private var hitStopTimer: Float = 0f
+
+    fun startSandbox() {
+        synchronized(lock) {
+            sandboxMode = true
+            origin = HeroOrigin.MAN_AT_ARMS
+            forgeLevels = emptyMap()
+            runEnded = false
+            paused = false
+            level = 1
+            xp = 0
+            xpToNext = 55
+            baseStr = HeroOrigin.MAN_AT_ARMS.baseStr
+            baseAgi = HeroOrigin.MAN_AT_ARMS.baseAgi
+            baseVit = HeroOrigin.MAN_AT_ARMS.baseVit
+            baseEnd = HeroOrigin.MAN_AT_ARMS.baseEnd
+            runGold = 0
+            runIron = 0
+            kills = 0
+            totalDamageDealt = 0
+            perks.clear()
+            equippedWeapon = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS)
+            equippedOffhand = LootAndPerks.startingOffhand(HeroOrigin.MAN_AT_ARMS)
+            equippedArmor = null
+            equippedHelm = null
+            bag.clear()
+            pendingLevelUps = 0
+            lastHitEnemyId = null
+            toastMessage = null
+            toastTimer = 0f
+            stats = recalcStatsInternal()
+            floor = DungeonGenerator.generateSandbox(sandboxResetCounter++)
+            lootDrops.clear()
+            projectiles.clear()
+            particles.clear()
+            slashEffects.clear()
+            worldTexts.clear()
+            resetHeroSandboxTransform()
+            input.clearAll()
+        }
+    }
+
+    fun resetSandbox() {
+        synchronized(lock) {
+            if (!sandboxMode) {
+                startSandbox()
+                return
+            }
+            particles.clear()
+            resetHeroSandboxTransform()
+            input.clearAll()
+        }
+    }
+
+    private fun resetHeroSandboxTransform() {
+        hero.x = floor.spawnX
+        hero.z = floor.spawnZ
+        // Face directly up-screen in isometric view (-X, -Z) toward the obstacles
+        hero.yaw = (-3f * PI.toFloat()) / 4f
+        hero.vx = 0f
+        hero.vz = 0f
+        hero.currentSpeed = 0f
+        hero.touchingWall = false
+        hero.hp = stats.maxHp.toFloat()
+        hero.stamina = stats.maxStamina
+        hero.flaskCharges = stats.maxFlasks
+        hero.attackTimer = 0f
+        hero.dashTimer = 0f
+        hero.dashCooldown = 0f
+        hero.invulnTimer = 0f
+        hero.secondWindTimer = 0f
+        hero.skillCooldown = 0f
+        hero.cryCooldown = 0f
+        hero.cryActiveTimer = 0f
+        hero.hitFlash = 0f
+        shakeIntensity = 0f
+        damageFlashAlpha = 0f
+    }
+
+    fun startNewRun(chosenOrigin: HeroOrigin, upgrades: Map<ForgeUpgradeType, Int>) {
+        synchronized(lock) {
+            sandboxMode = false
+            origin = chosenOrigin
+            forgeLevels = upgrades
+            runSeed = Random.nextLong()
+            runEnded = false
+            paused = false
+            level = 1
+            xp = 0
+            xpToNext = 55
+            baseStr = chosenOrigin.baseStr
+            baseAgi = chosenOrigin.baseAgi
+            baseVit = chosenOrigin.baseVit
+            baseEnd = chosenOrigin.baseEnd
+            runGold = 0
+            runIron = 0
+            kills = 0
+            totalDamageDealt = 0
+            perks.clear()
+            equippedWeapon = LootAndPerks.startingWeapon(chosenOrigin)
+            equippedOffhand = LootAndPerks.startingOffhand(chosenOrigin)
+            equippedArmor = null
+            equippedHelm = null
+            bag.clear()
+            anvilRestUsed = false
+            anvilSharpenPurchases = 0
+            pendingLevelUps = 0
+            lastHitEnemyId = null
+            toastMessage = "Спуск начат: ${chosenOrigin.title}"
+            toastTimer = 2.6f
+            stats = recalcStatsInternal()
+            hero.hp = stats.maxHp.toFloat()
+            hero.stamina = stats.maxStamina
+            hero.flaskCharges = stats.maxFlasks
+            loadFloorInternal(1)
+            input.clearAll()
+        }
+    }
+
+    fun restoreRun(data: ActiveRunData, upgrades: Map<ForgeUpgradeType, Int>) {
+        synchronized(lock) {
+            sandboxMode = false
+            origin = data.origin
+            forgeLevels = upgrades
+            runSeed = data.seed
+            runEnded = false
+            paused = false
+            level = data.level
+            xp = data.xp
+            xpToNext = data.xpToNext
+            baseStr = data.str
+            baseAgi = data.agi
+            baseVit = data.vit
+            baseEnd = data.end
+            runGold = data.runGold
+            runIron = data.runIron
+            kills = data.kills
+            totalDamageDealt = data.totalDamageDealt
+            perks.clear()
+            perks.addAll(data.perks)
+            equippedWeapon = data.equippedWeapon
+            equippedOffhand = data.equippedOffhand
+            equippedArmor = data.equippedArmor
+            equippedHelm = data.equippedHelm
+            bag.clear()
+            bag.addAll(data.bag.take(BAG_CAPACITY))
+            anvilRestUsed = data.anvilRestUsed
+            anvilSharpenPurchases = 0
+            pendingLevelUps = 0
+            stats = recalcStatsInternal()
+            hero.hp = data.currentHp.coerceIn(1f, stats.maxHp.toFloat())
+            hero.stamina = stats.maxStamina
+            hero.flaskCharges = data.flaskCharges.coerceIn(0, stats.maxFlasks)
+            loadFloorInternal(data.floor)
+            toastMessage = "Возвращение на этаж ${data.floor}"
+            toastTimer = 2.2f
+            input.clearAll()
+        }
+    }
+
+    private fun loadFloorInternal(floorNum: Int) {
+        floor = DungeonGenerator.generate(floorNum, runSeed)
+        lootDrops.clear()
+        projectiles.clear()
+        particles.clear()
+        slashEffects.clear()
+        worldTexts.clear()
+        hero.x = floor.spawnX
+        hero.z = floor.spawnZ
+        hero.vx = 0f
+        hero.vz = 0f
+        hero.attackTimer = 0f
+        hero.dashTimer = 0f
+        hero.invulnTimer = 0.6f
+        hero.hitFlash = 0f
+        shakeIntensity = 0f
+        damageFlashAlpha = 0f
+        lastHitEnemyId = null
+        anvilRestUsed = false
+        anvilSharpenPurchases = 0
+        revealFog(hero.x, hero.z, 7.2f)
+    }
+
+    private fun recalcStatsInternal(): ComputedHeroStats = LootAndPerks.computeHeroStats(
+        str = baseStr,
+        agi = baseAgi,
+        vit = baseVit,
+        end = baseEnd,
+        weapon = equippedWeapon,
+        offhand = equippedOffhand,
+        armor = equippedArmor,
+        helm = equippedHelm,
+        perks = perks,
+        forgeLevels = forgeLevels
+    )
+
+    fun exportSnapshot(): ActiveRunData = synchronized(lock) {
+        ActiveRunData(
+            floor = floor.floorNumber,
+            seed = runSeed,
+            origin = origin,
+            level = level,
+            xp = xp,
+            xpToNext = xpToNext,
+            currentHp = hero.hp,
+            flaskCharges = hero.flaskCharges,
+            str = baseStr,
+            agi = baseAgi,
+            vit = baseVit,
+            end = baseEnd,
+            runGold = runGold,
+            runIron = runIron,
+            kills = kills,
+            totalDamageDealt = totalDamageDealt,
+            perks = perks.toList(),
+            equippedWeapon = equippedWeapon,
+            equippedOffhand = equippedOffhand,
+            equippedArmor = equippedArmor,
+            equippedHelm = equippedHelm,
+            bag = bag.toList(),
+            anvilRestUsed = anvilRestUsed
+        )
+    }
+
+    fun getInventoryState(): InventoryState = synchronized(lock) {
+        InventoryState(
+            origin = origin,
+            level = level,
+            stats = stats,
+            weapon = equippedWeapon,
+            offhand = equippedOffhand,
+            armor = equippedArmor,
+            helm = equippedHelm,
+            bag = bag.toList(),
+            bagCapacity = BAG_CAPACITY,
+            perks = perks.groupingBy { it }.eachCount(),
+            runGold = runGold,
+            runIron = runIron
+        )
+    }
+
+    fun equipItem(itemId: String): InventoryState = synchronized(lock) {
+        val idx = bag.indexOfFirst { it.id == itemId }
+        if (idx >= 0) {
+            val item = bag.removeAt(idx)
+            when (item.slot) {
+                EquipSlot.WEAPON -> {
+                    bag.add(equippedWeapon)
+                    equippedWeapon = item
+                }
+                EquipSlot.OFFHAND -> {
+                    equippedOffhand?.let { bag.add(it) }
+                    equippedOffhand = item
+                }
+                EquipSlot.ARMOR -> {
+                    equippedArmor?.let { bag.add(it) }
+                    equippedArmor = item
+                }
+                EquipSlot.HELM -> {
+                    equippedHelm?.let { bag.add(it) }
+                    equippedHelm = item
+                }
+            }
+            val oldMax = stats.maxHp
+            stats = recalcStatsInternal()
+            val hpDiff = stats.maxHp - oldMax
+            if (hpDiff > 0) hero.hp += hpDiff
+            hero.hp = hero.hp.coerceAtMost(stats.maxHp.toFloat())
+            hero.stamina = hero.stamina.coerceAtMost(stats.maxStamina)
+            listener?.onAudio(AudioEvent.LOOT_GEAR)
+        }
+        getInventoryState()
+    }
+
+    fun salvageItem(itemId: String): InventoryState = synchronized(lock) {
+        val idx = bag.indexOfFirst { it.id == itemId }
+        if (idx >= 0) {
+            val item = bag.removeAt(idx)
+            val gold = (item.rarity.salvageGold * (1f + (floor.floorNumber - 1) * 0.12f)).roundToInt()
+            val iron = item.rarity.salvageIron
+            runGold += gold
+            runIron += iron
+            listener?.onAudio(AudioEvent.COIN)
+        }
+        getInventoryState()
+    }
+
+    fun applyLevelUp(attr: StatAttribute, perk: PerkId) {
+        var nextOffer: LevelUpOffer? = null
+        synchronized(lock) {
+            when (attr) {
+                StatAttribute.STR -> baseStr++
+                StatAttribute.AGI -> baseAgi++
+                StatAttribute.VIT -> baseVit++
+                StatAttribute.END -> baseEnd++
+            }
+            perks.add(perk)
+            val oldMax = stats.maxHp
+            stats = recalcStatsInternal()
+            val gain = (stats.maxHp - oldMax).coerceAtLeast(0)
+            hero.hp = (hero.hp + gain + stats.maxHp * 0.18f).coerceAtMost(stats.maxHp.toFloat())
+            if (perk == PerkId.SPARE_FLASK) {
+                hero.flaskCharges = (hero.flaskCharges + 2).coerceAtMost(stats.maxFlasks)
+            }
+            if (perk == PerkId.IRON_RESOLVE) {
+                hero.hp = (hero.hp + stats.maxHp * 0.2f).coerceAtMost(stats.maxHp.toFloat())
+            }
+            hero.stamina = stats.maxStamina
+            pendingLevelUps = (pendingLevelUps - 1).coerceAtLeast(0)
+            if (pendingLevelUps > 0) {
+                nextOffer = LevelUpOffer(level, LootAndPerks.rollPerkChoices(perks, rng))
+            } else {
+                paused = false
+            }
+            listener?.onAudio(AudioEvent.ANVIL)
+        }
+        nextOffer?.let { listener?.onLevelUp(it) }
+    }
+
+    fun getAnvilState(): AnvilState = synchronized(lock) {
+        AnvilState(
+            restUsed = anvilRestUsed,
+            sharpenCost = 35 + anvilSharpenPurchases * 30 + (floor.floorNumber - 1) * 15,
+            sharpenBonus = 3,
+            forgeCost = 55 + (floor.floorNumber - 1) * 20,
+            weaponName = equippedWeapon.displayName,
+            weaponDamage = equippedWeapon.totalDamage,
+            runGold = runGold
+        )
+    }
+
+    fun useAnvilRest(): AnvilState = synchronized(lock) {
+        if (!anvilRestUsed) {
+            anvilRestUsed = true
+            hero.hp = (hero.hp + stats.maxHp * 0.6f).coerceAtMost(stats.maxHp.toFloat())
+            hero.flaskCharges = (hero.flaskCharges + 2).coerceAtMost(stats.maxFlasks)
+            hero.stamina = stats.maxStamina
+            listener?.onAudio(AudioEvent.FLASK)
+        }
+        getAnvilState()
+    }
+
+    fun useAnvilSharpen(): AnvilState = synchronized(lock) {
+        val cost = 35 + anvilSharpenPurchases * 30 + (floor.floorNumber - 1) * 15
+        if (runGold >= cost) {
+            runGold -= cost
+            anvilSharpenPurchases++
+            equippedWeapon = equippedWeapon.copy(sharpenCount = equippedWeapon.sharpenCount + 1)
+            stats = recalcStatsInternal()
+            listener?.onAudio(AudioEvent.ANVIL)
+            listener?.onHaptic(true)
+        }
+        getAnvilState()
+    }
+
+    fun useAnvilForge(): Pair<AnvilState, String?> = synchronized(lock) {
+        val cost = 55 + (floor.floorNumber - 1) * 20
+        var msg: String? = null
+        if (bag.size >= BAG_CAPACITY) {
+            msg = "Сумка полна — переплавьте лишнее"
+        } else if (runGold >= cost) {
+            runGold -= cost
+            val item = LootAndPerks.generateLoot(
+                floor = floor.floorNumber + 1,
+                qualityBonus = stats.qualityBonus + 0.15f,
+                rng = rng,
+                minRarity = ItemRarity.FORGED
+            )
+            bag.add(item)
+            msg = "Выковано: ${item.displayName}"
+            listener?.onAudio(AudioEvent.ANVIL)
+        }
+        getAnvilState() to msg
+    }
+
+    fun triggerInteract() {
+        var openAnvilState: AnvilState? = null
+        var descendedSnapshot: ActiveRunData? = null
+        synchronized(lock) {
+            if (paused || runEnded) return
+            when (val prompt = computeInteractPromptInternal()) {
+                is InteractPrompt.PickupGear -> {
+                    if (bag.size >= BAG_CAPACITY) {
+                        toastMessage = "Сумка полна — переплавьте лишнее"
+                        toastTimer = 2.2f
+                    } else {
+                        val idx = lootDrops.indexOfFirst { it.id == prompt.dropId }
+                        if (idx >= 0) {
+                            val drop = lootDrops.removeAt(idx)
+                            drop.item?.let { item ->
+                                bag.add(item)
+                                spawnText(hero.x, 1.5f, hero.z, "+ ${item.name}", FloatingTextKind.STATUS, 0.95f)
+                                listener?.onAudio(AudioEvent.LOOT_GEAR)
+                            }
+                        }
+                    }
+                }
+                is InteractPrompt.UseAnvil -> {
+                    paused = true
+                    input.clearAll()
+                    openAnvilState = getAnvilState()
+                }
+                is InteractPrompt.DescendStairs -> {
+                    if (prompt.lockedByBoss) {
+                        toastMessage = "Сначала повергните стража этажа"
+                        toastTimer = 2.0f
+                    } else {
+                        val ironBonus = (4 + floor.floorNumber * 2).let { (it * stats.lootMult).roundToInt() }
+                        runIron += ironBonus
+                        val nextFloor = floor.floorNumber + 1
+                        hero.hp = (hero.hp + stats.maxHp * 0.15f).coerceAtMost(stats.maxHp.toFloat())
+                        loadFloorInternal(nextFloor)
+                        toastMessage = "Этаж $nextFloor · ${floor.biome.title} (+$ironBonus руды)"
+                        toastTimer = 2.8f
+                        listener?.onAudio(AudioEvent.STAIRS)
+                        listener?.onHaptic(true)
+                        descendedSnapshot = exportSnapshot()
+                    }
+                }
+                null -> Unit
+            }
+        }
+        openAnvilState?.let { listener?.onOpenAnvil(it) }
+        descendedSnapshot?.let { listener?.onFloorChanged(it) }
+    }
+
+    fun abandonRun(): RunSummaryData = synchronized(lock) {
+        runEnded = true
+        paused = true
+        RunSummaryData(
+            origin = origin,
+            floorReached = floor.floorNumber,
+            kills = kills,
+            totalDamageDealt = totalDamageDealt,
+            goldEarned = runGold,
+            ironEarned = runIron,
+            causeOfEnd = "Отступление в лагерь",
+            isRetreat = true,
+            bestWeaponName = equippedWeapon.displayName
+        )
+    }
+
+    fun step(rawDt: Float) {
+        val dt = rawDt.coerceIn(0f, 0.04f)
+        var pendingOffer: LevelUpOffer? = null
+        var deathSummary: RunSummaryData? = null
+        val audioQueue = mutableListOf<AudioEvent>()
+        var hapticLight = false
+        var hapticHeavy = false
+
+        synchronized(lock) {
+            elapsedTime += dt
+            if (paused || runEnded) return
+
+            if (toastTimer > 0f) {
+                toastTimer -= dt
+                if (toastTimer <= 0f) toastMessage = null
+            }
+            if (shakeIntensity > 0f) shakeIntensity = (shakeIntensity - dt * 2.6f).coerceAtLeast(0f)
+            if (damageFlashAlpha > 0f) damageFlashAlpha = (damageFlashAlpha - dt * 2.4f).coerceAtLeast(0f)
+            if (lastHitTimer > 0f) {
+                lastHitTimer -= dt
+                if (lastHitTimer <= 0f) lastHitEnemyId = null
+            }
+
+            if (hitStopTimer > 0f) {
+                hitStopTimer -= dt
+                updateParticles(dt * 0.25f)
+                return
+            }
+
+            // Hero timers
+            hero.attackTimer = (hero.attackTimer - dt).coerceAtLeast(0f)
+            hero.comboResetTimer = (hero.comboResetTimer - dt).coerceAtLeast(0f)
+            if (hero.comboResetTimer <= 0f) hero.comboStep = 0
+            hero.dashCooldown = (hero.dashCooldown - dt).coerceAtLeast(0f)
+            hero.invulnTimer = (hero.invulnTimer - dt).coerceAtLeast(0f)
+            hero.secondWindTimer = (hero.secondWindTimer - dt).coerceAtLeast(0f)
+            hero.skillCooldown = (hero.skillCooldown - dt).coerceAtLeast(0f)
+            hero.skillAnimTimer = (hero.skillAnimTimer - dt).coerceAtLeast(0f)
+            hero.cryCooldown = (hero.cryCooldown - dt).coerceAtLeast(0f)
+            hero.cryActiveTimer = (hero.cryActiveTimer - dt).coerceAtLeast(0f)
+            hero.hitFlash = (hero.hitFlash - dt * 5f).coerceAtLeast(0f)
+
+            // Regenerate stamina
+            val regenMult = (if (hero.secondWindTimer > 0f) 2.0f else 1.0f) *
+                (if (hero.attackTimer > 0f || hero.dashTimer > 0f) 0.25f else 1.0f)
+            hero.stamina = (hero.stamina + stats.staminaRegen * regenMult * dt).coerceAtMost(stats.maxStamina)
+
+            // Isometric move mapping: camera at (+X, +Y, +Z) -> screen right = (+X, -Z), screen up = (-X, -Z)
+            val jx = input.moveScreenX
+            val jy = input.moveScreenY
+            var worldMoveX = (jx - jy) * INV_SQRT2
+            var worldMoveZ = (-jx - jy) * INV_SQRT2
+            val moveLen = hypot(worldMoveX, worldMoveZ)
+            if (moveLen > JOYSTICK_DEADZONE) {
+                if (moveLen > 1f) {
+                    worldMoveX /= moveLen
+                    worldMoveZ /= moveLen
+                }
+            } else {
+                worldMoveX = 0f
+                worldMoveZ = 0f
+            }
+
+            // Stage 1 sandbox: movement, dash, stamina & collisions only
+            if (sandboxMode) {
+                input.consumeFlask()
+                input.consumeCry()
+                input.consumeSkill()
+                input.consumeAttack()
+                if (hero.dashTimer <= 0f && input.consumeDash() && hero.dashCooldown <= 0f && hero.stamina >= stats.dashCost) {
+                    hero.stamina -= stats.dashCost
+                    hero.dashTimer = DASH_DURATION
+                    hero.dashCooldown = DASH_COOLDOWN * stats.cooldownMult
+                    if (moveLen > JOYSTICK_DEADZONE) {
+                        hero.dashDirX = worldMoveX / moveLen.coerceAtLeast(0.01f)
+                        hero.dashDirZ = worldMoveZ / moveLen.coerceAtLeast(0.01f)
+                        hero.yaw = atan2(hero.dashDirX, hero.dashDirZ)
+                    } else {
+                        hero.dashDirX = sin(hero.yaw)
+                        hero.dashDirZ = cos(hero.yaw)
+                    }
+                    spawnBurst(hero.x, 0.22f, hero.z, 8, 0.72f, 0.74f, 0.78f, 2.4f)
+                    audioQueue.add(AudioEvent.DASH)
+                    hapticLight = true
+                }
+                val prevX = hero.x
+                val prevZ = hero.z
+                if (hero.dashTimer > 0f) {
+                    hero.dashTimer -= dt
+                    moveWithCollision(hero.dashDirX * DASH_SPEED * dt, hero.dashDirZ * DASH_SPEED * dt)
+                } else {
+                    val targetVx = worldMoveX * stats.moveSpeed
+                    val targetVz = worldMoveZ * stats.moveSpeed
+                    hero.vx += (targetVx - hero.vx) * (MOVE_ACCEL * dt).coerceAtMost(1f)
+                    hero.vz += (targetVz - hero.vz) * (MOVE_ACCEL * dt).coerceAtMost(1f)
+                    moveWithCollision(hero.vx * dt, hero.vz * dt)
+                    if (moveLen > JOYSTICK_DEADZONE) {
+                        val targetYaw = atan2(worldMoveX, worldMoveZ)
+                        hero.yaw = lerpAngle(hero.yaw, targetYaw, (TURN_SPEED * dt).coerceAtMost(1f))
+                    }
+                }
+                hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
+                if (hero.currentSpeed > 0.35f) hero.walkCycle += dt * hero.currentSpeed * 2.5f
+                updateParticles(dt)
+                return@synchronized
+            }
+
+            // Flask
+            if (input.consumeFlask() && hero.flaskCharges > 0 && hero.hp < stats.maxHp - 1f) {
+                hero.flaskCharges--
+                val heal = stats.flaskHealAmount
+                hero.hp = (hero.hp + heal).coerceAtMost(stats.maxHp.toFloat())
+                spawnText(hero.x, 1.55f, hero.z, "+$heal ОЗ", FloatingTextKind.HEAL, 1.15f)
+                spawnBurst(hero.x, 0.9f, hero.z, 10, 0.85f, 0.25f, 0.22f, 2.2f)
+                audioQueue.add(AudioEvent.FLASK)
+                hapticLight = true
+            }
+
+            // War Cry
+            if (input.consumeCry() && hero.cryCooldown <= 0f) {
+                hero.cryCooldown = WAR_CRY_COOLDOWN * stats.cooldownMult
+                hero.cryActiveTimer = WAR_CRY_DURATION
+                shakeIntensity = maxOf(shakeIntensity, 0.22f)
+                slashEffects.add(SlashEffectSim(hero.x, hero.z, 0f, 3.2f, true, 0.92f, 0.72f, 0.32f, 0.32f, 0.32f))
+                spawnText(hero.x, 1.7f, hero.z, "КЛИЧ!", FloatingTextKind.STATUS, 1.2f)
+                for (e in floor.enemies) {
+                    val dx = e.x - hero.x
+                    val dz = e.z - hero.z
+                    val d = hypot(dx, dz)
+                    if (d in 0.01f..3.4f) {
+                        val push = if (e.kind.isBoss) 2.0f else 5.2f
+                        e.vx += (dx / d) * push
+                        e.vz += (dz / d) * push
+                        if (!e.kind.isBoss && e.state == EnemyAiState.WINDUP && !e.kind.isElite) {
+                            e.state = EnemyAiState.STUNNED
+                            e.stateTimer = 0.7f
+                            e.telegraphActive = false
+                        }
+                    }
+                }
+                audioQueue.add(AudioEvent.WAR_CRY)
+                hapticHeavy = true
+            }
+
+            // Dash
+            if (hero.dashTimer <= 0f && input.consumeDash() && hero.dashCooldown <= 0f && hero.stamina >= stats.dashCost) {
+                hero.stamina -= stats.dashCost
+                hero.dashTimer = DASH_DURATION
+                hero.dashCooldown = DASH_COOLDOWN * stats.cooldownMult
+                hero.invulnTimer = DASH_DURATION + 0.08f
+                if (stats.secondWind) hero.secondWindTimer = 2.0f
+                if (moveLen > 0.15f) {
+                    hero.dashDirX = worldMoveX / moveLen.coerceAtLeast(0.01f)
+                    hero.dashDirZ = worldMoveZ / moveLen.coerceAtLeast(0.01f)
+                    hero.yaw = atan2(hero.dashDirX, hero.dashDirZ)
+                } else {
+                    hero.dashDirX = sin(hero.yaw)
+                    hero.dashDirZ = cos(hero.yaw)
+                }
+                spawnBurst(hero.x, 0.25f, hero.z, 8, 0.65f, 0.58f, 0.48f, 2.5f)
+                audioQueue.add(AudioEvent.DASH)
+                hapticLight = true
+            }
+
+            // Class Martial Skill
+            val skillCost = origin.skillStaminaCost
+            if (hero.dashTimer <= 0f && hero.attackTimer <= 0.05f &&
+                input.consumeSkill() && hero.skillCooldown <= 0f && hero.stamina >= skillCost
+            ) {
+                hero.stamina -= skillCost
+                hero.skillCooldown = origin.skillCooldown * stats.cooldownMult
+                hero.skillAnimTimer = 0.34f
+                hero.attackTimer = 0.28f
+                aimAtNearestEnemy(worldMoveX, worldMoveZ, if (origin == HeroOrigin.RANGER) 8.5f else 4.2f)
+                val fx = sin(hero.yaw)
+                val fz = cos(hero.yaw)
+                when (origin) {
+                    HeroOrigin.MAN_AT_ARMS -> {
+                        // Shield Bash: stun & heavy knockback
+                        hero.vx += fx * 7.5f
+                        hero.vz += fz * 7.5f
+                        slashEffects.add(SlashEffectSim(hero.x + fx * 0.4f, hero.z + fz * 0.4f, hero.yaw, 2.4f, false, 0.90f, 0.72f, 0.36f, 0.26f, 0.26f))
+                        val hits = performMeleeHit(2.6f, 125f, 1.55f, knockback = 9.0f, stunSec = 1.8f, forceBleed = false)
+                        smashPropsInRange(2.4f)
+                        shakeIntensity = maxOf(shakeIntensity, 0.30f)
+                        audioQueue.add(AudioEvent.SHIELD_BASH)
+                        if (hits > 0) hitStopTimer = 0.045f
+                        hapticHeavy = true
+                    }
+                    HeroOrigin.EXECUTIONER -> {
+                        // Whirlwind Cleave: 360° bleed
+                        slashEffects.add(SlashEffectSim(hero.x, hero.z, hero.yaw, 2.95f, true, 0.92f, 0.34f, 0.22f, 0.30f, 0.30f))
+                        val hits = performMeleeHit(3.05f, 360f, 1.75f, knockback = 5.5f, stunSec = 0.35f, forceBleed = true)
+                        smashPropsInRange(2.9f)
+                        shakeIntensity = maxOf(shakeIntensity, 0.28f)
+                        audioQueue.add(AudioEvent.WHIRLWIND)
+                        if (hits > 0) hitStopTimer = 0.04f
+                        hapticHeavy = true
+                    }
+                    HeroOrigin.RANGER -> {
+                        // Heavy Piercing Crossbow Bolt
+                        val boltDmg = (rollHeroDamage(1.85f).first)
+                        projectiles.add(
+                            ProjectileSim(
+                                id = nextId++,
+                                fromHero = true,
+                                x = hero.x + fx * 0.55f,
+                                z = hero.z + fz * 0.55f,
+                                vx = fx * 16.5f,
+                                vz = fz * 16.5f,
+                                damage = boltDmg,
+                                armorPierce = 0.5f,
+                                pierceLeft = 3,
+                                life = 1.3f
+                            )
+                        )
+                        spawnBurst(hero.x + fx * 0.5f, 0.95f, hero.z + fz * 0.5f, 6, 0.9f, 0.78f, 0.45f, 2.5f)
+                        audioQueue.add(AudioEvent.CROSSBOW)
+                        hapticLight = true
+                    }
+                }
+            }
+
+            // Light 3-hit Melee Combo
+            if (hero.dashTimer <= 0f && hero.attackTimer <= 0f && input.consumeAttack()) {
+                val crySpeed = if (hero.cryActiveTimer > 0f) 1.18f else 1.0f
+                val step = hero.comboStep
+                hero.comboStep = (step + 1) % 3
+                hero.comboResetTimer = 0.95f
+                val wpn = equippedWeapon.weaponKind ?: com.example.model.WeaponKind.SWORD
+                val baseDur = if (step == 2) 0.34f else 0.25f
+                hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.15f, 0.48f)
+                hero.attackTimer = hero.attackDuration
+                aimAtNearestEnemy(worldMoveX, worldMoveZ, wpn.range + 1.5f)
+                val fx = sin(hero.yaw)
+                val fz = cos(hero.yaw)
+                val lunge = if (step == 2) 5.2f else 2.6f
+                hero.vx += fx * lunge
+                hero.vz += fz * lunge
+
+                val dmgMult = when (step) {
+                    2 -> 1.38f
+                    1 -> 1.05f
+                    else -> 1.0f
+                }
+                val kb = (if (step == 2) 5.2f else 3.0f) * (if (stats.heavyImpact) 1.45f else 1.0f)
+                val arcR = if (step == 2) 0.96f else 0.86f
+                val arcG = if (step == 2) 0.72f else 0.84f
+                val arcB = if (step == 2) 0.36f else 0.78f
+                slashEffects.add(
+                    SlashEffectSim(hero.x, hero.z, hero.yaw, wpn.range, false, arcR, arcG, arcB, 0.18f, 0.18f)
+                )
+                audioQueue.add(AudioEvent.SLASH)
+                val hits = performMeleeHit(
+                    range = wpn.range + (if (step == 2) 0.25f else 0f),
+                    arcDeg = wpn.arcDeg,
+                    dmgMult = dmgMult,
+                    knockback = kb,
+                    stunSec = if (step == 2 && stats.heavyImpact) 0.45f else 0f,
+                    forceBleed = false
+                )
+                val smashed = smashPropsInRange(wpn.range)
+                if (smashed > 0) audioQueue.add(AudioEvent.CRATE_BREAK)
+                if (hits > 0) {
+                    audioQueue.add(if (step == 2) AudioEvent.HIT_CRIT else AudioEvent.HIT_FLESH)
+                    hitStopTimer = if (step == 2) 0.035f else 0.018f
+                    shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.20f else 0.08f)
+                    if (step == 2) hapticHeavy = true else hapticLight = true
+                }
+            }
+
+            // Integrate hero movement
+            if (hero.dashTimer > 0f) {
+                hero.dashTimer -= dt
+                val dashSpeed = 12.2f
+                moveWithCollision(hero.dashDirX * dashSpeed * dt, hero.dashDirZ * dashSpeed * dt)
+            } else {
+                val cryMove = if (hero.cryActiveTimer > 0f) 1.10f else 1.0f
+                val slow = if (hero.attackTimer > 0f) 0.42f else 1.0f
+                val targetVx = worldMoveX * stats.moveSpeed * cryMove * slow
+                val targetVz = worldMoveZ * stats.moveSpeed * cryMove * slow
+                hero.vx += (targetVx - hero.vx) * (14f * dt).coerceAtMost(1f)
+                hero.vz += (targetVz - hero.vz) * (14f * dt).coerceAtMost(1f)
+                moveWithCollision(hero.vx * dt, hero.vz * dt)
+                if (moveLen > 0.12f && hero.attackTimer <= 0.04f) {
+                    val targetYaw = atan2(worldMoveX, worldMoveZ)
+                    hero.yaw = lerpAngle(hero.yaw, targetYaw, (16f * dt).coerceAtMost(1f))
+                }
+                val speedNow = hypot(hero.vx, hero.vz)
+                if (speedNow > 0.35f) hero.walkCycle += dt * speedNow * 2.5f
+            }
+
+            // Reveal fog of war
+            revealFog(hero.x, hero.z, 7.2f)
+
+            // Update enemies & check player damage
+            val killerName = updateEnemies(dt, audioQueue)
+            updateProjectiles(dt, audioQueue)
+            updateLootDrops(dt, audioQueue)
+            updateParticles(dt)
+            updateSlashEffects(dt)
+            updateWorldTexts(dt)
+
+            // Check enemy deaths
+            val newlyDead = floor.enemies.filter { it.hp <= 0f }
+            for (dead in newlyDead) {
+                floor.enemies.remove(dead)
+                onEnemyKilled(dead, audioQueue)
+            }
+
+            // Check level up trigger
+            if (pendingLevelUps > 0 && !runEnded) {
+                paused = true
+                input.clearAll()
+                pendingOffer = LevelUpOffer(level, LootAndPerks.rollPerkChoices(perks, rng))
+            }
+
+            // Check hero death
+            if (hero.hp <= 0f && !runEnded) {
+                runEnded = true
+                paused = true
+                input.clearAll()
+                deathSummary = RunSummaryData(
+                    origin = origin,
+                    floorReached = floor.floorNumber,
+                    kills = kills,
+                    totalDamageDealt = totalDamageDealt,
+                    goldEarned = runGold,
+                    ironEarned = runIron,
+                    causeOfEnd = "Пал от руки: ${killerName ?: "врага"}",
+                    isRetreat = false,
+                    bestWeaponName = equippedWeapon.displayName
+                )
+            }
+        }
+
+        val l = listener ?: return
+        for (a in audioQueue) l.onAudio(a)
+        if (hapticHeavy) l.onHaptic(true) else if (hapticLight) l.onHaptic(false)
+        pendingOffer?.let { l.onLevelUp(it) }
+        deathSummary?.let { l.onRunEnded(it) }
+    }
+
+    private fun aimAtNearestEnemy(moveX: Float, moveZ: Float, maxRange: Float) {
+        var best: EnemySim? = null
+        var bestDist = maxRange
+        for (e in floor.enemies) {
+            val d = hypot(e.x - hero.x, e.z - hero.z)
+            if (d < bestDist) {
+                bestDist = d
+                best = e
+            }
+        }
+        if (best != null) {
+            hero.yaw = atan2(best.x - hero.x, best.z - hero.z)
+        } else if (hypot(moveX, moveZ) > 0.15f) {
+            hero.yaw = atan2(moveX, moveZ)
+        }
+    }
+
+    private fun rollHeroDamage(mult: Float): Pair<Int, Boolean> {
+        val cryMult = if (hero.cryActiveTimer > 0f) 1.25f else 1.0f
+        val base = rng.nextInt(stats.damageMin, stats.damageMax + 1).toFloat()
+        val isCrit = rng.nextFloat() * 100f < stats.critChancePct
+        val total = base * mult * cryMult * (if (isCrit) stats.critMult else 1f)
+        return total.roundToInt().coerceAtLeast(1) to isCrit
+    }
+
+    private fun performMeleeHit(
+        range: Float,
+        arcDeg: Float,
+        dmgMult: Float,
+        knockback: Float,
+        stunSec: Float,
+        forceBleed: Boolean
+    ): Int {
+        val halfArc = (arcDeg * 0.5f) * (PI.toFloat() / 180f)
+        var hits = 0
+        for (e in floor.enemies) {
+            val dx = e.x - hero.x
+            val dz = e.z - hero.z
+            val dist = hypot(dx, dz)
+            if (dist <= range + e.kind.radius) {
+                val angleTo = atan2(dx, dz)
+                val diff = abs(normalizeAngle(angleTo - hero.yaw))
+                if (arcDeg >= 359f || diff <= halfArc || dist < 0.9f) {
+                    val (raw, isCrit) = rollHeroDamage(dmgMult)
+                    damageEnemy(e, raw, isCrit, armorPierce = 0f, knockX = if (dist > 0.01f) dx / dist else 0f, knockZ = if (dist > 0.01f) dz / dist else 1f, knockback = knockback, stunSec = stunSec, applyBleed = forceBleed || stats.bleedOnHit > 0)
+                    hits++
+                }
+            }
+        }
+        return hits
+    }
+
+    private fun damageEnemy(
+        e: EnemySim,
+        rawDamage: Int,
+        isCrit: Boolean,
+        armorPierce: Float,
+        knockX: Float,
+        knockZ: Float,
+        knockback: Float,
+        stunSec: Float,
+        applyBleed: Boolean
+    ) {
+        val effArmor = e.armor * (1f - armorPierce)
+        val mitigation = 100f / (100f + effArmor * 2.2f)
+        val finalDmg = (rawDamage * mitigation).roundToInt().coerceAtLeast(1)
+        e.hp -= finalDmg
+        e.hitFlash = 1f
+        e.aggroed = true
+        totalDamageDealt += finalDmg
+        lastHitEnemyId = e.id
+        lastHitTimer = 3.5f
+
+        val kbResist = when {
+            e.kind.isBoss -> 0.15f
+            e.kind.isElite -> 0.40f
+            else -> 1.0f
+        }
+        e.vx += knockX * knockback * kbResist
+        e.vz += knockZ * knockback * kbResist
+
+        if (stunSec > 0f && (!e.kind.isBoss || stunSec > 1.2f)) {
+            val dur = if (e.kind.isBoss) stunSec * 0.4f else stunSec
+            e.state = EnemyAiState.STUNNED
+            e.stateTimer = maxOf(e.stateTimer, dur)
+            e.telegraphActive = false
+            spawnText(e.x, 1.55f * e.kind.scale, e.z, "ОГЛУШЁН!", FloatingTextKind.STATUS, 0.95f)
+        } else if (stats.heavyImpact && !e.kind.isBoss && !e.kind.isElite && e.state == EnemyAiState.WINDUP) {
+            e.state = EnemyAiState.RECOVER
+            e.stateTimer = 0.45f
+            e.telegraphActive = false
+        }
+
+        if (applyBleed) {
+            val stacks = (stats.bleedOnHit + 1).coerceAtLeast(1)
+            e.bleedTimer = 3.0f
+            e.bleedDps = (finalDmg * 0.22f * stacks).coerceAtLeast(4f)
+        }
+
+        spawnText(
+            e.x + (rng.nextFloat() - 0.5f) * 0.35f,
+            1.2f * e.kind.scale,
+            e.z,
+            if (isCrit) "$finalDmg!" else "$finalDmg",
+            if (isCrit) FloatingTextKind.CRIT else FloatingTextKind.DAMAGE,
+            if (isCrit) 1.32f else 1.0f
+        )
+        spawnBurst(e.x, 0.75f * e.kind.scale, e.z, if (isCrit) 10 else 6, 0.72f, 0.14f, 0.12f, 3.6f)
+        if (isCrit) {
+            spawnBurst(e.x, 0.85f * e.kind.scale, e.z, 6, 0.98f, 0.76f, 0.32f, 4.5f)
+        }
+    }
+
+    private fun smashPropsInRange(range: Float): Int {
+        var count = 0
+        for (p in floor.props) {
+            if (!p.alive) continue
+            if (hypot(p.x - hero.x, p.z - hero.z) <= range + 0.35f) {
+                p.alive = false
+                count++
+                spawnBurst(p.x, 0.45f, p.z, 10, 0.46f, 0.30f, 0.16f, 4.0f)
+                val roll = rng.nextFloat()
+                if (roll < 0.65f) {
+                    val g = ((5 + rng.nextInt(8) + floor.floorNumber * 3) * stats.lootMult).roundToInt()
+                    lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, p.x, p.z, amount = g))
+                } else if (roll < 0.88f) {
+                    lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, p.x, p.z, amount = 1))
+                } else {
+                    val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng)
+                    lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, p.x, p.z, item = item))
+                }
+            }
+        }
+        return count
+    }
+
+    private fun onEnemyKilled(e: EnemySim, audioQueue: MutableList<AudioEvent>) {
+        kills++
+        audioQueue.add(AudioEvent.ENEMY_DIE)
+        spawnBurst(e.x, 0.7f * e.kind.scale, e.z, if (e.kind.isBoss) 28 else 12, 0.62f, 0.10f, 0.10f, 4.8f)
+
+        if (stats.healOnKill > 0) {
+            hero.hp = (hero.hp + stats.healOnKill).coerceAtMost(stats.maxHp.toFloat())
+            spawnText(hero.x, 1.4f, hero.z, "+${stats.healOnKill}", FloatingTextKind.HEAL, 0.88f)
+        }
+
+        // XP
+        xp += (e.kind.xpReward * (1f + (floor.floorNumber - 1) * 0.15f)).roundToInt()
+        while (xp >= xpToNext) {
+            xp -= xpToNext
+            level++
+            xpToNext = (xpToNext * 1.42f + 22f).roundToInt()
+            pendingLevelUps++
+            audioQueue.add(AudioEvent.LEVEL_UP)
+        }
+
+        // Gold & Iron
+        val goldBase = when {
+            e.kind.isBoss -> 95 + floor.floorNumber * 30
+            e.kind.isElite -> 32 + floor.floorNumber * 10
+            else -> 9 + floor.floorNumber * 4
+        }
+        val gold = (goldBase * (0.85f + rng.nextFloat() * 0.35f) * stats.lootMult).roundToInt()
+        lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, e.x, e.z, amount = gold))
+
+        if (e.kind.isBoss || e.kind.isElite || rng.nextFloat() < 0.36f) {
+            val ironBase = when {
+                e.kind.isBoss -> 12 + floor.floorNumber * 3
+                e.kind.isElite -> 4 + floor.floorNumber / 2
+                else -> 1 + (floor.floorNumber / 4)
+            }
+            lootDrops.add(
+                LootDropSim(nextId++, LootKind.IRON, e.x + 0.25f, e.z - 0.15f, amount = (ironBase * stats.lootMult).roundToInt().coerceAtLeast(1))
+            )
+        }
+
+        if (rng.nextFloat() < (if (e.kind.isBoss) 1.0f else if (e.kind.isElite) 0.55f else 0.12f)) {
+            lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, e.x - 0.25f, e.z + 0.2f, amount = 1))
+        }
+
+        val gearChance = when {
+            e.kind.isBoss -> 1.0f
+            e.kind.isElite -> 0.85f
+            else -> 0.24f
+        }
+        if (rng.nextFloat() < gearChance) {
+            val minR = when {
+                e.kind.isBoss -> ItemRarity.MASTERWORK
+                e.kind.isElite -> ItemRarity.FORGED
+                else -> ItemRarity.WORN
+            }
+            val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng, minRarity = minR)
+            lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, e.x + 0.18f, e.z + 0.22f, item = item))
+        }
+
+        if (e.kind.isBoss) {
+            toastMessage = "Страж повержен! Спуск вниз открыт."
+            toastTimer = 3.5f
+            shakeIntensity = 0.45f
+        }
+    }
+
+    private fun updateEnemies(dt: Float, audioQueue: MutableList<AudioEvent>): String? {
+        var lastKiller: String? = null
+        val summons = mutableListOf<EnemySim>()
+
+        for (i in floor.enemies.indices) {
+            val e = floor.enemies[i]
+            e.hitFlash = (e.hitFlash - dt * 5.5f).coerceAtLeast(0f)
+            e.swingAnim = (e.swingAnim - dt * 4.5f).coerceAtLeast(0f)
+            e.attackCooldown = (e.attackCooldown - dt).coerceAtLeast(0f)
+
+            // Bleed DoT
+            if (e.bleedTimer > 0f) {
+                e.bleedTimer -= dt
+                e.bleedTickTimer += dt
+                if (e.bleedTickTimer >= 0.6f) {
+                    e.bleedTickTimer -= 0.6f
+                    val dmg = (e.bleedDps * 0.6f).roundToInt().coerceAtLeast(1)
+                    e.hp -= dmg
+                    totalDamageDealt += dmg
+                    spawnText(e.x, 1.35f * e.kind.scale, e.z, "-$dmg", FloatingTextKind.BLEED, 0.82f)
+                }
+            }
+
+            // Boss phase summon at 50% HP
+            if (e.kind == EnemyKind.BOSS_WARDEN && !e.bossSummoned && e.hp <= e.maxHp * 0.5f) {
+                e.bossSummoned = true
+                toastMessage = "Корвус зовёт стражников!"
+                toastTimer = 2.4f
+                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x + 2.0f, e.z + 1.0f, floor.floorNumber, rng).also { it.aggroed = true })
+                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x - 2.0f, e.z + 1.0f, floor.floorNumber, rng).also { it.aggroed = true })
+            }
+
+            val dx = hero.x - e.x
+            val dz = hero.z - e.z
+            val dist = hypot(dx, dz).coerceAtLeast(0.001f)
+            val aggroRange = if (e.kind.isBoss) 11.5f else 8.6f
+
+            when (e.state) {
+                EnemyAiState.STUNNED -> {
+                    e.telegraphActive = false
+                    e.stateTimer -= dt
+                    e.vx *= (1f - 9f * dt).coerceAtLeast(0f)
+                    e.vz *= (1f - 9f * dt).coerceAtLeast(0f)
+                    if (e.stateTimer <= 0f) e.state = EnemyAiState.CHASE
+                }
+                EnemyAiState.IDLE -> {
+                    e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
+                    e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
+                    if (e.aggroed || dist <= aggroRange) {
+                        e.aggroed = true
+                        e.state = EnemyAiState.CHASE
+                    }
+                }
+                EnemyAiState.CHASE -> {
+                    e.telegraphActive = false
+                    val desiredRange = e.kind.attackRange
+                    val dirX = dx / dist
+                    val dirZ = dz / dist
+                    e.yaw = lerpAngle(e.yaw, atan2(dirX, dirZ), (9f * dt).coerceAtMost(1f))
+
+                    if (dist <= desiredRange && e.attackCooldown <= 0f) {
+                        beginEnemyWindup(e, dirX, dirZ)
+                    } else if (e.kind.isRanged && dist < 3.4f) {
+                        // Crossbowman steps back slightly
+                        val tx = -dirX * e.kind.moveSpeed * 0.7f
+                        val tz = -dirZ * e.kind.moveSpeed * 0.7f
+                        e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
+                        e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
+                    } else if (dist > desiredRange * 0.82f) {
+                        val tx = dirX * e.kind.moveSpeed
+                        val tz = dirZ * e.kind.moveSpeed
+                        e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
+                        e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
+                    } else {
+                        e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
+                        e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
+                    }
+                }
+                EnemyAiState.WINDUP -> {
+                    e.vx *= (1f - 10f * dt).coerceAtLeast(0f)
+                    e.vz *= (1f - 10f * dt).coerceAtLeast(0f)
+                    val total = e.kind.windupSec
+                    e.stateTimer -= dt
+                    e.telegraphProgress = (1f - e.stateTimer / total).coerceIn(0f, 1f)
+                    if (e.stateTimer <= 0f) {
+                        e.telegraphActive = false
+                        e.swingAnim = 1f
+                        val hit = executeEnemyAttack(e, audioQueue)
+                        if (hit) lastKiller = e.displayName
+                        e.state = EnemyAiState.RECOVER
+                        e.stateTimer = 0.32f
+                        e.attackCooldown = e.kind.cooldownSec * (0.85f + rng.nextFloat() * 0.3f)
+                    }
+                }
+                EnemyAiState.RECOVER -> {
+                    e.telegraphActive = false
+                    e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
+                    e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
+                    e.stateTimer -= dt
+                    if (e.stateTimer <= 0f) e.state = EnemyAiState.CHASE
+                }
+            }
+
+            // Soft separation from other enemies
+            for (j in floor.enemies.indices) {
+                if (i == j) continue
+                val other = floor.enemies[j]
+                val sx = e.x - other.x
+                val sz = e.z - other.z
+                val sd = hypot(sx, sz)
+                val minD = e.kind.radius + other.kind.radius + 0.08f
+                if (sd in 0.001f..minD) {
+                    val push = (minD - sd) * 5.5f * dt
+                    e.vx += (sx / sd) * push * 6f
+                    e.vz += (sz / sd) * push * 6f
+                }
+            }
+
+            moveEnemyWithCollision(e, e.vx * dt, e.vz * dt)
+            val spd = hypot(e.vx, e.vz)
+            if (spd > 0.3f) e.walkCycle += dt * spd * 2.4f
+        }
+
+        if (summons.isNotEmpty()) floor.enemies.addAll(summons)
+        return lastKiller
+    }
+
+    private fun beginEnemyWindup(e: EnemySim, dirX: Float, dirZ: Float) {
+        e.state = EnemyAiState.WINDUP
+        e.stateTimer = e.kind.windupSec
+        e.aimDirX = dirX
+        e.aimDirZ = dirZ
+        e.yaw = atan2(dirX, dirZ)
+        e.telegraphActive = true
+        e.telegraphProgress = 0f
+
+        if (e.kind.isBoss) {
+            e.bossPattern = when (rng.nextInt(3)) {
+                0 -> BossAttackPattern.SLAM
+                1 -> BossAttackPattern.LUNGE
+                else -> BossAttackPattern.SWEEP
+            }
+            when (e.bossPattern) {
+                BossAttackPattern.SLAM -> {
+                    e.telegraphIsCircle = true
+                    e.telegraphIsLine = false
+                    e.telegraphRadius = 3.1f
+                    e.stateTimer = e.kind.windupSec * 1.15f
+                }
+                BossAttackPattern.LUNGE -> {
+                    e.telegraphIsCircle = false
+                    e.telegraphIsLine = true
+                    e.telegraphLength = 4.5f
+                    e.telegraphRadius = 1.0f
+                }
+                BossAttackPattern.SWEEP -> {
+                    e.telegraphIsCircle = true
+                    e.telegraphIsLine = false
+                    e.telegraphRadius = e.kind.attackRange + 0.5f
+                }
+            }
+        } else if (e.kind.isRanged) {
+            e.telegraphIsLine = true
+            e.telegraphIsCircle = false
+            e.telegraphLength = 7.2f
+            e.telegraphRadius = 0.25f
+        } else if (e.kind == EnemyKind.SPEARMAN) {
+            e.telegraphIsLine = true
+            e.telegraphIsCircle = false
+            e.telegraphLength = e.kind.attackRange + 0.45f
+            e.telegraphRadius = 0.65f
+        } else {
+            e.telegraphIsCircle = true
+            e.telegraphIsLine = false
+            e.telegraphRadius = e.kind.attackRange + (if (e.kind.isElite) 0.55f else 0.2f)
+        }
+    }
+
+    private fun executeEnemyAttack(e: EnemySim, audioQueue: MutableList<AudioEvent>): Boolean {
+        if (e.kind.isRanged) {
+            projectiles.add(
+                ProjectileSim(
+                    id = nextId++,
+                    fromHero = false,
+                    x = e.x + e.aimDirX * 0.45f,
+                    z = e.z + e.aimDirZ * 0.45f,
+                    vx = e.aimDirX * 9.8f,
+                    vz = e.aimDirZ * 9.8f,
+                    damage = e.damage,
+                    life = 1.6f
+                )
+            )
+            audioQueue.add(AudioEvent.CROSSBOW)
+            return false
+        }
+
+        if (e.kind.isBoss) {
+            when (e.bossPattern) {
+                BossAttackPattern.SLAM -> {
+                    shakeIntensity = maxOf(shakeIntensity, 0.42f)
+                    slashEffects.add(SlashEffectSim(e.x, e.z, 0f, 3.1f, true, 0.88f, 0.22f, 0.16f, 0.32f, 0.32f))
+                    spawnBurst(e.x, 0.25f, e.z, 18, 0.62f, 0.52f, 0.42f, 5.2f)
+                    audioQueue.add(AudioEvent.BOSS_SLAM)
+                    if (hypot(hero.x - e.x, hero.z - e.z) <= 3.1f) {
+                        return damageHero((e.damage * 1.25f).roundToInt(), e.x, e.z, audioQueue)
+                    }
+                    return false
+                }
+                BossAttackPattern.LUNGE -> {
+                    e.vx += e.aimDirX * 11.5f
+                    e.vz += e.aimDirZ * 11.5f
+                    audioQueue.add(AudioEvent.SHIELD_BASH)
+                    if (pointNearSegment(hero.x, hero.z, e.x, e.z, e.x + e.aimDirX * 3.8f, e.z + e.aimDirZ * 3.8f) <= 1.05f) {
+                        return damageHero(e.damage, e.x, e.z, audioQueue)
+                    }
+                    return false
+                }
+                BossAttackPattern.SWEEP -> {
+                    slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.kind.attackRange + 0.4f, false, 0.90f, 0.30f, 0.20f, 0.24f, 0.24f))
+                    audioQueue.add(AudioEvent.SLASH)
+                    if (hypot(hero.x - e.x, hero.z - e.z) <= e.kind.attackRange + 0.45f) {
+                        return damageHero(e.damage, e.x, e.z, audioQueue)
+                    }
+                    return false
+                }
+            }
+        }
+
+        // Standard melee / spearman / executioner
+        if (e.kind == EnemyKind.SPEARMAN) {
+            if (pointNearSegment(hero.x, hero.z, e.x, e.z, e.x + e.aimDirX * (e.kind.attackRange + 0.4f), e.z + e.aimDirZ * (e.kind.attackRange + 0.4f)) <= 0.72f) {
+                return damageHero(e.damage, e.x, e.z, audioQueue)
+            }
+            return false
+        }
+
+        if (e.kind.isElite) {
+            shakeIntensity = maxOf(shakeIntensity, 0.26f)
+            slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.telegraphRadius, true, 0.85f, 0.25f, 0.18f, 0.26f, 0.26f))
+            audioQueue.add(AudioEvent.BOSS_SLAM)
+        } else {
+            slashEffects.add(SlashEffectSim(e.x, e.z, e.yaw, e.kind.attackRange, false, 0.82f, 0.28f, 0.24f, 0.16f, 0.16f))
+        }
+        val d = hypot(hero.x - e.x, hero.z - e.z)
+        if (d <= e.telegraphRadius + 0.12f) {
+            return damageHero(e.damage, e.x, e.z, audioQueue)
+        }
+        return false
+    }
+
+    private fun damageHero(raw: Int, srcX: Float, srcZ: Float, audioQueue: MutableList<AudioEvent>): Boolean {
+        if (hero.invulnTimer > 0f || runEnded) return false
+        val plateStacks = perks.count { it == PerkId.TEMPERED_PLATE }
+        val mitigation = (100f / (100f + stats.armor * 2.5f)) * (1f - plateStacks * 0.10f)
+        val dmg = (raw * mitigation).roundToInt().coerceAtLeast(1)
+        hero.hp -= dmg
+        hero.invulnTimer = 0.42f
+        hero.hitFlash = 1f
+        damageFlashAlpha = 0.65f
+        shakeIntensity = maxOf(shakeIntensity, 0.25f)
+        val dx = hero.x - srcX
+        val dz = hero.z - srcZ
+        val d = hypot(dx, dz).coerceAtLeast(0.01f)
+        hero.vx += (dx / d) * 4.0f
+        hero.vz += (dz / d) * 4.0f
+        spawnText(hero.x, 1.5f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 1.15f)
+        spawnBurst(hero.x, 0.85f, hero.z, 8, 0.78f, 0.12f, 0.12f, 3.5f)
+        audioQueue.add(AudioEvent.PLAYER_HURT)
+        return true
+    }
+
+    private fun updateProjectiles(dt: Float, audioQueue: MutableList<AudioEvent>) {
+        val iter = projectiles.iterator()
+        while (iter.hasNext()) {
+            val p = iter.next()
+            p.life -= dt
+            p.x += p.vx * dt
+            p.z += p.vz * dt
+            if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt())) {
+                spawnBurst(p.x, 0.75f, p.z, 5, 0.75f, 0.68f, 0.55f, 2.5f)
+                iter.remove()
+                continue
+            }
+            if (p.fromHero) {
+                var removed = false
+                for (e in floor.enemies) {
+                    if (e.id in p.hitIds) continue
+                    if (hypot(e.x - p.x, e.z - p.z) <= e.kind.radius + 0.35f) {
+                        p.hitIds.add(e.id)
+                        p.pierceLeft--
+                        val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
+                        damageEnemy(e, p.damage, isCrit = false, armorPierce = p.armorPierce, knockX = p.vx / len, knockZ = p.vz / len, knockback = 3.5f, stunSec = 0f, applyBleed = stats.bleedOnHit > 0)
+                        audioQueue.add(AudioEvent.HIT_CRIT)
+                        if (p.pierceLeft <= 0) {
+                            iter.remove()
+                            removed = true
+                            break
+                        }
+                    }
+                }
+                if (removed) continue
+            } else {
+                if (hypot(hero.x - p.x, hero.z - p.z) <= hero.radius + 0.25f) {
+                    damageHero(p.damage, p.x, p.z, audioQueue)
+                    iter.remove()
+                }
+            }
+        }
+    }
+
+    private fun updateLootDrops(dt: Float, audioQueue: MutableList<AudioEvent>) {
+        val iter = lootDrops.iterator()
+        while (iter.hasNext()) {
+            val d = iter.next()
+            d.age += dt
+            if (d.y > 0.14f || d.vy > 0f) {
+                d.y += d.vy * dt
+                d.vy -= 11f * dt
+                if (d.y <= 0.14f) {
+                    d.y = 0.14f
+                    d.vy = 0f
+                }
+            }
+            if (d.kind != LootKind.GEAR) {
+                val dx = hero.x - d.x
+                val dz = hero.z - d.z
+                val dist = hypot(dx, dz)
+                if (dist < 2.2f && dist > 0.01f) {
+                    val pull = (2.2f - dist) * 5.2f * dt
+                    d.x += (dx / dist) * pull
+                    d.z += (dz / dist) * pull
+                }
+                if (dist < 0.72f) {
+                    when (d.kind) {
+                        LootKind.GOLD -> {
+                            runGold += d.amount
+                            spawnText(hero.x, 1.35f, hero.z, "+${d.amount} з.", FloatingTextKind.GOLD, 0.9f)
+                            audioQueue.add(AudioEvent.COIN)
+                        }
+                        LootKind.IRON -> {
+                            runIron += d.amount
+                            spawnText(hero.x, 1.45f, hero.z, "+${d.amount} руды", FloatingTextKind.STATUS, 0.92f)
+                            audioQueue.add(AudioEvent.COIN)
+                        }
+                        LootKind.BANDAGE -> {
+                            if (hero.flaskCharges < stats.maxFlasks) {
+                                hero.flaskCharges++
+                                spawnText(hero.x, 1.45f, hero.z, "+1 фляга", FloatingTextKind.HEAL, 0.95f)
+                            } else {
+                                val heal = (stats.maxHp * 0.22f).roundToInt()
+                                hero.hp = (hero.hp + heal).coerceAtMost(stats.maxHp.toFloat())
+                                spawnText(hero.x, 1.45f, hero.z, "+$heal ОЗ", FloatingTextKind.HEAL, 0.95f)
+                            }
+                            audioQueue.add(AudioEvent.FLASK)
+                        }
+                        LootKind.GEAR -> Unit
+                    }
+                    iter.remove()
+                }
+            }
+        }
+    }
+
+    private fun updateParticles(dt: Float) {
+        val iter = particles.iterator()
+        while (iter.hasNext()) {
+            val p = iter.next()
+            p.life -= dt
+            if (p.life <= 0f) {
+                iter.remove()
+            } else {
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.z += p.vz * dt
+                p.vy -= p.gravity * dt
+                if (p.y < 0.04f) {
+                    p.y = 0.04f
+                    p.vx *= 0.5f
+                    p.vz *= 0.5f
+                    p.vy = -p.vy * 0.25f
+                }
+            }
+        }
+    }
+
+    private fun updateSlashEffects(dt: Float) {
+        val iter = slashEffects.iterator()
+        while (iter.hasNext()) {
+            val s = iter.next()
+            s.life -= dt
+            if (s.life <= 0f) iter.remove()
+        }
+    }
+
+    private fun updateWorldTexts(dt: Float) {
+        val iter = worldTexts.iterator()
+        while (iter.hasNext()) {
+            val t = iter.next()
+            t.life -= dt
+            t.y += 1.05f * dt
+            if (t.life <= 0f) iter.remove()
+        }
+    }
+
+    private fun moveWithCollision(dx: Float, dz: Float) {
+        val r = hero.radius
+        val dist = hypot(dx, dz)
+        if (dist < 0.00001f) {
+            hero.touchingWall = false
+            return
+        }
+        val maxStep = r * 0.5f
+        val steps = kotlin.math.ceil((dist / maxStep).toDouble()).toInt().coerceIn(1, 16)
+        val sx = dx / steps
+        val sz = dz / steps
+        var blocked = false
+        for (i in 0 until steps) {
+            val nx = hero.x + sx
+            if (canStand(nx, hero.z, r)) {
+                hero.x = nx
+            } else {
+                blocked = true
+            }
+            val nz = hero.z + sz
+            if (canStand(hero.x, nz, r)) {
+                hero.z = nz
+            } else {
+                blocked = true
+            }
+        }
+        hero.touchingWall = blocked
+    }
+
+    private fun moveEnemyWithCollision(e: EnemySim, dx: Float, dz: Float) {
+        val r = e.kind.radius
+        val nx = e.x + dx
+        if (canStand(nx, e.z, r)) e.x = nx else e.vx *= -0.2f
+        val nz = e.z + dz
+        if (canStand(e.x, nz, r)) e.z = nz else e.vz *= -0.2f
+    }
+
+    private fun canStand(x: Float, z: Float, r: Float): Boolean {
+        return floor.isWalkable((x - r).toInt(), (z - r).toInt()) &&
+            floor.isWalkable((x + r).toInt(), (z - r).toInt()) &&
+            floor.isWalkable((x - r).toInt(), (z + r).toInt()) &&
+            floor.isWalkable((x + r).toInt(), (z + r).toInt())
+    }
+
+    private fun revealFog(cx: Float, cz: Float, radius: Float) {
+        val rInt = radius.toInt() + 1
+        val tx0 = (cx.toInt() - rInt).coerceAtLeast(0)
+        val tx1 = (cx.toInt() + rInt).coerceAtMost(floor.width - 1)
+        val tz0 = (cz.toInt() - rInt).coerceAtLeast(0)
+        val tz1 = (cz.toInt() + rInt).coerceAtMost(floor.height - 1)
+        val rSq = radius * radius
+        for (z in tz0..tz1) {
+            for (x in tx0..tx1) {
+                val dx = (x + 0.5f) - cx
+                val dz = (z + 0.5f) - cz
+                if (dx * dx + dz * dz <= rSq) {
+                    val t = floor.tileAt(x, z)
+                    if (t == TILE_WALL || t == TILE_PILLAR) {
+                        floor.explored[z * floor.width + x] = 2
+                    } else if (t != TILE_VOID) {
+                        floor.explored[z * floor.width + x] = 1
+                    }
+                }
+            }
+        }
+    }
+
+    private fun spawnBurst(x: Float, y: Float, z: Float, count: Int, r: Float, g: Float, b: Float, speed: Float) {
+        if (particles.size > 160) return
+        repeat(count) {
+            val a = rng.nextFloat() * 6.283f
+            val s = speed * (0.35f + rng.nextFloat() * 0.65f)
+            val life = 0.24f + rng.nextFloat() * 0.28f
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s, vy = 1.6f + rng.nextFloat() * 2.8f, vz = sin(a) * s,
+                    life = life, maxLife = life,
+                    size = 0.08f + rng.nextFloat() * 0.07f,
+                    r = r, g = g, b = b
+                )
+            )
+        }
+    }
+
+    private fun spawnText(x: Float, y: Float, z: Float, text: String, kind: FloatingTextKind, scale: Float = 1f) {
+        if (worldTexts.size > 24) worldTexts.removeAt(0)
+        worldTexts.add(FloatingWorldText(nextId++, text, kind, x, y, z, 0.85f, 0.85f, scale))
+    }
+
+    private fun computeInteractPromptInternal(): InteractPrompt? {
+        // Priority 1: Gear drop
+        val nearGear = lootDrops
+            .filter { it.kind == LootKind.GEAR && it.item != null }
+            .minByOrNull { hypot(it.x - hero.x, it.z - hero.z) }
+        if (nearGear != null && hypot(nearGear.x - hero.x, nearGear.z - hero.z) <= 1.65f) {
+            return InteractPrompt.PickupGear(nearGear.id, nearGear.item!!)
+        }
+        // Priority 2: Field Anvil
+        floor.anvil?.let { anvil ->
+            if (hypot(anvil.x - hero.x, anvil.z - hero.z) <= 1.75f) {
+                return InteractPrompt.UseAnvil
+            }
+        }
+        // Priority 3: Stairs down
+        if (hypot(floor.stairsX - hero.x, floor.stairsZ - hero.z) <= 1.65f) {
+            val bossAlive = floor.enemies.any { it.kind.isBoss }
+            return InteractPrompt.DescendStairs(floor.floorNumber + 1, lockedByBoss = bossAlive)
+        }
+        return null
+    }
+
+    fun buildHudSnapshot(
+        projectToScreen: (wx: Float, wy: Float, wz: Float) -> Pair<Float, Float>?
+    ): HudSnapshot = synchronized(lock) {
+        val boss = floor.enemies.firstOrNull { it.kind.isBoss && it.aggroed }
+            ?: floor.enemies.firstOrNull { it.kind.isBoss && hypot(it.x - hero.x, it.z - hero.z) < 12f }
+        val target = if (boss == null) floor.enemies.firstOrNull { it.id == lastHitEnemyId } else null
+
+        val projectedTexts = worldTexts.mapNotNull { t ->
+            val p = projectToScreen(t.x, t.y, t.z) ?: return@mapNotNull null
+            FloatingTextItem(
+                id = t.id,
+                text = t.text,
+                kind = t.kind,
+                screenX = p.first,
+                screenY = p.second,
+                alpha = (t.life / t.maxLife).coerceIn(0f, 1f),
+                scale = t.scale
+            )
+        }
+
+        val bars = floor.enemies.mapNotNull { e ->
+            if (e.kind.isBoss) return@mapNotNull null
+            if (e.hp >= e.maxHp && !e.aggroed) return@mapNotNull null
+            val d = hypot(e.x - hero.x, e.z - hero.z)
+            if (d > 11.5f) return@mapNotNull null
+            val p = projectToScreen(e.x, 1.55f * e.kind.scale, e.z) ?: return@mapNotNull null
+            EnemyBarItem(
+                id = e.id,
+                screenX = p.first,
+                screenY = p.second,
+                hpFraction = (e.hp / e.maxHp).coerceIn(0f, 1f),
+                isElite = e.kind.isElite,
+                stunned = e.state == EnemyAiState.STUNNED,
+                bleeding = e.bleedTimer > 0f
+            )
+        }
+
+        val visibleEnemies = floor.enemies.filter {
+            val tx = it.x.toInt().coerceIn(0, floor.width - 1)
+            val tz = it.z.toInt().coerceIn(0, floor.height - 1)
+            floor.explored[tz * floor.width + tx] != 0.toByte() && hypot(it.x - hero.x, it.z - hero.z) < 11f
+        }
+        val enemyCoords = FloatArray(visibleEnemies.size * 2)
+        visibleEnemies.forEachIndexed { idx, e ->
+            enemyCoords[idx * 2] = e.x
+            enemyCoords[idx * 2 + 1] = e.z
+        }
+
+        val stx = floor.stairsX.toInt().coerceIn(0, floor.width - 1)
+        val stz = floor.stairsZ.toInt().coerceIn(0, floor.height - 1)
+        val stairsSeen = floor.explored[stz * floor.width + stx] != 0.toByte()
+        val anvilSeen = floor.anvil?.let { a ->
+            val ax = a.x.toInt().coerceIn(0, floor.width - 1)
+            val az = a.z.toInt().coerceIn(0, floor.height - 1)
+            floor.explored[az * floor.width + ax] != 0.toByte()
+        } ?: false
+
+        val bossOnMap = floor.enemies.firstOrNull { it.kind.isBoss }?.let { it.x to it.z }
+
+        val dashCdMax = DASH_COOLDOWN * stats.cooldownMult
+        val skillCdMax = origin.skillCooldown * stats.cooldownMult
+        val cryCdMax = WAR_CRY_COOLDOWN * stats.cooldownMult
+
+        HudSnapshot(
+            floor = floor.floorNumber,
+            biomeTitle = floor.biome.title,
+            origin = origin,
+            level = level,
+            xp = xp,
+            xpToNext = xpToNext,
+            hp = hero.hp.coerceAtLeast(0f),
+            maxHp = stats.maxHp,
+            stamina = hero.stamina,
+            maxStamina = stats.maxStamina,
+            flaskCharges = hero.flaskCharges,
+            maxFlasks = stats.maxFlasks,
+            runGold = runGold,
+            runIron = runIron,
+            kills = kills,
+            enemiesRemaining = floor.enemies.size,
+            bagCount = bag.size,
+            bagCapacity = BAG_CAPACITY,
+            dashCooldownFrac = (hero.dashCooldown / dashCdMax).coerceIn(0f, 1f),
+            skillCooldownFrac = (hero.skillCooldown / skillCdMax).coerceIn(0f, 1f),
+            cryCooldownFrac = (hero.cryCooldown / cryCdMax).coerceIn(0f, 1f),
+            cryActiveFrac = (hero.cryActiveTimer / WAR_CRY_DURATION).coerceIn(0f, 1f),
+            canAffordDash = hero.stamina >= stats.dashCost,
+            canAffordSkill = hero.stamina >= origin.skillStaminaCost,
+            bossName = boss?.displayName,
+            bossHpFrac = boss?.let { (it.hp / it.maxHp).coerceIn(0f, 1f) } ?: 0f,
+            bossMaxHp = boss?.maxHp?.roundToInt() ?: 0,
+            bossHp = boss?.hp?.roundToInt()?.coerceAtLeast(0) ?: 0,
+            targetName = target?.displayName,
+            targetHpFrac = target?.let { (it.hp / it.maxHp).coerceIn(0f, 1f) } ?: 0f,
+            interactPrompt = computeInteractPromptInternal(),
+            floatingTexts = projectedTexts,
+            enemyBars = bars,
+            minimap = MinimapSnapshot(
+                width = floor.width,
+                height = floor.height,
+                explored = floor.explored.copyOf(),
+                heroX = hero.x,
+                heroZ = hero.z,
+                stairsX = floor.stairsX,
+                stairsZ = floor.stairsZ,
+                stairsExplored = stairsSeen,
+                anvilX = floor.anvil?.x,
+                anvilZ = floor.anvil?.z,
+                anvilExplored = anvilSeen,
+                enemyCoords = enemyCoords,
+                bossCoord = bossOnMap
+            ),
+            damageFlashAlpha = damageFlashAlpha,
+            comboStep = hero.comboStep,
+            toastMessage = toastMessage,
+            hasPendingLevelUp = pendingLevelUps > 0,
+            heroX = hero.x,
+            heroZ = hero.z,
+            heroSpeed = hero.currentSpeed,
+            isDashing = hero.dashTimer > 0f,
+            touchingWall = hero.touchingWall
+        )
+    }
+
+    private fun normalizeAngle(a: Float): Float {
+        var r = a
+        while (r > PI) r -= (2 * PI).toFloat()
+        while (r < -PI) r += (2 * PI).toFloat()
+        return r
+    }
+
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float = a + normalizeAngle(b - a) * t
+
+    private fun pointNearSegment(px: Float, pz: Float, ax: Float, az: Float, bx: Float, bz: Float): Float {
+        val abx = bx - ax
+        val abz = bz - az
+        val lenSq = abx * abx + abz * abz
+        if (lenSq < 0.0001f) return hypot(px - ax, pz - az)
+        val t = (((px - ax) * abx + (pz - az) * abz) / lenSq).coerceIn(0f, 1f)
+        return hypot(px - (ax + abx * t), pz - (az + abz * t))
+    }
+}

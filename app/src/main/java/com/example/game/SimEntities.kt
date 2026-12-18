@@ -1,0 +1,262 @@
+package com.example.game
+
+import com.example.model.Biome
+import com.example.model.EnemyKind
+import com.example.model.FloatingTextKind
+import com.example.model.GearItem
+
+const val TILE_VOID: Byte = 0
+const val TILE_FLOOR: Byte = 1
+const val TILE_WALL: Byte = 2
+const val TILE_PILLAR: Byte = 3
+const val TILE_CARPET: Byte = 4
+const val TILE_STAIRS: Byte = 5
+
+enum class RoomRole {
+    START,
+    COMBAT,
+    TREASURE,
+    ANVIL,
+    STAIRS,
+    BOSS
+}
+
+data class DungeonRoom(
+    val x: Int,
+    val z: Int,
+    val w: Int,
+    val h: Int,
+    var role: RoomRole = RoomRole.COMBAT
+) {
+    val cx: Float get() = x + w * 0.5f
+    val cz: Float get() = z + h * 0.5f
+    val centerTileX: Int get() = x + w / 2
+    val centerTileZ: Int get() = z + h / 2
+
+    fun intersects(other: DungeonRoom, pad: Int = 2): Boolean {
+        return x - pad < other.x + other.w &&
+            x + w + pad > other.x &&
+            z - pad < other.z + other.h &&
+            z + h + pad > other.z
+    }
+}
+
+data class BrazierLight(
+    val x: Float,
+    val z: Float,
+    val phase: Float
+)
+
+data class AnvilProp(
+    val x: Float,
+    val z: Float
+)
+
+enum class PropKind {
+    BARREL,
+    CRATE
+}
+
+class PropSim(
+    val id: Int,
+    val kind: PropKind,
+    val x: Float,
+    val z: Float,
+    var alive: Boolean = true,
+    val rotY: Float = 0f
+)
+
+enum class EnemyAiState {
+    IDLE,
+    CHASE,
+    WINDUP,
+    RECOVER,
+    STUNNED
+}
+
+enum class BossAttackPattern {
+    SWEEP,
+    SLAM,
+    LUNGE
+}
+
+class EnemySim(
+    val id: Int,
+    val kind: EnemyKind,
+    val displayName: String,
+    var x: Float,
+    var z: Float,
+    var yaw: Float,
+    var hp: Float,
+    val maxHp: Float,
+    val damage: Int,
+    val armor: Int,
+    var vx: Float = 0f,
+    var vz: Float = 0f,
+    var state: EnemyAiState = EnemyAiState.IDLE,
+    var stateTimer: Float = 0f,
+    var attackCooldown: Float = 0.5f,
+    var hitFlash: Float = 0f,
+    var walkCycle: Float = 0f,
+    var swingAnim: Float = 0f,
+    var bleedTimer: Float = 0f,
+    var bleedTickTimer: Float = 0f,
+    var bleedDps: Float = 0f,
+    var aggroed: Boolean = false,
+    var bossPattern: BossAttackPattern = BossAttackPattern.SWEEP,
+    var bossSummoned: Boolean = false,
+    var aimDirX: Float = 0f,
+    var aimDirZ: Float = 1f,
+    var telegraphActive: Boolean = false,
+    var telegraphProgress: Float = 0f,
+    var telegraphRadius: Float = 1.6f,
+    var telegraphLength: Float = 2.0f,
+    var telegraphIsLine: Boolean = false,
+    var telegraphIsCircle: Boolean = false
+)
+
+enum class LootKind {
+    GOLD,
+    IRON,
+    BANDAGE,
+    GEAR
+}
+
+class LootDropSim(
+    val id: Int,
+    val kind: LootKind,
+    var x: Float,
+    var z: Float,
+    var y: Float = 0.3f,
+    var vy: Float = 2.6f,
+    val amount: Int = 0,
+    val item: GearItem? = null,
+    var age: Float = 0f
+)
+
+class ProjectileSim(
+    val id: Int,
+    val fromHero: Boolean,
+    var x: Float,
+    var z: Float,
+    val vx: Float,
+    val vz: Float,
+    val damage: Int,
+    val armorPierce: Float = 0f,
+    var pierceLeft: Int = 1,
+    val hitIds: MutableSet<Int> = mutableSetOf(),
+    var life: Float = 2.0f
+)
+
+class ParticleSim(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    var life: Float,
+    val maxLife: Float,
+    val size: Float,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    val gravity: Float = 7.5f
+)
+
+class SlashEffectSim(
+    val x: Float,
+    val z: Float,
+    val yaw: Float,
+    val radius: Float,
+    val fullCircle: Boolean,
+    val r: Float,
+    val g: Float,
+    val b: Float,
+    var life: Float,
+    val maxLife: Float
+)
+
+class FloatingWorldText(
+    val id: Int,
+    val text: String,
+    val kind: FloatingTextKind,
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var life: Float,
+    val maxLife: Float,
+    val scale: Float = 1f
+)
+
+class HeroSim(
+    var x: Float = 0f,
+    var z: Float = 0f,
+    var yaw: Float = 0f,
+    var vx: Float = 0f,
+    var vz: Float = 0f,
+    var hp: Float = 100f,
+    var stamina: Float = 100f,
+    var flaskCharges: Int = 3,
+    var walkCycle: Float = 0f,
+    var attackTimer: Float = 0f,
+    var attackDuration: Float = 0.28f,
+    var comboStep: Int = 0,
+    var comboResetTimer: Float = 0f,
+    var dashTimer: Float = 0f,
+    var dashCooldown: Float = 0f,
+    var dashDirX: Float = 0f,
+    var dashDirZ: Float = 1f,
+    var invulnTimer: Float = 0f,
+    var secondWindTimer: Float = 0f,
+    var skillCooldown: Float = 0f,
+    var skillAnimTimer: Float = 0f,
+    var cryCooldown: Float = 0f,
+    var cryActiveTimer: Float = 0f,
+    var hitFlash: Float = 0f,
+    var currentSpeed: Float = 0f,
+    var touchingWall: Boolean = false
+) {
+    val radius: Float = 0.36f
+}
+
+class DungeonFloor(
+    val floorNumber: Int,
+    val biome: Biome,
+    val width: Int,
+    val height: Int,
+    val tiles: ByteArray,
+    val explored: ByteArray, // 0=hidden, 1=floor, 2=wall
+    val rooms: List<DungeonRoom>,
+    val spawnX: Float,
+    val spawnZ: Float,
+    val stairsX: Float,
+    val stairsZ: Float,
+    val isBossFloor: Boolean,
+    val braziers: List<BrazierLight>,
+    val anvil: AnvilProp?,
+    val props: MutableList<PropSim>,
+    val enemies: MutableList<EnemySim>,
+    val generationId: Long
+) {
+    fun tileAt(tx: Int, tz: Int): Byte {
+        if (tx < 0 || tz < 0 || tx >= width || tz >= height) return TILE_VOID
+        return tiles[tz * width + tx]
+    }
+
+    fun isWalkable(tx: Int, tz: Int): Boolean {
+        val t = tileAt(tx, tz)
+        return t == TILE_FLOOR || t == TILE_CARPET || t == TILE_STAIRS
+    }
+
+    /**
+     * Camera sits at (+X, +Y, +Z) looking toward (-X, 0, -Z).
+     * Any wall tile immediately in front of a walkable tile (closer to +X or +Z)
+     * is rendered as a low cutaway wall so it never occludes combat.
+     */
+    fun isCutawayWall(tx: Int, tz: Int): Boolean {
+        return isWalkable(tx - 1, tz) ||
+            isWalkable(tx, tz - 1) ||
+            isWalkable(tx - 1, tz - 1)
+    }
+}

@@ -1,0 +1,121 @@
+package com.example
+
+import com.example.game.DungeonGenerator
+import com.example.game.LootAndPerks
+import com.example.model.ForgeUpgradeType
+import com.example.model.HeroOrigin
+import com.example.model.ItemRarity
+import com.example.model.PerkId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.hypot
+import kotlin.random.Random
+
+class DungeonAndRpgTest {
+    @Test
+    fun dungeonIsConnectedAndSafeAcrossFloors() {
+        for (floorNum in 1..9) {
+            val floor = DungeonGenerator.generate(floorNum, seed = 123456L)
+            val sx = floor.spawnX.toInt()
+            val sz = floor.spawnZ.toInt()
+            assertTrue("Spawn walkable on floor $floorNum", floor.isWalkable(sx, sz))
+
+            // BFS reachability from spawn
+            val visited = BooleanArray(floor.width * floor.height)
+            val queue = ArrayDeque<Pair<Int, Int>>()
+            visited[sz * floor.width + sx] = true
+            queue.add(sx to sz)
+            while (queue.isNotEmpty()) {
+                val (cx, cz) = queue.removeFirst()
+                for ((dx, dz) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                    val nx = cx + dx
+                    val nz = cz + dz
+                    if (nx in 0 until floor.width && nz in 0 until floor.height) {
+                        val idx = nz * floor.width + nx
+                        if (!visited[idx] && floor.isWalkable(nx, nz)) {
+                            visited[idx] = true
+                            queue.add(nx to nz)
+                        }
+                    }
+                }
+            }
+
+            val stx = floor.stairsX.toInt()
+            val stz = floor.stairsZ.toInt()
+            assertTrue("Stairs reachable on floor $floorNum", visited[stz * floor.width + stx])
+
+            floor.anvil?.let { anvil ->
+                assertTrue("Anvil reachable on floor $floorNum", visited[anvil.z.toInt() * floor.width + anvil.x.toInt()])
+            }
+
+            // Spawn room safe radius
+            for (e in floor.enemies) {
+                assertTrue(
+                    "Enemy not on top of spawn on floor $floorNum",
+                    hypot(e.x - floor.spawnX, e.z - floor.spawnZ) > 3.2f
+                )
+            }
+
+            // Boss present every 3rd floor
+            val hasBoss = floor.enemies.any { it.kind.isBoss }
+            assertEquals("Boss flag matches floor $floorNum", floorNum % 3 == 0, hasBoss)
+        }
+    }
+
+    @Test
+    fun heroStatsScaleWithForgeAndPerks() {
+        for (origin in HeroOrigin.entries) {
+            val wpn = LootAndPerks.startingWeapon(origin)
+            val off = LootAndPerks.startingOffhand(origin)
+            val base = LootAndPerks.computeHeroStats(
+                origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+                wpn, off, null, null, emptyList(), emptyMap()
+            )
+            val upgraded = LootAndPerks.computeHeroStats(
+                origin.baseStr + 2, origin.baseAgi + 1, origin.baseVit + 2, origin.baseEnd + 1,
+                wpn, off, null, null,
+                listOf(PerkId.KEEN_EDGE, PerkId.IRON_RESOLVE, PerkId.SPARE_FLASK),
+                mapOf(ForgeUpgradeType.TEMPER_STEEL to 4, ForgeUpgradeType.FIT_ARMOR to 3)
+            )
+            assertTrue(upgraded.maxHp > base.maxHp)
+            assertTrue(upgraded.damageMax > base.damageMax)
+            assertTrue(upgraded.armor > base.armor)
+            assertTrue(upgraded.maxFlasks > base.maxFlasks)
+        }
+    }
+
+    @Test
+    fun lootGeneratorRespectsMinRarity() {
+        val rng = Random(99)
+        repeat(40) {
+            val item = LootAndPerks.generateLoot(floor = 4, qualityBonus = 0.1f, rng = rng, minRarity = ItemRarity.MASTERWORK)
+            assertTrue(item.rarity.ordinal >= ItemRarity.MASTERWORK.ordinal)
+            assertTrue(item.name.isNotBlank())
+        }
+    }
+
+    @Test
+    fun sandboxArenaIsEnclosedAndEnemyFree() {
+        val arena = DungeonGenerator.generateSandbox()
+        assertEquals(18, arena.width)
+        assertEquals(18, arena.height)
+        assertTrue(arena.enemies.isEmpty())
+        assertTrue(arena.braziers.isEmpty())
+        assertTrue(arena.props.isEmpty())
+        assertTrue(arena.isWalkable(arena.spawnX.toInt(), arena.spawnZ.toInt()))
+        // Outer perimeter fully sealed
+        for (i in 0 until arena.width) {
+            assertTrue(!arena.isWalkable(i, 0))
+            assertTrue(!arena.isWalkable(i, arena.height - 1))
+            assertTrue(!arena.isWalkable(0, i))
+            assertTrue(!arena.isWalkable(arena.width - 1, i))
+        }
+        // Central pillar and 2-tile passage exist
+        assertTrue(!arena.isWalkable(8, 8))
+        assertTrue(!arena.isWalkable(12, 7))
+        assertTrue(arena.isWalkable(13, 7))
+        assertTrue(arena.isWalkable(14, 7))
+        assertTrue(!arena.isWalkable(15, 7))
+    }
+}

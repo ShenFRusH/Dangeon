@@ -1,0 +1,535 @@
+package com.example.model
+
+import com.squareup.moshi.JsonClass
+
+enum class ScreenRoute {
+    SANDBOX,
+    CAMP,
+    FORGE,
+    CHRONICLE,
+    SETTINGS,
+    GAME
+}
+
+enum class HeroOrigin(
+    val title: String,
+    val roleTag: String,
+    val description: String,
+    val skillName: String,
+    val skillShort: String,
+    val skillDesc: String,
+    val baseStr: Int,
+    val baseAgi: Int,
+    val baseVit: Int,
+    val baseEnd: Int,
+    val skillCooldown: Float,
+    val skillStaminaCost: Float,
+    val startingWeaponKind: WeaponKind,
+    val startingWeaponName: String,
+    val startingWeaponDmg: Int,
+    val hasStartingShield: Boolean,
+    val startingShieldName: String,
+    val startingShieldArmor: Int
+) {
+    MAN_AT_ARMS(
+        title = "Латник",
+        roleTag = "Стойкость",
+        description = "Ветеран крепостной стражи. Тяжёлый меч, щит и крепкая выдержка.",
+        skillName = "Удар щитом",
+        skillShort = "Щит",
+        skillDesc = "Мощный толчок вперёд: урон, отбрасывание и оглушение на 1,8 с.",
+        baseStr = 6,
+        baseAgi = 4,
+        baseVit = 8,
+        baseEnd = 7,
+        skillCooldown = 4.5f,
+        skillStaminaCost = 28f,
+        startingWeaponKind = WeaponKind.SWORD,
+        startingWeaponName = "Гарнизонный меч",
+        startingWeaponDmg = 13,
+        hasStartingShield = true,
+        startingShieldName = "Обитый каплевидный щит",
+        startingShieldArmor = 10
+    ),
+    EXECUTIONER(
+        title = "Палач",
+        roleTag = "Сокрушение",
+        description = "Мрачный боец с двуручной секирой. Рвёт строй и вызывает кровотечение.",
+        skillName = "Рассекающий вихрь",
+        skillShort = "Вихрь",
+        skillDesc = "Широкий круговой удар вокруг себя, наносящий кровотечение всем врагам.",
+        baseStr = 9,
+        baseAgi = 5,
+        baseVit = 7,
+        baseEnd = 5,
+        skillCooldown = 5.5f,
+        skillStaminaCost = 34f,
+        startingWeaponKind = WeaponKind.AXE,
+        startingWeaponName = "Тяжёлая секира палача",
+        startingWeaponDmg = 18,
+        hasStartingShield = false,
+        startingShieldName = "",
+        startingShieldArmor = 0
+    ),
+    RANGER(
+        title = "Следопыт",
+        roleTag = "Ловкость",
+        description = "Быстрый охотник-разведчик. Частые криты и пробивной арбалет за спиной.",
+        skillName = "Тяжёлый болт",
+        skillShort = "Болт",
+        skillDesc = "Пронзающий стальной болт по прямой, игнорирующий половину брони.",
+        baseStr = 5,
+        baseAgi = 9,
+        baseVit = 5,
+        baseEnd = 6,
+        skillCooldown = 3.2f,
+        skillStaminaCost = 22f,
+        startingWeaponKind = WeaponKind.SABER,
+        startingWeaponName = "Тесак егеря",
+        startingWeaponDmg = 12,
+        hasStartingShield = true,
+        startingShieldName = "Малый кулачный баклер",
+        startingShieldArmor = 5
+    )
+}
+
+enum class WeaponKind(val label: String, val range: Float, val arcDeg: Float, val speedMult: Float) {
+    SWORD("Меч", 2.05f, 115f, 1.0f),
+    AXE("Секира", 2.35f, 130f, 0.84f),
+    MACE("Булава", 1.95f, 105f, 0.92f),
+    SABER("Тесак", 1.90f, 110f, 1.16f),
+    HALBERD("Алебарда", 2.75f, 100f, 0.80f)
+}
+
+enum class EquipSlot(val label: String) {
+    WEAPON("Оружие"),
+    OFFHAND("Щит"),
+    ARMOR("Доспех"),
+    HELM("Шлем")
+}
+
+enum class ItemRarity(
+    val label: String,
+    val statMult: Float,
+    val colorHex: Long,
+    val salvageGold: Int,
+    val salvageIron: Int
+) {
+    WORN("Поношенное", 1.0f, 0xFF9A9288, 12, 2),
+    FORGED("Кованое", 1.32f, 0xFFCBD4DC, 26, 5),
+    MASTERWORK("Мастерское", 1.72f, 0xFFD4A244, 55, 11),
+    RELIC("Именное", 2.20f, 0xFFD14B3A, 110, 22)
+}
+
+@JsonClass(generateAdapter = true)
+data class GearItem(
+    val id: String,
+    val name: String,
+    val slot: EquipSlot,
+    val rarity: ItemRarity,
+    val weaponKind: WeaponKind? = null,
+    val damage: Int = 0,
+    val armor: Int = 0,
+    val bonusHp: Int = 0,
+    val bonusStamina: Int = 0,
+    val critBonusPct: Int = 0,
+    val bonusStr: Int = 0,
+    val bonusAgi: Int = 0,
+    val bonusVit: Int = 0,
+    val bonusEnd: Int = 0,
+    val sharpenCount: Int = 0
+) {
+    val totalDamage: Int get() = damage + sharpenCount * 3
+    val displayName: String get() = if (sharpenCount > 0) "$name +$sharpenCount" else name
+}
+
+enum class StatAttribute(val label: String, val shortLabel: String, val summary: String) {
+    STR("Сила", "СИЛ", "+3 к урону и сильнее отбрасывание"),
+    AGI("Ловкость", "ЛОВ", "+2,5% шанс крита, +3% скорость атаки"),
+    VIT("Стойкость", "СТО", "+18 к макс. здоровью и крепче защита от ран"),
+    END("Выдержка", "ВЫД", "+12 к выносливости, быстрее восстановление, +2 брони")
+}
+
+enum class PerkId(
+    val title: String,
+    val description: String,
+    val tag: String,
+    val maxStacks: Int = 2
+) {
+    KEEN_EDGE("Заточенное лезвие", "+18% ко всему физическому урону.", "Урон"),
+    DEEP_WOUND("Глубокая рана", "Удары накладывают кровотечение (урон в течение 3 с).", "Кровь"),
+    SECOND_WIND("Второе дыхание", "После рывка выносливость восстанавливается вдвое быстрее.", "Подвижность", 1),
+    TEMPERED_PLATE("Закалённые пластины", "+14 к броне и −10% получаемого урона.", "Защита"),
+    BLOOD_FERVOR("Боевой пыл", "Каждое убийство восстанавливает 8 ед. здоровья.", "Выживание"),
+    COLD_NERVE("Хладнокровие", "+12% к шансу критического удара.", "Крит"),
+    MORTAL_THRUST("Смертельный выпад", "Критические удары наносят на +40% больше урона.", "Крит"),
+    IRON_RESOLVE("Несокрушимость", "+25% к максимальному здоровью и мгновенное лечение.", "Здоровье"),
+    SPARE_FLASK("Запасная фляга", "+1 к макс. зарядам фляги и +2 заряда сейчас.", "Припасы", 2),
+    HEAVY_IMPACT("Тяжёлая поступь", "Удары сильнее отбрасывают и прерывают замах слабых врагов.", "Контроль", 1),
+    TIRELESS_MARCH("Неутомимый шаг", "+14% к скорости бега и −20% расход сил на рывок.", "Подвижность", 1),
+    WAR_VETERAN("Бывалый боец", "Боевой приём и клич перезаряжаются на 25% быстрее.", "Тактика", 1)
+}
+
+enum class ForgeUpgradeType(
+    val title: String,
+    val description: String,
+    val maxLevel: Int,
+    val baseGold: Int,
+    val baseIron: Int,
+    val perLevelSummary: (Int) -> String
+) {
+    TEMPER_STEEL(
+        title = "Закалка стали",
+        description = "Увеличивает базовый урон всего оружия.",
+        maxLevel = 8,
+        baseGold = 45,
+        baseIron = 6,
+        perLevelSummary = { lvl -> "+${lvl * 8}% урона" }
+    ),
+    FIT_ARMOR(
+        title = "Подгонка лат",
+        description = "Повышает стартовую броню и запас здоровья.",
+        maxLevel = 8,
+        baseGold = 45,
+        baseIron = 6,
+        perLevelSummary = { lvl -> "+${lvl * 15} ОЗ, +${lvl * 3} брони" }
+    ),
+    DRILL_STAMINA(
+        title = "Выучка бега",
+        description = "Повышает максимум и скорость восстановления выносливости.",
+        maxLevel = 6,
+        baseGold = 40,
+        baseIron = 5,
+        perLevelSummary = { lvl -> "+${lvl * 12} сил, +${lvl * 8}% реген" }
+    ),
+    FIELD_SATCHEL(
+        title = "Походная сумка",
+        description = "Добавляет заряды фляги и усиливает перевязку.",
+        maxLevel = 5,
+        baseGold = 60,
+        baseIron = 8,
+        perLevelSummary = { lvl -> "+${lvl / 2 + (if (lvl > 0) 1 else 0)} заряд, +${lvl * 12}% лечения" }
+    ),
+    KEEN_EYE(
+        title = "Острый глаз",
+        description = "Увеличивает количество золота и железной руды с врагов.",
+        maxLevel = 6,
+        baseGold = 50,
+        baseIron = 5,
+        perLevelSummary = { lvl -> "+${lvl * 15}% добычи" }
+    ),
+    MASTER_HEARTH(
+        title = "Именная кузня",
+        description = "Повышает шанс найти кованое, мастерское и именное снаряжение.",
+        maxLevel = 6,
+        baseGold = 70,
+        baseIron = 10,
+        perLevelSummary = { lvl -> "+${lvl * 10}% шанс качества" }
+    );
+
+    fun goldCostFor(nextLevel: Int): Int = (baseGold * (1.0 + (nextLevel - 1) * 0.65)).toInt()
+    fun ironCostFor(nextLevel: Int): Int = (baseIron * (1.0 + (nextLevel - 1) * 0.60)).toInt()
+}
+
+enum class Biome(
+    val title: String,
+    val ambientR: Float, val ambientG: Float, val ambientB: Float,
+    val fogR: Float, val fogG: Float, val fogB: Float,
+    val floorTintR: Float, val floorTintG: Float, val floorTintB: Float,
+    val wallTintR: Float, val wallTintG: Float, val wallTintB: Float,
+    val torchR: Float, val torchG: Float, val torchB: Float
+) {
+    CASEMATE(
+        title = "Сырые казематы",
+        ambientR = 0.14f, ambientG = 0.16f, ambientB = 0.21f,
+        fogR = 0.035f, fogG = 0.035f, fogB = 0.045f,
+        floorTintR = 0.90f, floorTintG = 0.92f, floorTintB = 0.96f,
+        wallTintR = 0.86f, wallTintG = 0.88f, wallTintB = 0.94f,
+        torchR = 1.0f, torchG = 0.68f, torchB = 0.34f
+    ),
+    ARMORY(
+        title = "Оружейные склепы",
+        ambientR = 0.19f, ambientG = 0.13f, ambientB = 0.10f,
+        fogR = 0.050f, fogG = 0.028f, fogB = 0.022f,
+        floorTintR = 0.98f, floorTintG = 0.88f, floorTintB = 0.82f,
+        wallTintR = 0.94f, wallTintG = 0.82f, wallTintB = 0.76f,
+        torchR = 1.0f, torchG = 0.56f, torchB = 0.24f
+    ),
+    CITADEL(
+        title = "Внутренняя цитадель",
+        ambientR = 0.16f, ambientG = 0.12f, ambientB = 0.13f,
+        fogR = 0.040f, fogG = 0.020f, fogB = 0.022f,
+        floorTintR = 0.88f, floorTintG = 0.84f, floorTintB = 0.86f,
+        wallTintR = 0.82f, wallTintG = 0.78f, wallTintB = 0.82f,
+        torchR = 1.0f, torchG = 0.62f, torchB = 0.30f
+    );
+
+    companion object {
+        fun forFloor(floor: Int): Biome = when {
+            floor <= 2 -> CASEMATE
+            floor <= 4 -> ARMORY
+            else -> CITADEL
+        }
+    }
+}
+
+enum class EnemyKind(
+    val title: String,
+    val baseHp: Int,
+    val baseDamage: Int,
+    val armor: Int,
+    val moveSpeed: Float,
+    val attackRange: Float,
+    val windupSec: Float,
+    val cooldownSec: Float,
+    val radius: Float,
+    val scale: Float,
+    val xpReward: Int,
+    val isRanged: Boolean = false,
+    val isBoss: Boolean = false,
+    val isElite: Boolean = false,
+    val inflictsBleed: Boolean = false
+) {
+    LOOTER("Мародёр", 42, 9, 2, 2.55f, 1.35f, 0.48f, 1.15f, 0.36f, 0.95f, 18),
+    HOUND("Боевой пёс", 34, 10, 1, 3.65f, 1.20f, 0.38f, 0.95f, 0.32f, 0.78f, 16, inflictsBleed = true),
+    CROSSBOWMAN("Арбалетчик", 38, 13, 3, 2.05f, 6.8f, 0.90f, 2.15f, 0.35f, 0.96f, 24, isRanged = true),
+    ZEALOT("Фанатик", 56, 14, 3, 3.05f, 1.50f, 0.52f, 1.05f, 0.36f, 1.02f, 28, inflictsBleed = true),
+    SPEARMAN("Копейщик", 74, 16, 8, 2.25f, 2.25f, 0.65f, 1.35f, 0.40f, 1.05f, 34),
+    EXECUTIONER("Кат в латах", 135, 26, 14, 1.85f, 2.05f, 0.95f, 1.85f, 0.48f, 1.30f, 65, isElite = true),
+    BOSS_WARDEN("Варден Корвус", 420, 30, 16, 2.15f, 2.35f, 0.85f, 1.55f, 0.62f, 1.58f, 220, isBoss = true),
+    BOSS_INQUISITOR("Грегор Кровавый", 680, 40, 20, 2.35f, 2.75f, 0.80f, 1.40f, 0.68f, 1.72f, 360, isBoss = true, inflictsBleed = true)
+}
+
+@JsonClass(generateAdapter = true)
+data class ActiveRunData(
+    val floor: Int,
+    val seed: Long,
+    val origin: HeroOrigin,
+    val level: Int,
+    val xp: Int,
+    val xpToNext: Int,
+    val currentHp: Float,
+    val flaskCharges: Int,
+    val str: Int,
+    val agi: Int,
+    val vit: Int,
+    val end: Int,
+    val runGold: Int,
+    val runIron: Int,
+    val kills: Int,
+    val totalDamageDealt: Int,
+    val perks: List<PerkId>,
+    val equippedWeapon: GearItem,
+    val equippedOffhand: GearItem?,
+    val equippedArmor: GearItem?,
+    val equippedHelm: GearItem?,
+    val bag: List<GearItem>,
+    val anvilRestUsed: Boolean = false
+)
+
+enum class FloatingTextKind {
+    DAMAGE,
+    CRIT,
+    PLAYER_HIT,
+    BLEED,
+    HEAL,
+    GOLD,
+    STATUS
+}
+
+data class FloatingTextItem(
+    val id: Int,
+    val text: String,
+    val kind: FloatingTextKind,
+    val screenX: Float, // normalized 0..1
+    val screenY: Float, // normalized 0..1
+    val alpha: Float,
+    val scale: Float
+)
+
+data class EnemyBarItem(
+    val id: Int,
+    val screenX: Float,
+    val screenY: Float,
+    val hpFraction: Float,
+    val isElite: Boolean,
+    val stunned: Boolean,
+    val bleeding: Boolean
+)
+
+sealed interface InteractPrompt {
+    data class PickupGear(val dropId: Int, val item: GearItem) : InteractPrompt
+    data class DescendStairs(val nextFloor: Int, val lockedByBoss: Boolean) : InteractPrompt
+    data object UseAnvil : InteractPrompt
+}
+
+data class MinimapSnapshot(
+    val width: Int,
+    val height: Int,
+    val explored: ByteArray, // 0=hidden, 1=explored floor, 2=wall
+    val heroX: Float,
+    val heroZ: Float,
+    val stairsX: Float,
+    val stairsZ: Float,
+    val stairsExplored: Boolean,
+    val anvilX: Float?,
+    val anvilZ: Float?,
+    val anvilExplored: Boolean,
+    val enemyCoords: FloatArray, // pairs x, z
+    val bossCoord: Pair<Float, Float>?
+)
+
+data class ComputedHeroStats(
+    val maxHp: Int,
+    val maxStamina: Float,
+    val staminaRegen: Float,
+    val damageMin: Int,
+    val damageMax: Int,
+    val armor: Int,
+    val critChancePct: Float,
+    val critMult: Float,
+    val attackSpeedMult: Float,
+    val moveSpeed: Float,
+    val maxFlasks: Int,
+    val flaskHealAmount: Int,
+    val cooldownMult: Float,
+    val dashCost: Float,
+    val lootMult: Float,
+    val qualityBonus: Float,
+    val bleedOnHit: Int,
+    val healOnKill: Int,
+    val heavyImpact: Boolean,
+    val secondWind: Boolean,
+    val str: Int,
+    val agi: Int,
+    val vit: Int,
+    val end: Int
+)
+
+data class HudSnapshot(
+    val floor: Int = 1,
+    val biomeTitle: String = Biome.CASEMATE.title,
+    val origin: HeroOrigin = HeroOrigin.MAN_AT_ARMS,
+    val level: Int = 1,
+    val xp: Int = 0,
+    val xpToNext: Int = 50,
+    val hp: Float = 100f,
+    val maxHp: Int = 100,
+    val stamina: Float = 100f,
+    val maxStamina: Float = 100f,
+    val flaskCharges: Int = 3,
+    val maxFlasks: Int = 3,
+    val runGold: Int = 0,
+    val runIron: Int = 0,
+    val kills: Int = 0,
+    val enemiesRemaining: Int = 0,
+    val bagCount: Int = 0,
+    val bagCapacity: Int = 16,
+    val dashCooldownFrac: Float = 0f,
+    val skillCooldownFrac: Float = 0f,
+    val cryCooldownFrac: Float = 0f,
+    val cryActiveFrac: Float = 0f,
+    val canAffordDash: Boolean = true,
+    val canAffordSkill: Boolean = true,
+    val bossName: String? = null,
+    val bossHpFrac: Float = 0f,
+    val bossMaxHp: Int = 0,
+    val bossHp: Int = 0,
+    val targetName: String? = null,
+    val targetHpFrac: Float = 0f,
+    val interactPrompt: InteractPrompt? = null,
+    val floatingTexts: List<FloatingTextItem> = emptyList(),
+    val enemyBars: List<EnemyBarItem> = emptyList(),
+    val minimap: MinimapSnapshot? = null,
+    val damageFlashAlpha: Float = 0f,
+    val comboStep: Int = 0,
+    val toastMessage: String? = null,
+    val hasPendingLevelUp: Boolean = false,
+    val heroX: Float = 0f,
+    val heroZ: Float = 0f,
+    val heroSpeed: Float = 0f,
+    val isDashing: Boolean = false,
+    val touchingWall: Boolean = false,
+    val fps: Int = 0
+)
+
+data class LevelUpOffer(
+    val newLevel: Int,
+    val perkChoices: List<PerkId>
+)
+
+data class AnvilState(
+    val restUsed: Boolean,
+    val sharpenCost: Int,
+    val sharpenBonus: Int,
+    val forgeCost: Int,
+    val weaponName: String,
+    val weaponDamage: Int,
+    val runGold: Int
+)
+
+data class InventoryState(
+    val origin: HeroOrigin,
+    val level: Int,
+    val stats: ComputedHeroStats,
+    val weapon: GearItem,
+    val offhand: GearItem?,
+    val armor: GearItem?,
+    val helm: GearItem?,
+    val bag: List<GearItem>,
+    val bagCapacity: Int = 16,
+    val perks: Map<PerkId, Int>,
+    val runGold: Int,
+    val runIron: Int
+)
+
+data class RunSummaryData(
+    val origin: HeroOrigin,
+    val floorReached: Int,
+    val kills: Int,
+    val totalDamageDealt: Int,
+    val goldEarned: Int,
+    val ironEarned: Int,
+    val causeOfEnd: String,
+    val isRetreat: Boolean,
+    val bestWeaponName: String
+)
+
+sealed interface GameOverlay {
+    data object None : GameOverlay
+    data object Pause : GameOverlay
+    data class Inventory(val state: InventoryState) : GameOverlay
+    data class LevelUp(val offer: LevelUpOffer) : GameOverlay
+    data class Anvil(val state: AnvilState) : GameOverlay
+    data class Summary(val data: RunSummaryData) : GameOverlay
+}
+
+enum class AudioEvent {
+    SLASH,
+    HIT_FLESH,
+    HIT_CRIT,
+    SHIELD_BASH,
+    WHIRLWIND,
+    CROSSBOW,
+    WAR_CRY,
+    DASH,
+    FLASK,
+    PLAYER_HURT,
+    CRATE_BREAK,
+    COIN,
+    LOOT_GEAR,
+    LEVEL_UP,
+    ANVIL,
+    STAIRS,
+    ENEMY_DIE,
+    BOSS_SLAM
+}
+
+data class ForgeUpgradeUi(
+    val type: ForgeUpgradeType,
+    val level: Int,
+    val nextGoldCost: Int,
+    val nextIronCost: Int,
+    val canAfford: Boolean,
+    val isMaxed: Boolean
+)
