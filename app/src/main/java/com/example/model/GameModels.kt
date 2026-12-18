@@ -110,6 +110,140 @@ enum class WeaponKind(val label: String, val range: Float, val arcDeg: Float, va
     HALBERD("Алебарда", 2.75f, 100f, 0.80f)
 }
 
+enum class ArmorClass(
+    val label: String,
+    val shortLabel: String,
+    val moveSpeedMult: Float,
+    val staminaRegenMult: Float,
+    val attackSpeedMult: Float,
+    val critBonusPct: Int,
+    val dashCostMult: Float,
+    val armorMult: Float,
+    val hpMult: Float,
+    val damageTakenMult: Float,
+    val buffSummary: String,
+    val debuffSummary: String
+) {
+    LIGHT(
+        label = "Лёгкая",
+        shortLabel = "Лёг.",
+        moveSpeedMult = 1.06f,
+        staminaRegenMult = 1.12f,
+        attackSpeedMult = 1.00f,
+        critBonusPct = 4,
+        dashCostMult = 0.90f,
+        armorMult = 1.00f,
+        hpMult = 1.00f,
+        damageTakenMult = 1.10f,
+        buffSummary = "+6% подв., +12% реген сил, +4% крит, −10% рывок",
+        debuffSummary = "+10% получаемый урон"
+    ),
+    MEDIUM(
+        label = "Средняя",
+        shortLabel = "Сред.",
+        moveSpeedMult = 0.97f,
+        staminaRegenMult = 1.00f,
+        attackSpeedMult = 0.97f,
+        critBonusPct = 0,
+        dashCostMult = 1.00f,
+        armorMult = 1.08f,
+        hpMult = 1.06f,
+        damageTakenMult = 1.00f,
+        buffSummary = "+8% броня снаряж., +6% ОЗ",
+        debuffSummary = "−3% подв., −3% скор. удара"
+    ),
+    HEAVY(
+        label = "Тяжёлая",
+        shortLabel = "Тяж.",
+        moveSpeedMult = 0.90f,
+        staminaRegenMult = 0.85f,
+        attackSpeedMult = 0.92f,
+        critBonusPct = 0,
+        dashCostMult = 1.15f,
+        armorMult = 1.22f,
+        hpMult = 1.14f,
+        damageTakenMult = 0.90f,
+        buffSummary = "+22% броня, +14% ОЗ, −10% получ. урон",
+        debuffSummary = "−10% подв., −8% скор. удара, −15% реген, +15% рывок"
+    )
+}
+
+enum class ArmorSetId(
+    val title: String,
+    val armorClass: ArmorClass,
+    val bonusSummary: String,
+    val bonusArmor: Int = 0,
+    val bonusHp: Int = 0,
+    val bonusStamina: Int = 0,
+    val bonusCritPct: Int = 0,
+    val bonusCritDmgPct: Int = 0,
+    val bonusMoveSpeed: Float = 0f,
+    val bonusAttackSpeed: Float = 0f
+) {
+    SCOUT_LEATHER(
+        title = "Дозор егеря",
+        armorClass = ArmorClass.LIGHT,
+        bonusSummary = "+5% крит, +0.18 подв.",
+        bonusCritPct = 5,
+        bonusMoveSpeed = 0.18f
+    ),
+    REAVER_GAMBESON(
+        title = "Стёганка наёмника",
+        armorClass = ArmorClass.LIGHT,
+        bonusSummary = "+10 выносл., +0.05 скор. удара",
+        bonusStamina = 10,
+        bonusAttackSpeed = 0.05f
+    ),
+    GARRISON_MAIL(
+        title = "Кольчуга стражи",
+        armorClass = ArmorClass.MEDIUM,
+        bonusSummary = "+12 выносл., +5 броня",
+        bonusStamina = 12,
+        bonusArmor = 5
+    ),
+    MERCENARY_SCALE(
+        title = "Чешуя ветерана",
+        armorClass = ArmorClass.MEDIUM,
+        bonusSummary = "+6 броня, +12 ОЗ",
+        bonusArmor = 6,
+        bonusHp = 12
+    ),
+    IRON_VOW_PLATE(
+        title = "Латы Обета",
+        armorClass = ArmorClass.HEAVY,
+        bonusSummary = "+18 броня, +18 ОЗ",
+        bonusArmor = 18,
+        bonusHp = 18
+    ),
+    EXECUTIONER_PLATE(
+        title = "Доспех палача",
+        armorClass = ArmorClass.HEAVY,
+        bonusSummary = "+12 броня, +12% урон крит.",
+        bonusArmor = 12,
+        bonusCritDmgPct = 12
+    )
+}
+
+enum class LoadTier(val label: String, val speedPenaltyPerKg: Float) {
+    LIGHT("Лёгкий", 0f),
+    MEDIUM("Средний", 0f),
+    HEAVY("Тяжёлый", 0.008f),
+    OVERLOAD("Перегруз", 0.025f);
+
+    companion object {
+        const val LIGHT_LIMIT_KG = 12f
+        const val MEDIUM_LIMIT_KG = 22f
+        const val HEAVY_LIMIT_KG = 32f
+
+        fun forWeight(kg: Float): LoadTier = when {
+            kg <= LIGHT_LIMIT_KG -> LIGHT
+            kg <= MEDIUM_LIMIT_KG -> MEDIUM
+            kg <= HEAVY_LIMIT_KG -> HEAVY
+            else -> OVERLOAD
+        }
+    }
+}
+
 enum class EquipSlot(val label: String) {
     WEAPON("Оружие"),
     OFFHAND("Щит"),
@@ -146,10 +280,46 @@ data class GearItem(
     val bonusAgi: Int = 0,
     val bonusVit: Int = 0,
     val bonusEnd: Int = 0,
-    val sharpenCount: Int = 0
+    val sharpenCount: Int = 0,
+    val armorClass: ArmorClass? = null,
+    val armorSet: ArmorSetId? = null,
+    val weight: Float = 0f,
+    val durability: Int = 100,
+    val maxDurability: Int = 100
 ) {
-    val rawTotalDamage: Float get() = damage * (1f + sharpenCount * 0.015f)
+    val durabilityRatio: Float
+        get() = if (maxDurability <= 0) 1f else (durability.toFloat() / maxDurability).coerceIn(0f, 1f)
+
+    val durabilityPercent: Int
+        get() = (durabilityRatio * 100f).roundToInt()
+
+    val durabilityMult: Float
+        get() {
+            if (maxDurability <= 0) return 1f
+            val r = durabilityRatio
+            return when {
+                r >= 0.70f -> 1.00f
+                r >= 0.35f -> 0.75f + (r - 0.35f) / 0.35f * 0.25f
+                r > 0f -> 0.50f + (r / 0.35f) * 0.25f
+                else -> 0.35f
+            }
+        }
+
+    val isDamaged: Boolean get() = maxDurability > 0 && durability < maxDurability
+    val isBroken: Boolean get() = maxDurability > 0 && durability <= 0
+
+    val missingDurability: Int get() = (maxDurability - durability).coerceAtLeast(0)
+    val repairGoldCost: Int
+        get() = if (!isDamaged) 0 else (missingDurability * 0.45f).roundToInt().coerceAtLeast(2)
+    val repairIronCost: Int
+        get() = if (!isDamaged) 0 else ((missingDurability + 15) / 16).coerceAtLeast(1)
+
+    val rawTotalDamage: Float get() = damage * (1f + sharpenCount * 0.015f) * durabilityMult
     val totalDamage: Int get() = rawTotalDamage.roundToInt()
+    val effectiveArmor: Int get() = (armor * durabilityMult).roundToInt()
+    val effectiveBonusHp: Int get() = (bonusHp * durabilityMult).roundToInt()
+    val effectiveBonusStamina: Int get() = (bonusStamina * durabilityMult).roundToInt()
+    val effectiveCritBonusPct: Int get() = (critBonusPct * durabilityMult).roundToInt()
     val displayName: String get() = if (sharpenCount > 0) "$name +$sharpenCount" else name
 }
 
@@ -389,6 +559,27 @@ data class MinimapSnapshot(
     val bossCoord: Pair<Float, Float>?
 )
 
+data class StatBreakdown(
+    val baseHp: Int = 0,
+    val gearHp: Int = 0,
+    val baseArmor: Int = 0,
+    val gearArmor: Int = 0,
+    val baseStamina: Float = 0f,
+    val gearStamina: Float = 0f,
+    val baseMoveSpeed: Float = 0f,
+    val gearMoveSpeed: Float = 0f,
+    val baseDamageAvg: Int = 0,
+    val gearDamageAvg: Int = 0,
+    val baseAttackSpeed: Float = 1f,
+    val gearAttackSpeed: Float = 0f,
+    val baseCritChancePct: Float = 0f,
+    val gearCritChancePct: Float = 0f,
+    val baseCritDmgPct: Int = 150,
+    val gearCritDmgPct: Int = 0,
+    val totalWeight: Float = 0f,
+    val loadTier: LoadTier = LoadTier.LIGHT
+)
+
 data class ComputedHeroStats(
     val maxHp: Int,
     val maxStamina: Float,
@@ -413,7 +604,14 @@ data class ComputedHeroStats(
     val str: Int,
     val agi: Int,
     val vit: Int,
-    val end: Int
+    val end: Int,
+    val totalWeight: Float = 0f,
+    val loadTier: LoadTier = LoadTier.LIGHT,
+    val dominantArmorClass: ArmorClass? = null,
+    val activeSetBonuses: List<String> = emptyList(),
+    val damageTakenMult: Float = 1f,
+    val dashCostMult: Float = 1f,
+    val breakdown: StatBreakdown = StatBreakdown()
 )
 
 data class HudSnapshot(

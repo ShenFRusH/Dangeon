@@ -70,6 +70,8 @@ class IsometricGLRenderer(
     private val lightPos = FloatArray(15)
     private val lightCol = FloatArray(15)
     private val lightRad = FloatArray(5)
+    private val nearestBrazierIdx = IntArray(4)
+    private val nearestBrazierDist = FloatArray(4)
 
     private var viewWidth = 1
     private var viewHeight = 1
@@ -205,13 +207,37 @@ class IsometricGLRenderer(
             lightCol[2] = biome.torchB * 1.42f * heroFlicker
             lightRad[0] = 9.2f
 
-            val nearest = floor.braziers
-                .sortedBy { (it.x - hero.x) * (it.x - hero.x) + (it.z - hero.z) * (it.z - hero.z) }
-                .take(4)
+            for (k in 0 until 4) {
+                nearestBrazierIdx[k] = -1
+                nearestBrazierDist[k] = Float.MAX_VALUE
+            }
+            val braziers = floor.braziers
+            for (bi in braziers.indices) {
+                val b = braziers[bi]
+                val dx = b.x - hero.x
+                val dz = b.z - hero.z
+                val dSq = dx * dx + dz * dz
+                var insertAt = -1
+                for (k in 0 until 4) {
+                    if (dSq < nearestBrazierDist[k]) {
+                        insertAt = k
+                        break
+                    }
+                }
+                if (insertAt >= 0) {
+                    for (k in 3 downTo insertAt + 1) {
+                        nearestBrazierDist[k] = nearestBrazierDist[k - 1]
+                        nearestBrazierIdx[k] = nearestBrazierIdx[k - 1]
+                    }
+                    nearestBrazierDist[insertAt] = dSq
+                    nearestBrazierIdx[insertAt] = bi
+                }
+            }
             for (i in 0 until 4) {
                 val idx = (i + 1) * 3
-                val b = nearest.getOrNull(i)
-                if (b != null) {
+                val bi = nearestBrazierIdx[i]
+                if (bi >= 0) {
+                    val b = braziers[bi]
                     val fl = 0.94f + sin(time * 6.5f + b.phase) * 0.10f + sin(time * 11.7f + b.phase * 2f) * 0.05f
                     lightPos[idx] = b.x; lightPos[idx + 1] = 1.35f; lightPos[idx + 2] = b.z
                     lightCol[idx] = 1.35f * fl

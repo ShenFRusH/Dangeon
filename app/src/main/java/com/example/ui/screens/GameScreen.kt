@@ -110,6 +110,9 @@ fun GameScreen(
     onOpenDevMenu: () -> Unit,
     onCloseOverlay: () -> Unit,
     onEquipItem: (String) -> Unit,
+    onUnequipSlot: (com.example.model.EquipSlot) -> Unit,
+    onRepairItem: (String) -> Unit,
+    onRepairAll: () -> Unit,
     onSalvageItem: (String) -> Unit,
     onConfirmLevelUp: (StatAttribute, PerkId?) -> Unit,
     onAnvilRest: () -> Unit,
@@ -585,6 +588,9 @@ fun GameScreen(
             is GameOverlay.Inventory -> InventoryOverlay(
                 state = overlay.state,
                 onEquip = onEquipItem,
+                onUnequip = onUnequipSlot,
+                onRepair = onRepairItem,
+                onRepairAll = onRepairAll,
                 onSalvage = onSalvageItem,
                 onClose = onCloseOverlay
             )

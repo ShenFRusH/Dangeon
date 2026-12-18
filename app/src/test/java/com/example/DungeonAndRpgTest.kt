@@ -284,4 +284,87 @@ class DungeonAndRpgTest {
         assertEquals(0.50f, DevTuningConfig.DEFAULT.attackDurStep12Sec, 0.001f)
         assertEquals(0.85f, DevTuningConfig.DEFAULT.attackDurStep3Sec, 0.001f)
     }
+
+    @Test
+    fun armorClassesSetsDurabilityAndBreakdownWork() {
+        val origin = HeroOrigin.MAN_AT_ARMS
+        val wpn = LootAndPerks.startingWeapon(origin)
+        val off = LootAndPerks.startingOffhand(origin)
+        val unarmored = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, null, null, emptyList(), emptyMap()
+        )
+        assertEquals(null, unarmored.dominantArmorClass)
+        assertEquals(1.0f, unarmored.damageTakenMult, 0.001f)
+
+        // All 6 base armor sets cover 2 Light, 2 Medium, 2 Heavy
+        val sets = com.example.model.ArmorSetId.entries
+        assertEquals(6, sets.size)
+        assertEquals(2, sets.count { it.armorClass == com.example.model.ArmorClass.LIGHT })
+        assertEquals(2, sets.count { it.armorClass == com.example.model.ArmorClass.MEDIUM })
+        assertEquals(2, sets.count { it.armorClass == com.example.model.ArmorClass.HEAVY })
+
+        // Light armor buffs speed/regen/crit but increases damage taken
+        val lightChest = LootAndPerks.createSetItem(com.example.model.ArmorSetId.SCOUT_LEATHER, com.example.model.EquipSlot.ARMOR)
+        val lightStats = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, lightChest, null, emptyList(), emptyMap()
+        )
+        assertEquals(com.example.model.ArmorClass.LIGHT, lightStats.dominantArmorClass)
+        assertTrue(lightStats.moveSpeed > unarmored.moveSpeed)
+        assertTrue(lightStats.staminaRegen > unarmored.staminaRegen)
+        assertTrue(lightStats.critChancePct > unarmored.critChancePct)
+        assertTrue(lightStats.damageTakenMult > 1.0f)
+
+        // Heavy armor + matching helm triggers set bonus, raises armor/HP, slows movement & attack speed
+        val heavyChest = LootAndPerks.createSetItem(com.example.model.ArmorSetId.IRON_VOW_PLATE, com.example.model.EquipSlot.ARMOR)
+        val heavyHelm = LootAndPerks.createSetItem(com.example.model.ArmorSetId.IRON_VOW_PLATE, com.example.model.EquipSlot.HELM)
+        val heavyStats = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, heavyChest, heavyHelm, emptyList(), emptyMap()
+        )
+        assertEquals(com.example.model.ArmorClass.HEAVY, heavyStats.dominantArmorClass)
+        assertTrue(heavyStats.activeSetBonuses.isNotEmpty())
+        assertTrue(heavyStats.armor > unarmored.armor)
+        assertTrue(heavyStats.maxHp > unarmored.maxHp)
+        assertTrue(heavyStats.moveSpeed < unarmored.moveSpeed)
+        assertTrue(heavyStats.attackSpeedMult < unarmored.attackSpeedMult)
+        assertTrue(heavyStats.damageTakenMult < 1.0f)
+        assertTrue(heavyStats.dashCost > unarmored.dashCost)
+
+        // StatBreakdown invariant: base + gear == total
+        val b = heavyStats.breakdown
+        assertEquals(heavyStats.maxHp, b.baseHp + b.gearHp)
+        assertEquals(heavyStats.armor, b.baseArmor + b.gearArmor)
+        assertEquals(heavyStats.maxStamina, b.baseStamina + b.gearStamina, 0.01f)
+        assertEquals(heavyStats.moveSpeed, b.baseMoveSpeed + b.gearMoveSpeed, 0.01f)
+        assertEquals(heavyStats.attackSpeedMult, b.baseAttackSpeed + b.gearAttackSpeed, 0.01f)
+        assertEquals(heavyStats.critChancePct, b.baseCritChancePct + b.gearCritChancePct, 0.01f)
+        assertEquals((heavyStats.critMult * 100f).toInt(), b.baseCritDmgPct + b.gearCritDmgPct)
+
+        // Durability degradation lowers weapon damage & armor cleanly
+        val halfDurWpn = wpn.copy(durability = wpn.maxDurability / 2)
+        val brokenWpn = wpn.copy(durability = 0)
+        assertTrue(halfDurWpn.rawTotalDamage < wpn.rawTotalDamage)
+        assertTrue(brokenWpn.rawTotalDamage < halfDurWpn.rawTotalDamage)
+        assertEquals(0.35f, brokenWpn.durabilityMult, 0.001f)
+
+        val brokenChest = heavyChest.copy(durability = 0)
+        val brokenHeavyStats = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, brokenChest, heavyHelm, emptyList(), emptyMap()
+        )
+        assertTrue(brokenHeavyStats.armor < heavyStats.armor)
+        assertTrue(brokenHeavyStats.maxHp < heavyStats.maxHp)
+
+        // Simulation unequip returns armor to bag & updates state
+        val sim = DungeonSimulation(InputState())
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        assertTrue(sim.getInventoryState().bag.size >= 4) // starter samples present
+        sim.equipItem("starter_heavy_armor")
+        assertEquals(com.example.model.ArmorClass.HEAVY, sim.stats.dominantArmorClass)
+        sim.unequipSlot(com.example.model.EquipSlot.ARMOR)
+        assertEquals(null, sim.equippedArmor)
+        assertEquals(null, sim.stats.dominantArmorClass)
+    }
 }

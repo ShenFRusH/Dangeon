@@ -106,6 +106,12 @@ class DungeonSimulation(
     var equippedArmor: GearItem? = null; private set
     var equippedHelm: GearItem? = null; private set
     private val bag = mutableListOf<GearItem>()
+    private val audioQueueBuffer = ArrayList<AudioEvent>(8)
+    private val deadEnemiesBuffer = ArrayList<EnemySim>(8)
+    private val summonsBuffer = ArrayList<EnemySim>(4)
+    private var weaponWearCounter = 0
+    private var armorWearCounter = 0
+    private var lowDurWarnedIds = HashSet<String>()
 
     private var anvilRestUsed = false
     private var anvilSharpenPurchases = 0
@@ -219,6 +225,9 @@ class DungeonSimulation(
             equippedArmor = null
             equippedHelm = null
             bag.clear()
+            weaponWearCounter = 0
+            armorWearCounter = 0
+            lowDurWarnedIds.clear()
             pendingLevelQueue.clear()
             lastHitEnemyId = null
             toastMessage = null
@@ -306,6 +315,10 @@ class DungeonSimulation(
             equippedArmor = null
             equippedHelm = null
             bag.clear()
+            bag.addAll(LootAndPerks.starterBagArmorSamples(chosenOrigin).take(BAG_CAPACITY))
+            weaponWearCounter = 0
+            armorWearCounter = 0
+            lowDurWarnedIds.clear()
             anvilRestUsed = false
             anvilSharpenPurchases = 0
             pendingLevelQueue.clear()
@@ -348,6 +361,9 @@ class DungeonSimulation(
             equippedHelm = data.equippedHelm
             bag.clear()
             bag.addAll(data.bag.take(BAG_CAPACITY))
+            weaponWearCounter = 0
+            armorWearCounter = 0
+            lowDurWarnedIds.clear()
             anvilRestUsed = data.anvilRestUsed
             anvilSharpenPurchases = 0
             pendingLevelQueue.clear()
@@ -472,21 +488,102 @@ class DungeonSimulation(
                     equippedHelm = item
                 }
             }
-            val oldMax = stats.maxHp
-            stats = recalcStatsInternal()
-            val hpDiff = stats.maxHp - oldMax
-            if (hpDiff > 0) hero.hp += hpDiff
-            hero.hp = hero.hp.coerceAtMost(stats.maxHp.toFloat())
-            hero.stamina = hero.stamina.coerceAtMost(stats.maxStamina)
+            applyStatsChangePreserveRatios()
             listener?.onAudio(AudioEvent.LOOT_GEAR)
         }
         getInventoryState()
+    }
+
+    fun unequipSlot(slot: EquipSlot): InventoryState = synchronized(lock) {
+        if (slot == EquipSlot.WEAPON) return@synchronized getInventoryState()
+        if (bag.size >= BAG_CAPACITY) {
+            toastMessage = "Сумка полна — освободите место"
+            toastTimer = 2.0f
+            return@synchronized getInventoryState()
+        }
+        val removed = when (slot) {
+            EquipSlot.OFFHAND -> equippedOffhand.also { equippedOffhand = null }
+            EquipSlot.ARMOR -> equippedArmor.also { equippedArmor = null }
+            EquipSlot.HELM -> equippedHelm.also { equippedHelm = null }
+            EquipSlot.WEAPON -> null
+        }
+        if (removed != null) {
+            bag.add(removed)
+            applyStatsChangePreserveRatios()
+            listener?.onAudio(AudioEvent.LOOT_GEAR)
+        }
+        getInventoryState()
+    }
+
+    fun repairItem(itemId: String): InventoryState = synchronized(lock) {
+        val repaired = when {
+            equippedWeapon.id == itemId -> tryRepairItem(equippedWeapon)?.also { equippedWeapon = it } != null
+            equippedOffhand?.id == itemId -> equippedOffhand?.let { tryRepairItem(it) }?.also { equippedOffhand = it } != null
+            equippedArmor?.id == itemId -> equippedArmor?.let { tryRepairItem(it) }?.also { equippedArmor = it } != null
+            equippedHelm?.id == itemId -> equippedHelm?.let { tryRepairItem(it) }?.also { equippedHelm = it } != null
+            else -> {
+                val idx = bag.indexOfFirst { it.id == itemId }
+                if (idx >= 0) {
+                    val fixed = tryRepairItem(bag[idx])
+                    if (fixed != null) {
+                        bag[idx] = fixed
+                        true
+                    } else false
+                } else false
+            }
+        }
+        if (repaired) {
+            lowDurWarnedIds.remove(itemId)
+            applyStatsChangePreserveRatios()
+            listener?.onAudio(AudioEvent.ANVIL)
+        }
+        getInventoryState()
+    }
+
+    fun repairAllEquipped(): InventoryState = synchronized(lock) {
+        var any = false
+        tryRepairItem(equippedWeapon)?.let { equippedWeapon = it; lowDurWarnedIds.remove(it.id); any = true }
+        equippedOffhand?.let { tryRepairItem(it) }?.let { equippedOffhand = it; lowDurWarnedIds.remove(it.id); any = true }
+        equippedArmor?.let { tryRepairItem(it) }?.let { equippedArmor = it; lowDurWarnedIds.remove(it.id); any = true }
+        equippedHelm?.let { tryRepairItem(it) }?.let { equippedHelm = it; lowDurWarnedIds.remove(it.id); any = true }
+        if (any) {
+            applyStatsChangePreserveRatios()
+            listener?.onAudio(AudioEvent.ANVIL)
+        }
+        getInventoryState()
+    }
+
+    private fun tryRepairItem(item: GearItem): GearItem? {
+        if (!item.isDamaged) return null
+        val ironCost = item.repairIronCost
+        val goldCost = item.repairGoldCost
+        return when {
+            runIron >= ironCost -> {
+                runIron -= ironCost
+                item.copy(durability = item.maxDurability)
+            }
+            runGold >= goldCost -> {
+                runGold -= goldCost
+                item.copy(durability = item.maxDurability)
+            }
+            else -> null
+        }
+    }
+
+    private fun applyStatsChangePreserveRatios() {
+        val oldMax = stats.maxHp
+        stats = recalcStatsInternal()
+        val hpDiff = stats.maxHp - oldMax
+        if (hpDiff > 0) hero.hp += hpDiff
+        hero.hp = hero.hp.coerceAtMost(stats.maxHp.toFloat())
+        hero.stamina = hero.stamina.coerceAtMost(stats.maxStamina)
     }
 
     fun salvageItem(itemId: String): InventoryState = synchronized(lock) {
         val idx = bag.indexOfFirst { it.id == itemId }
         if (idx >= 0) {
             val item = bag.removeAt(idx)
+            lowDurWarnedIds.remove(item.id)
             val gold = (item.rarity.salvageGold * (1f + (floor.floorNumber - 1) * 0.08f) * tuning.goldFactor).roundToInt().coerceAtLeast(0)
             val iron = (item.rarity.salvageIron * tuning.ironFactor).roundToInt().coerceAtLeast(0)
             runGold += gold
@@ -563,7 +660,13 @@ class DungeonSimulation(
         if (runGold >= cost) {
             runGold -= cost
             anvilSharpenPurchases++
-            equippedWeapon = equippedWeapon.copy(sharpenCount = equippedWeapon.sharpenCount + 1)
+            val restoredDur = (equippedWeapon.durability + (equippedWeapon.maxDurability * 0.30f).roundToInt())
+                .coerceAtMost(equippedWeapon.maxDurability)
+            equippedWeapon = equippedWeapon.copy(
+                sharpenCount = equippedWeapon.sharpenCount + 1,
+                durability = restoredDur
+            )
+            lowDurWarnedIds.remove(equippedWeapon.id)
             stats = recalcStatsInternal()
             listener?.onAudio(AudioEvent.ANVIL)
             listener?.onHaptic(true)
@@ -663,7 +766,8 @@ class DungeonSimulation(
         val dt = rawDt.coerceIn(0f, 0.04f)
         var pendingOffer: LevelUpOffer? = null
         var deathSummary: RunSummaryData? = null
-        val audioQueue = mutableListOf<AudioEvent>()
+        val audioQueue = audioQueueBuffer
+        audioQueue.clear()
         var hapticLight = false
         var hapticHeavy = false
 
@@ -996,6 +1100,9 @@ class DungeonSimulation(
                     audioQueue.add(if (step == 2) AudioEvent.HIT_CRIT else AudioEvent.HIT_FLESH)
                     shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.14f else 0.06f)
                     if (step == 2) hapticHeavy = true else hapticLight = true
+                    wearEquippedWeapon(if (step == 2) 2 else 1)
+                } else if (smashed > 0) {
+                    wearEquippedWeapon(1)
                 }
             }
 
@@ -1045,11 +1152,18 @@ class DungeonSimulation(
             updateGroundDecals(dt)
             updateWorldTexts(dt)
 
-            // Check enemy deaths
-            val newlyDead = floor.enemies.filter { it.hp <= 0f }
-            for (dead in newlyDead) {
-                floor.enemies.remove(dead)
-                onEnemyKilled(dead, audioQueue)
+            // Check enemy deaths without per-frame allocation
+            deadEnemiesBuffer.clear()
+            for (i in floor.enemies.indices) {
+                val e = floor.enemies[i]
+                if (e.hp <= 0f) deadEnemiesBuffer.add(e)
+            }
+            if (deadEnemiesBuffer.isNotEmpty()) {
+                for (i in deadEnemiesBuffer.indices) {
+                    val dead = deadEnemiesBuffer[i]
+                    floor.enemies.remove(dead)
+                    onEnemyKilled(dead, audioQueue)
+                }
             }
 
             // Check level up trigger
@@ -1312,7 +1426,8 @@ class DungeonSimulation(
 
     private fun updateEnemies(dt: Float, audioQueue: MutableList<AudioEvent>): String? {
         var lastKiller: String? = null
-        val summons = mutableListOf<EnemySim>()
+        val summons = summonsBuffer
+        summons.clear()
 
         for (i in floor.enemies.indices) {
             val e = floor.enemies[i]
@@ -1593,13 +1708,14 @@ class DungeonSimulation(
     private fun damageHero(raw: Int, srcX: Float, srcZ: Float, audioQueue: MutableList<AudioEvent>): Boolean {
         if (tuning.godMode || hero.invulnTimer > 0f || runEnded) return false
         val plateStacks = perks.count { it == PerkId.TEMPERED_PLATE }
-        val mitigation = (100f / (100f + stats.armor * 2.5f)) * (1f - plateStacks * 0.10f)
+        val mitigation = (100f / (100f + stats.armor * 2.5f)) * (1f - plateStacks * 0.10f) * stats.damageTakenMult
         val dmg = (raw * tuning.enemyDamageFactor * mitigation).roundToInt().coerceAtLeast(1)
         hero.hp -= dmg
         hero.invulnTimer = tuning.hitInvulnSec
         hero.hitFlash = 1f
         damageFlashAlpha = 0.48f
         shakeIntensity = maxOf(shakeIntensity, 0.18f)
+        wearEquippedDefense(if (dmg >= stats.maxHp * 0.22f) 2 else 1)
         val dx = hero.x - srcX
         val dz = hero.z - srcZ
         val d = hypot(dx, dz).coerceAtLeast(0.01f)
@@ -1610,6 +1726,75 @@ class DungeonSimulation(
         spawnSparks(hero.x, 1.05f, hero.z, -dx / d, -dz / d, 4, 4.4f)
         audioQueue.add(AudioEvent.PLAYER_HURT)
         return true
+    }
+
+    private fun wearEquippedWeapon(points: Int) {
+        if (equippedWeapon.maxDurability <= 0 || equippedWeapon.durability <= 0) return
+        weaponWearCounter += points
+        if (weaponWearCounter < 3) return
+        weaponWearCounter -= 3
+        val prevMult = equippedWeapon.durabilityMult
+        val nextDur = (equippedWeapon.durability - 1).coerceAtLeast(0)
+        equippedWeapon = equippedWeapon.copy(durability = nextDur)
+        if (equippedWeapon.durabilityMult != prevMult) {
+            stats = recalcStatsInternal()
+        }
+        maybeWarnDurability(equippedWeapon)
+    }
+
+    private fun wearEquippedDefense(points: Int) {
+        armorWearCounter += points
+        if (armorWearCounter < 2) return
+        armorWearCounter -= 2
+        var slotCount = 0
+        if (equippedArmor != null && equippedArmor!!.durability > 0) slotCount++
+        if (equippedHelm != null && equippedHelm!!.durability > 0) slotCount++
+        if (equippedOffhand != null && equippedOffhand!!.durability > 0) slotCount++
+        if (slotCount == 0) return
+
+        val pick = rng.nextInt(slotCount)
+        var cursor = 0
+        var changed = false
+        equippedArmor?.takeIf { it.durability > 0 }?.let { item ->
+            if (cursor++ == pick) {
+                val prev = item.durabilityMult
+                val updated = item.copy(durability = (item.durability - 1).coerceAtLeast(0))
+                equippedArmor = updated
+                changed = updated.durabilityMult != prev
+                maybeWarnDurability(updated)
+            }
+        }
+        equippedHelm?.takeIf { it.durability > 0 }?.let { item ->
+            if (cursor++ == pick) {
+                val prev = item.durabilityMult
+                val updated = item.copy(durability = (item.durability - 1).coerceAtLeast(0))
+                equippedHelm = updated
+                changed = updated.durabilityMult != prev
+                maybeWarnDurability(updated)
+            }
+        }
+        equippedOffhand?.takeIf { it.durability > 0 }?.let { item ->
+            if (cursor == pick) {
+                val prev = item.durabilityMult
+                val updated = item.copy(durability = (item.durability - 1).coerceAtLeast(0))
+                equippedOffhand = updated
+                changed = updated.durabilityMult != prev
+                maybeWarnDurability(updated)
+            }
+        }
+        if (changed) {
+            applyStatsChangePreserveRatios()
+        }
+    }
+
+    private fun maybeWarnDurability(item: GearItem) {
+        if (item.isBroken && lowDurWarnedIds.add("${item.id}_broken")) {
+            toastMessage = "Сломано: ${item.name}!"
+            toastTimer = 2.6f
+        } else if (item.durabilityRatio <= 0.30f && lowDurWarnedIds.add(item.id)) {
+            toastMessage = "Износ: ${item.name} (${item.durabilityPercent}%)"
+            toastTimer = 2.2f
+        }
     }
 
     private fun updateProjectiles(dt: Float, audioQueue: MutableList<AudioEvent>) {

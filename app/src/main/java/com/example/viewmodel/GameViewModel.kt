@@ -282,6 +282,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         _overlay.value = GameOverlay.Inventory(simulation.equipItem(itemId))
     }
 
+    fun unequipSlot(slot: com.example.model.EquipSlot) {
+        _overlay.value = GameOverlay.Inventory(simulation.unequipSlot(slot))
+    }
+
+    fun repairItem(itemId: String) {
+        _overlay.value = GameOverlay.Inventory(simulation.repairItem(itemId))
+    }
+
+    fun repairAllEquipped() {
+        _overlay.value = GameOverlay.Inventory(simulation.repairAllEquipped())
+    }
+
     fun salvageItem(itemId: String) {
         _overlay.value = GameOverlay.Inventory(simulation.salvageItem(itemId))
     }
