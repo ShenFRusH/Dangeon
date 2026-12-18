@@ -10,12 +10,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.ScreenRoute
+import com.example.ui.components.DevTuningOverlay
 import com.example.ui.screens.CampScreen
 import com.example.ui.screens.ChronicleScreen
 import com.example.ui.screens.ForgeScreen
@@ -58,6 +62,8 @@ private fun IronVowApp(viewModel: GameViewModel) {
     val hud by viewModel.hud.collectAsStateWithLifecycle()
     val overlay by viewModel.overlay.collectAsStateWithLifecycle()
     val anvilNotice by viewModel.anvilNotice.collectAsStateWithLifecycle()
+    val devTuning by viewModel.devTuning.collectAsStateWithLifecycle()
+    val devMenuOpen by viewModel.devMenuOpen.collectAsStateWithLifecycle()
 
     // Keep screen awake during active 3D descent
     val view = LocalView.current
@@ -73,32 +79,36 @@ private fun IronVowApp(viewModel: GameViewModel) {
         }
     }
 
-    Crossfade(
-        targetState = route,
-        animationSpec = tween(durationMillis = 220),
-        label = "screen_route"
-    ) { current ->
-        when (current) {
-            ScreenRoute.SANDBOX -> SandboxScreen(
-                simulation = viewModel.simulation,
-                hud = hud,
-                onHudSnapshot = viewModel::onHudSnapshot,
-                onMove = viewModel.inputState::setMove,
-                onDash = viewModel.inputState::triggerDash,
-                onReset = viewModel::resetSandbox,
-                onExitToCamp = viewModel::exitSandboxToCamp
-            )
-            ScreenRoute.CAMP -> CampScreen(
-                profile = profile,
-                activeRun = activeRun,
-                onSelectOrigin = viewModel::selectOrigin,
-                onStartNewRun = viewModel::startNewRun,
-                onContinueRun = viewModel::continueSavedRun,
-                onOpenForge = { viewModel.navigateTo(ScreenRoute.FORGE) },
-                onOpenChronicle = { viewModel.navigateTo(ScreenRoute.CHRONICLE) },
-                onOpenSettings = { viewModel.navigateTo(ScreenRoute.SETTINGS) },
-                onOpenSandbox = viewModel::openSandbox
-            )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Crossfade(
+            targetState = route,
+            animationSpec = tween(durationMillis = 220),
+            label = "screen_route"
+        ) { current ->
+            when (current) {
+                ScreenRoute.SANDBOX -> SandboxScreen(
+                    simulation = viewModel.simulation,
+                    hud = hud,
+                    tuning = devTuning,
+                    onHudSnapshot = viewModel::onHudSnapshot,
+                    onMove = viewModel.inputState::setMove,
+                    onDash = viewModel.inputState::triggerDash,
+                    onReset = viewModel::resetSandbox,
+                    onOpenDevMenu = viewModel::openDevMenu,
+                    onExitToCamp = viewModel::exitSandboxToCamp
+                )
+                ScreenRoute.CAMP -> CampScreen(
+                    profile = profile,
+                    activeRun = activeRun,
+                    onSelectOrigin = viewModel::selectOrigin,
+                    onStartNewRun = viewModel::startNewRun,
+                    onContinueRun = viewModel::continueSavedRun,
+                    onOpenForge = { viewModel.navigateTo(ScreenRoute.FORGE) },
+                    onOpenChronicle = { viewModel.navigateTo(ScreenRoute.CHRONICLE) },
+                    onOpenSettings = { viewModel.navigateTo(ScreenRoute.SETTINGS) },
+                    onOpenSandbox = viewModel::openSandbox,
+                    onOpenDevMenu = viewModel::openDevMenu
+                )
             ScreenRoute.FORGE -> ForgeScreen(
                 profile = profile,
                 upgrades = upgrades,
@@ -121,6 +131,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 hud = hud,
                 overlay = overlay,
                 anvilNotice = anvilNotice,
+                joystickDeadzone = devTuning.joystickDeadzone,
                 onHudSnapshot = viewModel::onHudSnapshot,
                 onMove = viewModel.inputState::setMove,
                 onAttackPress = viewModel.inputState::triggerAttack,
@@ -132,6 +143,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onInteract = viewModel.simulation::triggerInteract,
                 onOpenInventory = viewModel::openInventory,
                 onOpenPause = viewModel::openPause,
+                onOpenDevMenu = viewModel::openDevMenu,
                 onCloseOverlay = viewModel::closeOverlay,
                 onEquipItem = viewModel::equipItem,
                 onSalvageItem = viewModel::salvageItem,
@@ -145,5 +157,16 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onSummaryRetry = viewModel::onSummaryRetry
             )
         }
+        }
+
+        DevTuningOverlay(
+            visible = devMenuOpen,
+            config = devTuning,
+            isSandbox = route == ScreenRoute.SANDBOX,
+            onUpdate = viewModel::updateDevTuning,
+            onResetCategory = viewModel::resetDevCategory,
+            onResetAll = viewModel::resetAllDevTuning,
+            onDismiss = viewModel::closeDevMenu
+        )
     }
 }

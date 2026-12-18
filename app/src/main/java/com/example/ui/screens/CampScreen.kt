@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsMartialArts
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,7 +84,8 @@ fun CampScreen(
     onOpenForge: () -> Unit,
     onOpenChronicle: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSandbox: () -> Unit
+    onOpenSandbox: () -> Unit,
+    onOpenDevMenu: () -> Unit
 ) {
     val selectedOrigin = profile.originEnum()
     var showOverwriteDialog by remember { mutableStateOf(false) }
@@ -290,6 +292,14 @@ fun CampScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                IronSecondaryButton(
+                    text = stringResource(R.string.dev_menu_open_button),
+                    onClick = onOpenDevMenu,
+                    icon = Icons.Filled.Tune,
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "camp_dev_menu_button"
+                )
                 Spacer(Modifier.height(12.dp))
             }
         }

@@ -4,6 +4,7 @@ import com.example.model.ActiveRunData
 import com.example.model.AnvilState
 import com.example.model.AudioEvent
 import com.example.model.ComputedHeroStats
+import com.example.model.DevTuningConfig
 import com.example.model.EnemyBarItem
 import com.example.model.EnemyKind
 import com.example.model.EquipSlot
@@ -25,6 +26,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -46,6 +48,7 @@ class DungeonSimulation(
         const val BAG_CAPACITY = 16
         const val BASE_MOVE_SPEED = 4.15f
         const val MOVE_ACCEL = 14.0f
+        const val MOVE_DECEL = 10.0f
         const val TURN_SPEED = 16.0f
         const val JOYSTICK_DEADZONE = 0.10f
         const val DASH_SPEED = 12.2f
@@ -58,6 +61,10 @@ class DungeonSimulation(
     }
 
     val lock = Any()
+
+    @Volatile
+    var tuning: DevTuningConfig = DevTuningConfig.DEFAULT
+        private set
 
     @Volatile
     var paused: Boolean = false
@@ -122,6 +129,70 @@ class DungeonSimulation(
     var shakeIntensity: Float = 0f; private set
     var damageFlashAlpha: Float = 0f; private set
     private var hitStopTimer: Float = 0f
+
+    fun updateTuning(newConfig: DevTuningConfig) {
+        val clean = newConfig.sanitized()
+        synchronized(lock) {
+            val old = tuning
+            tuning = clean
+            input.bufferWindowMs = clean.inputBufferMs.toLong()
+            hero.radius = clean.heroRadius
+            if (!canStand(hero.x, hero.z, hero.radius)) {
+                nudgeHeroToSafeSpot()
+            }
+
+            val oldMaxHp = stats.maxHp
+            val oldMaxStam = stats.maxStamina
+            val oldMaxFlasks = stats.maxFlasks
+            stats = recalcStatsInternal()
+
+            if (hero.hp > 0f) {
+                hero.hp = if (oldMaxHp > 0) {
+                    (hero.hp * (stats.maxHp.toFloat() / oldMaxHp)).coerceIn(1f, stats.maxHp.toFloat())
+                } else {
+                    stats.maxHp.toFloat()
+                }
+            }
+            hero.stamina = if (oldMaxStam > 0f) {
+                (hero.stamina * (stats.maxStamina / oldMaxStam)).coerceIn(0f, stats.maxStamina)
+            } else {
+                stats.maxStamina
+            }
+            val flaskDelta = stats.maxFlasks - oldMaxFlasks
+            if (flaskDelta > 0) hero.flaskCharges += flaskDelta
+            hero.flaskCharges = hero.flaskCharges.coerceIn(0, stats.maxFlasks)
+
+            if (old.enemyHpMult > 0f && clean.enemyHpMult != old.enemyHpMult) {
+                val ratio = clean.enemyHpMult / old.enemyHpMult
+                for (e in floor.enemies) {
+                    e.maxHp = (e.maxHp * ratio).coerceAtLeast(1f)
+                    if (e.hp > 0f) {
+                        e.hp = (e.hp * ratio).coerceIn(1f, e.maxHp)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun nudgeHeroToSafeSpot() {
+        val r = hero.radius
+        for (step in 1..10) {
+            val d = step * 0.06f
+            val candidates = arrayOf(
+                d to 0f, -d to 0f, 0f to d, 0f to -d,
+                d to d, -d to d, d to -d, -d to -d
+            )
+            for ((ox, oz) in candidates) {
+                if (canStand(hero.x + ox, hero.z + oz, r)) {
+                    hero.x += ox
+                    hero.z += oz
+                    return
+                }
+            }
+        }
+        hero.x = floor.spawnX
+        hero.z = floor.spawnZ
+    }
 
     fun startSandbox() {
         synchronized(lock) {
@@ -282,7 +353,7 @@ class DungeonSimulation(
     }
 
     private fun loadFloorInternal(floorNum: Int) {
-        floor = DungeonGenerator.generate(floorNum, runSeed)
+        floor = DungeonGenerator.generate(floorNum, runSeed, tuning)
         lootDrops.clear()
         projectiles.clear()
         particles.clear()
@@ -301,7 +372,7 @@ class DungeonSimulation(
         lastHitEnemyId = null
         anvilRestUsed = false
         anvilSharpenPurchases = 0
-        revealFog(hero.x, hero.z, 7.2f)
+        revealFog(hero.x, hero.z, tuning.fogRevealRadius)
     }
 
     private fun recalcStatsInternal(): ComputedHeroStats = LootAndPerks.computeHeroStats(
@@ -314,7 +385,8 @@ class DungeonSimulation(
         armor = equippedArmor,
         helm = equippedHelm,
         perks = perks,
-        forgeLevels = forgeLevels
+        forgeLevels = forgeLevels,
+        tuning = tuning
     )
 
     fun exportSnapshot(): ActiveRunData = synchronized(lock) {
@@ -399,8 +471,8 @@ class DungeonSimulation(
         val idx = bag.indexOfFirst { it.id == itemId }
         if (idx >= 0) {
             val item = bag.removeAt(idx)
-            val gold = (item.rarity.salvageGold * (1f + (floor.floorNumber - 1) * 0.12f)).roundToInt()
-            val iron = item.rarity.salvageIron
+            val gold = (item.rarity.salvageGold * (1f + (floor.floorNumber - 1) * 0.12f) * tuning.goldMult).roundToInt().coerceAtLeast(0)
+            val iron = (item.rarity.salvageIron * tuning.ironMult).roundToInt().coerceAtLeast(0)
             runGold += gold
             runIron += iron
             listener?.onAudio(AudioEvent.COIN)
@@ -487,7 +559,8 @@ class DungeonSimulation(
                 floor = floor.floorNumber + 1,
                 qualityBonus = stats.qualityBonus + 0.15f,
                 rng = rng,
-                minRarity = ItemRarity.FORGED
+                minRarity = ItemRarity.FORGED,
+                tuning = tuning
             )
             bag.add(item)
             msg = "Выковано: ${item.displayName}"
@@ -528,7 +601,7 @@ class DungeonSimulation(
                         toastMessage = "Сначала повергните стража этажа"
                         toastTimer = 2.0f
                     } else {
-                        val ironBonus = (4 + floor.floorNumber * 2).let { (it * stats.lootMult).roundToInt() }
+                        val ironBonus = ((4 + floor.floorNumber * 2) * stats.lootMult * tuning.ironMult).roundToInt().coerceAtLeast(0)
                         runIron += ironBonus
                         val nextFloor = floor.floorNumber + 1
                         hero.hp = (hero.hp + stats.maxHp * 0.15f).coerceAtMost(stats.maxHp.toFloat())
@@ -611,17 +684,29 @@ class DungeonSimulation(
             hero.stamina = (hero.stamina + stats.staminaRegen * regenMult * dt).coerceAtMost(stats.maxStamina)
 
             // Isometric move mapping: camera at (+X, +Y, +Z) -> screen right = (+X, -Z), screen up = (-X, -Z)
+            val cfg = tuning
+            val deadzone = cfg.joystickDeadzone
             val jx = input.moveScreenX
             val jy = input.moveScreenY
             var worldMoveX = (jx - jy) * INV_SQRT2
             var worldMoveZ = (-jx - jy) * INV_SQRT2
-            val moveLen = hypot(worldMoveX, worldMoveZ)
-            if (moveLen > JOYSTICK_DEADZONE) {
-                if (moveLen > 1f) {
-                    worldMoveX /= moveLen
-                    worldMoveZ /= moveLen
+            val rawMoveLen = hypot(worldMoveX, worldMoveZ)
+            val isMovingInput = rawMoveLen > deadzone
+            val dirX: Float
+            val dirZ: Float
+            if (isMovingInput) {
+                dirX = worldMoveX / rawMoveLen
+                dirZ = worldMoveZ / rawMoveLen
+                val strength = if (cfg.fixedStickSpeed) {
+                    1f
+                } else {
+                    ((rawMoveLen - deadzone) / (1f - deadzone).coerceAtLeast(0.05f)).coerceIn(0f, 1f)
                 }
+                worldMoveX = dirX * strength
+                worldMoveZ = dirZ * strength
             } else {
+                dirX = 0f
+                dirZ = 0f
                 worldMoveX = 0f
                 worldMoveZ = 0f
             }
@@ -634,12 +719,12 @@ class DungeonSimulation(
                 input.consumeAttack()
                 if (hero.dashTimer <= 0f && input.consumeDash() && hero.dashCooldown <= 0f && hero.stamina >= stats.dashCost) {
                     hero.stamina -= stats.dashCost
-                    hero.dashTimer = DASH_DURATION
-                    hero.dashCooldown = DASH_COOLDOWN * stats.cooldownMult
-                    if (moveLen > JOYSTICK_DEADZONE) {
-                        hero.dashDirX = worldMoveX / moveLen.coerceAtLeast(0.01f)
-                        hero.dashDirZ = worldMoveZ / moveLen.coerceAtLeast(0.01f)
-                        hero.yaw = atan2(hero.dashDirX, hero.dashDirZ)
+                    hero.dashTimer = cfg.dashDuration
+                    hero.dashCooldown = cfg.dashCooldown * stats.cooldownMult
+                    if (isMovingInput) {
+                        hero.dashDirX = dirX
+                        hero.dashDirZ = dirZ
+                        hero.yaw = atan2(dirX, dirZ)
                     } else {
                         hero.dashDirX = sin(hero.yaw)
                         hero.dashDirZ = cos(hero.yaw)
@@ -652,16 +737,22 @@ class DungeonSimulation(
                 val prevZ = hero.z
                 if (hero.dashTimer > 0f) {
                     hero.dashTimer -= dt
-                    moveWithCollision(hero.dashDirX * DASH_SPEED * dt, hero.dashDirZ * DASH_SPEED * dt)
+                    moveWithCollision(hero.dashDirX * cfg.dashSpeed * dt, hero.dashDirZ * cfg.dashSpeed * dt)
                 } else {
                     val targetVx = worldMoveX * stats.moveSpeed
                     val targetVz = worldMoveZ * stats.moveSpeed
-                    hero.vx += (targetVx - hero.vx) * (MOVE_ACCEL * dt).coerceAtMost(1f)
-                    hero.vz += (targetVz - hero.vz) * (MOVE_ACCEL * dt).coerceAtMost(1f)
+                    val rate = if (isMovingInput) cfg.moveAccel else cfg.moveDecel
+                    val blend = 1f - exp(-rate * dt)
+                    hero.vx += (targetVx - hero.vx) * blend
+                    hero.vz += (targetVz - hero.vz) * blend
+                    if (!isMovingInput && hypot(hero.vx, hero.vz) < 0.04f) {
+                        hero.vx = 0f
+                        hero.vz = 0f
+                    }
                     moveWithCollision(hero.vx * dt, hero.vz * dt)
-                    if (moveLen > JOYSTICK_DEADZONE) {
-                        val targetYaw = atan2(worldMoveX, worldMoveZ)
-                        hero.yaw = lerpAngle(hero.yaw, targetYaw, (TURN_SPEED * dt).coerceAtMost(1f))
+                    if (isMovingInput) {
+                        val targetYaw = atan2(dirX, dirZ)
+                        hero.yaw = lerpAngle(hero.yaw, targetYaw, (1f - exp(-cfg.turnSpeed * dt)))
                     }
                 }
                 hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
@@ -710,14 +801,14 @@ class DungeonSimulation(
             // Dash
             if (hero.dashTimer <= 0f && input.consumeDash() && hero.dashCooldown <= 0f && hero.stamina >= stats.dashCost) {
                 hero.stamina -= stats.dashCost
-                hero.dashTimer = DASH_DURATION
-                hero.dashCooldown = DASH_COOLDOWN * stats.cooldownMult
-                hero.invulnTimer = DASH_DURATION + 0.08f
+                hero.dashTimer = cfg.dashDuration
+                hero.dashCooldown = cfg.dashCooldown * stats.cooldownMult
+                hero.invulnTimer = cfg.dashDuration + cfg.dashInvulnBonusSec
                 if (stats.secondWind) hero.secondWindTimer = 2.0f
-                if (moveLen > 0.15f) {
-                    hero.dashDirX = worldMoveX / moveLen.coerceAtLeast(0.01f)
-                    hero.dashDirZ = worldMoveZ / moveLen.coerceAtLeast(0.01f)
-                    hero.yaw = atan2(hero.dashDirX, hero.dashDirZ)
+                if (isMovingInput) {
+                    hero.dashDirX = dirX
+                    hero.dashDirZ = dirZ
+                    hero.yaw = atan2(dirX, dirZ)
                 } else {
                     hero.dashDirX = sin(hero.yaw)
                     hero.dashDirZ = cos(hero.yaw)
@@ -742,24 +833,24 @@ class DungeonSimulation(
                 when (origin) {
                     HeroOrigin.MAN_AT_ARMS -> {
                         // Shield Bash: stun & heavy knockback
-                        hero.vx += fx * 7.5f
-                        hero.vz += fz * 7.5f
-                        slashEffects.add(SlashEffectSim(hero.x + fx * 0.4f, hero.z + fz * 0.4f, hero.yaw, 2.4f, false, 0.90f, 0.72f, 0.36f, 0.26f, 0.26f))
-                        val hits = performMeleeHit(2.6f, 125f, 1.55f, knockback = 9.0f, stunSec = 1.8f, forceBleed = false)
-                        smashPropsInRange(2.4f)
+                        hero.vx += fx * 7.5f * cfg.meleeLungeMult
+                        hero.vz += fz * 7.5f * cfg.meleeLungeMult
+                        slashEffects.add(SlashEffectSim(hero.x + fx * 0.4f, hero.z + fz * 0.4f, hero.yaw, 2.4f * cfg.meleeRangeMult, false, 0.90f, 0.72f, 0.36f, 0.26f, 0.26f))
+                        val hits = performMeleeHit(2.6f * cfg.meleeRangeMult, 125f, 1.55f, knockback = 9.0f * cfg.knockbackMult, stunSec = 1.8f, forceBleed = false)
+                        smashPropsInRange(2.4f * cfg.meleeRangeMult)
                         shakeIntensity = maxOf(shakeIntensity, 0.30f)
                         audioQueue.add(AudioEvent.SHIELD_BASH)
-                        if (hits > 0) hitStopTimer = 0.045f
+                        if (hits > 0) hitStopTimer = 0.045f * cfg.hitStopMult
                         hapticHeavy = true
                     }
                     HeroOrigin.EXECUTIONER -> {
                         // Whirlwind Cleave: 360° bleed
-                        slashEffects.add(SlashEffectSim(hero.x, hero.z, hero.yaw, 2.95f, true, 0.92f, 0.34f, 0.22f, 0.30f, 0.30f))
-                        val hits = performMeleeHit(3.05f, 360f, 1.75f, knockback = 5.5f, stunSec = 0.35f, forceBleed = true)
-                        smashPropsInRange(2.9f)
+                        slashEffects.add(SlashEffectSim(hero.x, hero.z, hero.yaw, 2.95f * cfg.meleeRangeMult, true, 0.92f, 0.34f, 0.22f, 0.30f, 0.30f))
+                        val hits = performMeleeHit(3.05f * cfg.meleeRangeMult, 360f, 1.75f, knockback = 5.5f * cfg.knockbackMult, stunSec = 0.35f, forceBleed = true)
+                        smashPropsInRange(2.9f * cfg.meleeRangeMult)
                         shakeIntensity = maxOf(shakeIntensity, 0.28f)
                         audioQueue.add(AudioEvent.WHIRLWIND)
-                        if (hits > 0) hitStopTimer = 0.04f
+                        if (hits > 0) hitStopTimer = 0.04f * cfg.hitStopMult
                         hapticHeavy = true
                     }
                     HeroOrigin.RANGER -> {
@@ -791,15 +882,16 @@ class DungeonSimulation(
                 val crySpeed = if (hero.cryActiveTimer > 0f) 1.18f else 1.0f
                 val step = hero.comboStep
                 hero.comboStep = (step + 1) % 3
-                hero.comboResetTimer = 0.95f
+                hero.comboResetTimer = cfg.comboResetSec
                 val wpn = equippedWeapon.weaponKind ?: com.example.model.WeaponKind.SWORD
                 val baseDur = if (step == 2) 0.34f else 0.25f
-                hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.15f, 0.48f)
+                hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.09f, 0.65f)
                 hero.attackTimer = hero.attackDuration
-                aimAtNearestEnemy(worldMoveX, worldMoveZ, wpn.range + 1.5f)
+                val effRange = wpn.range * cfg.meleeRangeMult
+                aimAtNearestEnemy(worldMoveX, worldMoveZ, effRange + 1.5f)
                 val fx = sin(hero.yaw)
                 val fz = cos(hero.yaw)
-                val lunge = if (step == 2) 5.2f else 2.6f
+                val lunge = (if (step == 2) 5.2f else 2.6f) * cfg.meleeLungeMult
                 hero.vx += fx * lunge
                 hero.vz += fz * lunge
 
@@ -808,55 +900,62 @@ class DungeonSimulation(
                     1 -> 1.05f
                     else -> 1.0f
                 }
-                val kb = (if (step == 2) 5.2f else 3.0f) * (if (stats.heavyImpact) 1.45f else 1.0f)
+                val kb = (if (step == 2) 5.2f else 3.0f) * (if (stats.heavyImpact) 1.45f else 1.0f) * cfg.knockbackMult
                 val arcR = if (step == 2) 0.96f else 0.86f
                 val arcG = if (step == 2) 0.72f else 0.84f
                 val arcB = if (step == 2) 0.36f else 0.78f
                 slashEffects.add(
-                    SlashEffectSim(hero.x, hero.z, hero.yaw, wpn.range, false, arcR, arcG, arcB, 0.18f, 0.18f)
+                    SlashEffectSim(hero.x, hero.z, hero.yaw, effRange, false, arcR, arcG, arcB, 0.18f, 0.18f)
                 )
                 audioQueue.add(AudioEvent.SLASH)
                 val hits = performMeleeHit(
-                    range = wpn.range + (if (step == 2) 0.25f else 0f),
+                    range = effRange + (if (step == 2) 0.25f * cfg.meleeRangeMult else 0f),
                     arcDeg = wpn.arcDeg,
                     dmgMult = dmgMult,
                     knockback = kb,
                     stunSec = if (step == 2 && stats.heavyImpact) 0.45f else 0f,
                     forceBleed = false
                 )
-                val smashed = smashPropsInRange(wpn.range)
+                val smashed = smashPropsInRange(effRange)
                 if (smashed > 0) audioQueue.add(AudioEvent.CRATE_BREAK)
                 if (hits > 0) {
                     audioQueue.add(if (step == 2) AudioEvent.HIT_CRIT else AudioEvent.HIT_FLESH)
-                    hitStopTimer = if (step == 2) 0.035f else 0.018f
+                    hitStopTimer = (if (step == 2) 0.035f else 0.018f) * cfg.hitStopMult
                     shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.20f else 0.08f)
                     if (step == 2) hapticHeavy = true else hapticLight = true
                 }
             }
 
             // Integrate hero movement
+            val prevX = hero.x
+            val prevZ = hero.z
             if (hero.dashTimer > 0f) {
                 hero.dashTimer -= dt
-                val dashSpeed = 12.2f
-                moveWithCollision(hero.dashDirX * dashSpeed * dt, hero.dashDirZ * dashSpeed * dt)
+                moveWithCollision(hero.dashDirX * cfg.dashSpeed * dt, hero.dashDirZ * cfg.dashSpeed * dt)
             } else {
                 val cryMove = if (hero.cryActiveTimer > 0f) 1.10f else 1.0f
-                val slow = if (hero.attackTimer > 0f) 0.42f else 1.0f
+                val slow = if (hero.attackTimer > 0f) cfg.attackMoveSlow else 1.0f
                 val targetVx = worldMoveX * stats.moveSpeed * cryMove * slow
                 val targetVz = worldMoveZ * stats.moveSpeed * cryMove * slow
-                hero.vx += (targetVx - hero.vx) * (14f * dt).coerceAtMost(1f)
-                hero.vz += (targetVz - hero.vz) * (14f * dt).coerceAtMost(1f)
-                moveWithCollision(hero.vx * dt, hero.vz * dt)
-                if (moveLen > 0.12f && hero.attackTimer <= 0.04f) {
-                    val targetYaw = atan2(worldMoveX, worldMoveZ)
-                    hero.yaw = lerpAngle(hero.yaw, targetYaw, (16f * dt).coerceAtMost(1f))
+                val rate = if (isMovingInput) cfg.moveAccel else cfg.moveDecel
+                val blend = 1f - exp(-rate * dt)
+                hero.vx += (targetVx - hero.vx) * blend
+                hero.vz += (targetVz - hero.vz) * blend
+                if (!isMovingInput && hypot(hero.vx, hero.vz) < 0.04f) {
+                    hero.vx = 0f
+                    hero.vz = 0f
                 }
-                val speedNow = hypot(hero.vx, hero.vz)
-                if (speedNow > 0.35f) hero.walkCycle += dt * speedNow * 2.5f
+                moveWithCollision(hero.vx * dt, hero.vz * dt)
+                if (isMovingInput && hero.attackTimer <= 0.04f) {
+                    val targetYaw = atan2(dirX, dirZ)
+                    hero.yaw = lerpAngle(hero.yaw, targetYaw, (1f - exp(-cfg.turnSpeed * dt)))
+                }
             }
+            hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
+            if (hero.currentSpeed > 0.35f) hero.walkCycle += dt * hero.currentSpeed * 2.5f
 
             // Reveal fog of war
-            revealFog(hero.x, hero.z, 7.2f)
+            revealFog(hero.x, hero.z, cfg.fogRevealRadius)
 
             // Update enemies & check player damage
             val killerName = updateEnemies(dt, audioQueue)
@@ -1028,14 +1127,15 @@ class DungeonSimulation(
                 count++
                 spawnBurst(p.x, 0.45f, p.z, 10, 0.46f, 0.30f, 0.16f, 4.0f)
                 val roll = rng.nextFloat()
-                if (roll < 0.65f) {
-                    val g = ((5 + rng.nextInt(8) + floor.floorNumber * 3) * stats.lootMult).roundToInt()
-                    lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, p.x, p.z, amount = g))
-                } else if (roll < 0.88f) {
-                    lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, p.x, p.z, amount = 1))
-                } else {
-                    val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng)
+                val gearCut = (0.12f * tuning.itemDropChanceMult).coerceIn(0f, 0.75f)
+                if (roll < gearCut) {
+                    val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng, tuning = tuning)
                     lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, p.x, p.z, item = item))
+                } else if (roll < gearCut + 0.65f) {
+                    val g = ((5 + rng.nextInt(8) + floor.floorNumber * 3) * stats.lootMult * tuning.goldMult).roundToInt().coerceAtLeast(0)
+                    if (g > 0) lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, p.x, p.z, amount = g))
+                } else if (rng.nextFloat() < tuning.itemDropChanceMult.coerceAtMost(1f)) {
+                    lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, p.x, p.z, amount = 1))
                 }
             }
         }
@@ -1053,7 +1153,7 @@ class DungeonSimulation(
         }
 
         // XP
-        xp += (e.kind.xpReward * (1f + (floor.floorNumber - 1) * 0.15f)).roundToInt()
+        xp += (e.kind.xpReward * (1f + (floor.floorNumber - 1) * 0.15f) * tuning.xpMult).roundToInt().coerceAtLeast(1)
         while (xp >= xpToNext) {
             xp -= xpToNext
             level++
@@ -1068,36 +1168,38 @@ class DungeonSimulation(
             e.kind.isElite -> 32 + floor.floorNumber * 10
             else -> 9 + floor.floorNumber * 4
         }
-        val gold = (goldBase * (0.85f + rng.nextFloat() * 0.35f) * stats.lootMult).roundToInt()
-        lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, e.x, e.z, amount = gold))
+        val gold = (goldBase * (0.85f + rng.nextFloat() * 0.35f) * stats.lootMult * tuning.goldMult).roundToInt().coerceAtLeast(0)
+        if (gold > 0) lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, e.x, e.z, amount = gold))
 
-        if (e.kind.isBoss || e.kind.isElite || rng.nextFloat() < 0.36f) {
+        if (e.kind.isBoss || e.kind.isElite || rng.nextFloat() < (0.36f * tuning.itemDropChanceMult).coerceAtMost(1f)) {
             val ironBase = when {
                 e.kind.isBoss -> 12 + floor.floorNumber * 3
                 e.kind.isElite -> 4 + floor.floorNumber / 2
                 else -> 1 + (floor.floorNumber / 4)
             }
-            lootDrops.add(
-                LootDropSim(nextId++, LootKind.IRON, e.x + 0.25f, e.z - 0.15f, amount = (ironBase * stats.lootMult).roundToInt().coerceAtLeast(1))
-            )
+            val ironAmt = (ironBase * stats.lootMult * tuning.ironMult).roundToInt().coerceAtLeast(0)
+            if (ironAmt > 0) {
+                lootDrops.add(LootDropSim(nextId++, LootKind.IRON, e.x + 0.25f, e.z - 0.15f, amount = ironAmt))
+            }
         }
 
-        if (rng.nextFloat() < (if (e.kind.isBoss) 1.0f else if (e.kind.isElite) 0.55f else 0.12f)) {
+        val bandageChance = (if (e.kind.isBoss) 1.0f else if (e.kind.isElite) 0.55f else 0.12f) * tuning.itemDropChanceMult
+        if (rng.nextFloat() < bandageChance.coerceAtMost(1f)) {
             lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, e.x - 0.25f, e.z + 0.2f, amount = 1))
         }
 
-        val gearChance = when {
+        val baseGearChance = when {
             e.kind.isBoss -> 1.0f
             e.kind.isElite -> 0.85f
             else -> 0.24f
         }
-        if (rng.nextFloat() < gearChance) {
+        if (rng.nextFloat() < (baseGearChance * tuning.itemDropChanceMult).coerceAtMost(1f)) {
             val minR = when {
                 e.kind.isBoss -> ItemRarity.MASTERWORK
                 e.kind.isElite -> ItemRarity.FORGED
                 else -> ItemRarity.WORN
             }
-            val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng, minRarity = minR)
+            val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng, minRarity = minR, tuning = tuning)
             lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, e.x + 0.18f, e.z + 0.22f, item = item))
         }
 
@@ -1136,14 +1238,14 @@ class DungeonSimulation(
                 e.bossSummoned = true
                 toastMessage = "Корвус зовёт стражников!"
                 toastTimer = 2.4f
-                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x + 2.0f, e.z + 1.0f, floor.floorNumber, rng).also { it.aggroed = true })
-                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x - 2.0f, e.z + 1.0f, floor.floorNumber, rng).also { it.aggroed = true })
+                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x + 2.0f, e.z + 1.0f, floor.floorNumber, rng, tuning).also { it.aggroed = true })
+                summons.add(DungeonGenerator.spawnEnemy(nextId++, EnemyKind.LOOTER, e.x - 2.0f, e.z + 1.0f, floor.floorNumber, rng, tuning).also { it.aggroed = true })
             }
 
             val dx = hero.x - e.x
             val dz = hero.z - e.z
             val dist = hypot(dx, dz).coerceAtLeast(0.001f)
-            val aggroRange = if (e.kind.isBoss) 11.5f else 8.6f
+            val aggroRange = (if (e.kind.isBoss) 11.5f else 8.6f) * tuning.enemyAggroMult
 
             when (e.state) {
                 EnemyAiState.STUNNED -> {
@@ -1172,13 +1274,15 @@ class DungeonSimulation(
                         beginEnemyWindup(e, dirX, dirZ)
                     } else if (e.kind.isRanged && dist < 3.4f) {
                         // Crossbowman steps back slightly
-                        val tx = -dirX * e.kind.moveSpeed * 0.7f
-                        val tz = -dirZ * e.kind.moveSpeed * 0.7f
+                        val spd = e.kind.moveSpeed * tuning.enemySpeedMult
+                        val tx = -dirX * spd * 0.7f
+                        val tz = -dirZ * spd * 0.7f
                         e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
                         e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
                     } else if (dist > desiredRange * 0.82f) {
-                        val tx = dirX * e.kind.moveSpeed
-                        val tz = dirZ * e.kind.moveSpeed
+                        val spd = e.kind.moveSpeed * tuning.enemySpeedMult
+                        val tx = dirX * spd
+                        val tz = dirZ * spd
                         e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
                         e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
                     } else {
@@ -1189,7 +1293,7 @@ class DungeonSimulation(
                 EnemyAiState.WINDUP -> {
                     e.vx *= (1f - 10f * dt).coerceAtLeast(0f)
                     e.vz *= (1f - 10f * dt).coerceAtLeast(0f)
-                    val total = e.kind.windupSec
+                    val total = (e.kind.windupSec * tuning.enemyWindupMult).coerceAtLeast(0.08f)
                     e.stateTimer -= dt
                     e.telegraphProgress = (1f - e.stateTimer / total).coerceIn(0f, 1f)
                     if (e.stateTimer <= 0f) {
@@ -1199,7 +1303,7 @@ class DungeonSimulation(
                         if (hit) lastKiller = e.displayName
                         e.state = EnemyAiState.RECOVER
                         e.stateTimer = 0.32f
-                        e.attackCooldown = e.kind.cooldownSec * (0.85f + rng.nextFloat() * 0.3f)
+                        e.attackCooldown = e.kind.cooldownSec * tuning.enemyCooldownMult * (0.85f + rng.nextFloat() * 0.3f)
                     }
                 }
                 EnemyAiState.RECOVER -> {
@@ -1237,7 +1341,8 @@ class DungeonSimulation(
 
     private fun beginEnemyWindup(e: EnemySim, dirX: Float, dirZ: Float) {
         e.state = EnemyAiState.WINDUP
-        e.stateTimer = e.kind.windupSec
+        val baseWindup = (e.kind.windupSec * tuning.enemyWindupMult).coerceAtLeast(0.08f)
+        e.stateTimer = baseWindup
         e.aimDirX = dirX
         e.aimDirZ = dirZ
         e.yaw = atan2(dirX, dirZ)
@@ -1255,7 +1360,7 @@ class DungeonSimulation(
                     e.telegraphIsCircle = true
                     e.telegraphIsLine = false
                     e.telegraphRadius = 3.1f
-                    e.stateTimer = e.kind.windupSec * 1.15f
+                    e.stateTimer = baseWindup * 1.15f
                 }
                 BossAttackPattern.LUNGE -> {
                     e.telegraphIsCircle = false
@@ -1359,10 +1464,10 @@ class DungeonSimulation(
     }
 
     private fun damageHero(raw: Int, srcX: Float, srcZ: Float, audioQueue: MutableList<AudioEvent>): Boolean {
-        if (hero.invulnTimer > 0f || runEnded) return false
+        if (tuning.godMode || hero.invulnTimer > 0f || runEnded) return false
         val plateStacks = perks.count { it == PerkId.TEMPERED_PLATE }
         val mitigation = (100f / (100f + stats.armor * 2.5f)) * (1f - plateStacks * 0.10f)
-        val dmg = (raw * mitigation).roundToInt().coerceAtLeast(1)
+        val dmg = (raw * tuning.enemyDamageMult * mitigation).roundToInt().coerceAtLeast(1)
         hero.hp -= dmg
         hero.invulnTimer = 0.42f
         hero.hitFlash = 1f
@@ -1399,7 +1504,7 @@ class DungeonSimulation(
                         p.hitIds.add(e.id)
                         p.pierceLeft--
                         val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
-                        damageEnemy(e, p.damage, isCrit = false, armorPierce = p.armorPierce, knockX = p.vx / len, knockZ = p.vz / len, knockback = 3.5f, stunSec = 0f, applyBleed = stats.bleedOnHit > 0)
+                        damageEnemy(e, p.damage, isCrit = false, armorPierce = p.armorPierce, knockX = p.vx / len, knockZ = p.vz / len, knockback = 3.5f * tuning.knockbackMult, stunSec = 0f, applyBleed = stats.bleedOnHit > 0)
                         audioQueue.add(AudioEvent.HIT_CRIT)
                         if (p.pierceLeft <= 0) {
                             iter.remove()
@@ -1435,8 +1540,9 @@ class DungeonSimulation(
                 val dx = hero.x - d.x
                 val dz = hero.z - d.z
                 val dist = hypot(dx, dz)
-                if (dist < 2.2f && dist > 0.01f) {
-                    val pull = (2.2f - dist) * 5.2f * dt
+                val magnet = tuning.lootMagnetRadius
+                if (dist < magnet && dist > 0.01f) {
+                    val pull = (magnet - dist) * 5.2f * dt
                     d.x += (dx / dist) * pull
                     d.z += (dz / dist) * pull
                 }
@@ -1683,9 +1789,9 @@ class DungeonSimulation(
 
         val bossOnMap = floor.enemies.firstOrNull { it.kind.isBoss }?.let { it.x to it.z }
 
-        val dashCdMax = DASH_COOLDOWN * stats.cooldownMult
-        val skillCdMax = origin.skillCooldown * stats.cooldownMult
-        val cryCdMax = WAR_CRY_COOLDOWN * stats.cooldownMult
+        val dashCdMax = (tuning.dashCooldown * stats.cooldownMult).coerceAtLeast(0.01f)
+        val skillCdMax = (origin.skillCooldown * stats.cooldownMult).coerceAtLeast(0.01f)
+        val cryCdMax = (WAR_CRY_COOLDOWN * stats.cooldownMult).coerceAtLeast(0.01f)
 
         HudSnapshot(
             floor = floor.floorNumber,

@@ -12,6 +12,7 @@ import com.example.audio.SoundSynth
 import com.example.data.ActiveRunEntity
 import com.example.data.AppDatabase
 import com.example.data.AppSettingsEntity
+import com.example.data.DevTuningRepository
 import com.example.data.GameRepository
 import com.example.data.PlayerProfileEntity
 import com.example.data.RunRecordEntity
@@ -20,6 +21,8 @@ import com.example.game.InputState
 import com.example.model.ActiveRunData
 import com.example.model.AnvilState
 import com.example.model.AudioEvent
+import com.example.model.DevTuningCategory
+import com.example.model.DevTuningConfig
 import com.example.model.ForgeUpgradeType
 import com.example.model.ForgeUpgradeUi
 import com.example.model.GameOverlay
@@ -41,6 +44,7 @@ import kotlinx.coroutines.launch
 
 class GameViewModel(application: Application) : AndroidViewModel(application), DungeonSimulation.Listener {
     private val repository = GameRepository(AppDatabase.getInstance(application).gameDao())
+    private val tuningRepository = DevTuningRepository(application)
     private val soundSynth = SoundSynth(application)
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         (application.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
@@ -70,6 +74,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     private val _anvilNotice = MutableStateFlow<String?>(null)
     val anvilNotice: StateFlow<String?> = _anvilNotice.asStateFlow()
+
+    private val _devTuning = MutableStateFlow(tuningRepository.load())
+    val devTuning: StateFlow<DevTuningConfig> = _devTuning.asStateFlow()
+
+    private val _devMenuOpen = MutableStateFlow(false)
+    val devMenuOpen: StateFlow<Boolean> = _devMenuOpen.asStateFlow()
 
     val profile: StateFlow<PlayerProfileEntity> = repository.profile.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerProfileEntity()
@@ -108,6 +118,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     )
 
     init {
+        simulation.updateTuning(_devTuning.value)
         simulation.startSandbox()
         _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
         viewModelScope.launch {
@@ -120,6 +131,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     }
 
     fun openSandbox() {
+        _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
         simulation.startSandbox()
         _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
@@ -134,11 +146,40 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun exitSandboxToCamp() {
         inputState.clearAll()
         simulation.paused = true
+        _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
         _route.value = ScreenRoute.CAMP
     }
 
+    fun openDevMenu() {
+        inputState.clearAll()
+        _devMenuOpen.value = true
+    }
+
+    fun closeDevMenu() {
+        _devMenuOpen.value = false
+    }
+
+    fun updateDevTuning(config: DevTuningConfig) {
+        val clean = config.sanitized()
+        _devTuning.value = clean
+        simulation.updateTuning(clean)
+        tuningRepository.save(clean)
+        if (_route.value == ScreenRoute.SANDBOX || _route.value == ScreenRoute.GAME) {
+            _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
+        }
+    }
+
+    fun resetDevCategory(category: DevTuningCategory) {
+        updateDevTuning(_devTuning.value.resetCategory(category))
+    }
+
+    fun resetAllDevTuning() {
+        updateDevTuning(DevTuningConfig.DEFAULT)
+    }
+
     fun navigateTo(target: ScreenRoute) {
+        _devMenuOpen.value = false
         _route.value = target
     }
 
@@ -151,6 +192,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun startNewRun(origin: HeroOrigin) {
         if (isStartingRun) return
         isStartingRun = true
+        _devMenuOpen.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val upgrades = repository.getUpgradeLevelsOnce()
@@ -168,6 +210,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun continueSavedRun() {
         if (isStartingRun) return
         isStartingRun = true
+        _devMenuOpen.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val saved = repository.loadActiveRun()
@@ -267,6 +310,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun saveAndExitToCamp() {
         simulation.paused = true
         inputState.clearAll()
+        _devMenuOpen.value = false
         val snap = simulation.exportSnapshot()
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveActiveRun(snap)
@@ -276,11 +320,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     }
 
     fun abandonRun() {
+        _devMenuOpen.value = false
         val summary = simulation.abandonRun()
         onRunEnded(summary)
     }
 
     fun onSummaryToCamp() {
+        _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
         _route.value = ScreenRoute.CAMP
     }

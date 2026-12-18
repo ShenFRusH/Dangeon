@@ -1,12 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,10 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.DungeonSimulation
 import com.example.gl.IsometricGameView
+import com.example.model.DevTuningConfig
 import com.example.model.HudSnapshot
 import com.example.ui.components.CombatActionButton
 import com.example.ui.components.GothicBar
@@ -72,14 +63,15 @@ import kotlin.math.roundToInt
 fun SandboxScreen(
     simulation: DungeonSimulation,
     hud: HudSnapshot,
+    tuning: DevTuningConfig,
     onHudSnapshot: (HudSnapshot) -> Unit,
     onMove: (Float, Float) -> Unit,
     onDash: () -> Unit,
     onReset: () -> Unit,
+    onOpenDevMenu: () -> Unit,
     onExitToCamp: () -> Unit
 ) {
     BackHandler(onBack = onExitToCamp)
-    var showParams by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -130,9 +122,9 @@ fun SandboxScreen(
                         )
                         SandboxIconChip(
                             icon = Icons.Filled.Tune,
-                            contentDesc = stringResource(R.string.sandbox_params_cd),
-                            onClick = { showParams = !showParams },
-                            active = showParams,
+                            contentDesc = stringResource(R.string.dev_menu_open_button),
+                            onClick = onOpenDevMenu,
+                            active = tuning.diffCount() > 0,
                             tag = "sandbox_params_button"
                         )
                         Surface(
@@ -166,16 +158,6 @@ fun SandboxScreen(
                             }
                         }
                     }
-
-                    AnimatedVisibility(
-                        visible = showParams,
-                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                        exit = fadeOut(tween(160)) + shrinkVertically(tween(180))
-                    ) {
-                        BaselineParamsCard(
-                            modifier = Modifier.widthIn(min = 196.dp, max = 236.dp)
-                        )
-                    }
                 }
             }
 
@@ -183,7 +165,7 @@ fun SandboxScreen(
             VirtualThumbstick(
                 onMove = onMove,
                 baseSize = if (isCompact) 132.dp else 148.dp,
-                deadzoneFraction = DungeonSimulation.JOYSTICK_DEADZONE,
+                deadzoneFraction = tuning.joystickDeadzone,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 6.dp, bottom = 10.dp)
@@ -329,50 +311,6 @@ private fun TelemetryCard(hud: HudSnapshot, modifier: Modifier = Modifier) {
                 color = GreyboxMuted
             )
         }
-    }
-}
-
-@Composable
-private fun BaselineParamsCard(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.testTag("sandbox_params_card"),
-        color = GreyboxSurface.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, GreyboxHeroAmber.copy(alpha = 0.65f))
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.sandbox_params_title).uppercase(),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = GreyboxHeroAmber,
-                letterSpacing = 0.6.sp
-            )
-            ParamRow("Бег", "${DungeonSimulation.BASE_MOVE_SPEED} кл/с")
-            ParamRow("Разгон / тормоз", "${DungeonSimulation.MOVE_ACCEL}")
-            ParamRow("Поворот", "${DungeonSimulation.TURN_SPEED}")
-            ParamRow("Мёртвая зона", "${DungeonSimulation.JOYSTICK_DEADZONE}")
-            ParamRow("Рывок", "${DungeonSimulation.DASH_SPEED} × ${DungeonSimulation.DASH_DURATION} с")
-            ParamRow("Откат / цена", "${DungeonSimulation.DASH_COOLDOWN} с / ${DungeonSimulation.DASH_STAMINA_COST.roundToInt()}")
-            ParamRow("Радиус героя", "0.36 кл.")
-            ParamRow("Стены (срез)", "0.52 / 2.25")
-            ParamRow("Камера", "42° · плавн. 7.5")
-            ParamRow("FOV (порт./альб.)", "46° / 33°")
-        }
-    }
-}
-
-@Composable
-private fun ParamRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, fontSize = 11.sp, color = GreyboxMuted)
-        Text(value, fontSize = 11.sp, color = GreyboxText, fontWeight = FontWeight.SemiBold)
     }
 }
 

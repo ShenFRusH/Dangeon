@@ -131,4 +131,18 @@
     <string name="sandbox_exit_camp_cd">Перейти к полной версии (Лагерь)</string>
     <string name="sandbox_params_title">Базовые параметры</string>
     <string name="sandbox_grid_hint">1 клетка = 1 м · 16×16</string>
+
+    <!-- Developer Tuning Menu -->
+    <string name="dev_menu_title">Меню разработчика</string>
+    <string name="dev_menu_open_button">Меню разработчика</string>
+    <string name="dev_menu_height_cd">Свернуть или развернуть панель</string>
+    <string name="dev_menu_copy_cd">Скопировать изменённые параметры</string>
+    <string name="dev_menu_copied">Изменения скопированы в буфер</string>
+    <string name="dev_menu_reset_all_cd">Сбросить все параметры</string>
+    <string name="dev_menu_reset_all_title">Сбросить все параметры?</string>
+    <string name="dev_menu_reset_all_body">Все настройки разработчика во всех категориях вернутся к базовым значениям. Игровые сохранения не изменятся.</string>
+    <string name="dev_menu_reset_cat">Сбросить раздел</string>
+    <string name="dev_menu_sandbox_note">На полигоне нет врагов и лута — изменения заработают в полном забеге.</string>
+    <string name="dev_menu_dec_cd">Уменьшить %1$s</string>
+    <string name="dev_menu_inc_cd">Увеличить %1$s</string>
 </resources>

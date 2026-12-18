@@ -1,6 +1,7 @@
 package com.example.game
 
 import com.example.model.ComputedHeroStats
+import com.example.model.DevTuningConfig
 import com.example.model.EquipSlot
 import com.example.model.ForgeUpgradeType
 import com.example.model.GearItem
@@ -64,12 +65,13 @@ object LootAndPerks {
         qualityBonus: Float,
         rng: Random,
         minRarity: ItemRarity = ItemRarity.WORN,
-        forcedSlot: EquipSlot? = null
+        forcedSlot: EquipSlot? = null,
+        tuning: DevTuningConfig = DevTuningConfig.DEFAULT
     ): GearItem {
-        val rarity = rollRarity(floor, qualityBonus, rng, minRarity)
+        val rarity = rollRarity(floor, qualityBonus + tuning.itemQualityBonus, rng, minRarity)
         val slot = forcedSlot ?: EquipSlot.entries[rng.nextInt(EquipSlot.entries.size)]
         val floorScale = 1f + (floor - 1) * 0.24f
-        val mult = floorScale * rarity.statMult * (0.9f + rng.nextFloat() * 0.2f)
+        val mult = floorScale * rarity.statMult * tuning.itemStatMult * (0.9f + rng.nextFloat() * 0.2f)
 
         val prefix = prefixes[rarity]!!.random(rng)
         val suffix = suffixes[rarity]?.let { if (rng.nextFloat() < 0.7f) " ${it.random(rng)}" else "" } ?: ""
@@ -196,7 +198,8 @@ object LootAndPerks {
         armor: GearItem?,
         helm: GearItem?,
         perks: List<PerkId>,
-        forgeLevels: Map<ForgeUpgradeType, Int>
+        forgeLevels: Map<ForgeUpgradeType, Int>,
+        tuning: DevTuningConfig = DevTuningConfig.DEFAULT
     ): ComputedHeroStats {
         val gear = listOfNotNull(weapon, offhand, armor, helm)
         val tStr = str + gear.sumOf { it.bonusStr }
@@ -208,37 +211,45 @@ object LootAndPerks {
         fun forge(f: ForgeUpgradeType) = forgeLevels[f] ?: 0
 
         val baseHp = 95 + tVit * 18 + gear.sumOf { it.bonusHp } + forge(ForgeUpgradeType.FIT_ARMOR) * 15
-        val hpMult = 1f + stacks(PerkId.IRON_RESOLVE) * 0.25f
-        val maxHp = (baseHp * hpMult).roundToInt()
+        val hpMult = (1f + stacks(PerkId.IRON_RESOLVE) * 0.25f) * tuning.heroHpMult
+        val maxHp = (baseHp * hpMult).roundToInt().coerceAtLeast(10)
 
-        val maxStamina = (80f + tEnd * 12f + gear.sumOf { it.bonusStamina } + forge(ForgeUpgradeType.DRILL_STAMINA) * 12f)
-        val staminaRegen = (24f + tEnd * 1.4f) * (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f)
+        val maxStamina = ((80f + tEnd * 12f + gear.sumOf { it.bonusStamina } + forge(ForgeUpgradeType.DRILL_STAMINA) * 12f) *
+            tuning.heroStaminaMult).coerceAtLeast(20f)
+        val staminaRegen = (24f + tEnd * 1.4f) * (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f) *
+            tuning.heroStaminaRegenMult
 
         val rawDmg = (weapon.totalDamage + tStr * 3).toFloat()
-        val dmgMult = (1f + stacks(PerkId.KEEN_EDGE) * 0.18f) * (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f)
-        val dmgMin = (rawDmg * dmgMult * 0.88f).roundToInt().coerceAtLeast(4)
+        val dmgMult = (1f + stacks(PerkId.KEEN_EDGE) * 0.18f) *
+            (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f) *
+            tuning.heroDamageMult
+        val dmgMin = (rawDmg * dmgMult * 0.88f).roundToInt().coerceAtLeast(1)
         val dmgMax = (rawDmg * dmgMult * 1.12f).roundToInt().coerceAtLeast(dmgMin + 1)
 
-        val totalArmor = tEnd * 2 + gear.sumOf { it.armor } +
+        val totalArmor = ((tEnd * 2 + gear.sumOf { it.armor } +
             forge(ForgeUpgradeType.FIT_ARMOR) * 3 +
-            stacks(PerkId.TEMPERED_PLATE) * 14
+            stacks(PerkId.TEMPERED_PLATE) * 14) * tuning.heroArmorMult).roundToInt().coerceAtLeast(0)
 
-        val critChance = (5f + tAgi * 2.5f + gear.sumOf { it.critBonusPct } + stacks(PerkId.COLD_NERVE) * 12f)
-            .coerceAtMost(75f)
-        val critMult = 1.65f + stacks(PerkId.MORTAL_THRUST) * 0.40f
+        val critChance = (5f + tAgi * 2.5f + gear.sumOf { it.critBonusPct } +
+            stacks(PerkId.COLD_NERVE) * 12f + tuning.heroCritChanceBonus).coerceIn(0f, 100f)
+        val critMult = (tuning.heroCritMult + stacks(PerkId.MORTAL_THRUST) * 0.40f).coerceAtLeast(1f)
 
         val wpnSpeed = weapon.weaponKind?.speedMult ?: 1f
-        val attackSpeedMult = wpnSpeed * (1f + (tAgi - 4) * 0.03f).coerceIn(0.8f, 1.85f)
+        val attackSpeedMult = (wpnSpeed * (1f + (tAgi - 4) * 0.03f).coerceIn(0.8f, 1.85f) *
+            tuning.heroAttackSpeedMult).coerceIn(0.3f, 4.0f)
 
-        val moveSpeed = (4.15f + (tAgi - 4) * 0.08f) * (if (stacks(PerkId.TIRELESS_MARCH) > 0) 1.14f else 1f)
+        val moveSpeed = (tuning.moveSpeed + (tAgi - 4) * 0.08f) *
+            (if (stacks(PerkId.TIRELESS_MARCH) > 0) 1.14f else 1f)
 
         val satchel = forge(ForgeUpgradeType.FIELD_SATCHEL)
         val extraFlask = if (satchel > 0) satchel / 2 + 1 else 0
-        val maxFlasks = 3 + extraFlask + stacks(PerkId.SPARE_FLASK)
-        val flaskHealAmount = (maxHp * (0.42f + satchel * 0.06f)).roundToInt().coerceAtLeast(40)
+        val maxFlasks = (3 + extraFlask + stacks(PerkId.SPARE_FLASK) + tuning.extraFlasks).coerceIn(0, 15)
+        val flaskHealAmount = (maxHp * (0.42f + satchel * 0.06f) * tuning.flaskHealMult).roundToInt().coerceAtLeast(10)
 
-        val cooldownMult = if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f
-        val dashCost = if (stacks(PerkId.TIRELESS_MARCH) > 0) 20f else 25f
+        val cooldownMult = ((if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f) * tuning.cooldownMult)
+            .coerceIn(0.05f, 5.0f)
+        val dashCost = (tuning.dashStaminaCost * (if (stacks(PerkId.TIRELESS_MARCH) > 0) 0.8f else 1f))
+            .coerceAtLeast(0f)
         val lootMult = 1f + forge(ForgeUpgradeType.KEEN_EYE) * 0.15f
         val qualityBonus = forge(ForgeUpgradeType.MASTER_HEARTH) * 0.09f
 
@@ -252,7 +263,7 @@ object LootAndPerks {
             critChancePct = critChance,
             critMult = critMult,
             attackSpeedMult = attackSpeedMult,
-            moveSpeed = moveSpeed.coerceIn(3.6f, 6.2f),
+            moveSpeed = moveSpeed.coerceIn(1.0f, 14.0f),
             maxFlasks = maxFlasks,
             flaskHealAmount = flaskHealAmount,
             cooldownMult = cooldownMult,

@@ -88,7 +88,7 @@ class EnemySim(
     var z: Float,
     var yaw: Float,
     var hp: Float,
-    val maxHp: Float,
+    var maxHp: Float,
     val damage: Int,
     val armor: Int,
     var vx: Float = 0f,
@@ -217,7 +217,7 @@ class HeroSim(
     var currentSpeed: Float = 0f,
     var touchingWall: Boolean = false
 ) {
-    val radius: Float = 0.36f
+    var radius: Float = 0.36f
 }
 
 class DungeonFloor(

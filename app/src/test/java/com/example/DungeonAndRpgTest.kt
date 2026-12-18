@@ -1,7 +1,11 @@
 package com.example
 
 import com.example.game.DungeonGenerator
+import com.example.game.DungeonSimulation
+import com.example.game.InputState
 import com.example.game.LootAndPerks
+import com.example.model.DevTuningCategory
+import com.example.model.DevTuningConfig
 import com.example.model.ForgeUpgradeType
 import com.example.model.HeroOrigin
 import com.example.model.ItemRarity
@@ -117,5 +121,90 @@ class DungeonAndRpgTest {
         assertTrue(arena.isWalkable(13, 7))
         assertTrue(arena.isWalkable(14, 7))
         assertTrue(!arena.isWalkable(15, 7))
+    }
+
+    @Test
+    fun fixedStickSpeedAcceleratesAndHasStoppingInertia() {
+        val input = InputState()
+        val sim = DungeonSimulation(input)
+        val cfg = DevTuningConfig.DEFAULT.copy(
+            fixedStickSpeed = true,
+            moveSpeed = 4.15f,
+            moveAccel = 14.0f,
+            moveDecel = 10.0f,
+            joystickDeadzone = 0.10f
+        )
+        sim.updateTuning(cfg)
+        sim.startSandbox()
+        fun speed(): Float = sim.buildHudSnapshot { _, _, _ -> null }.heroSpeed
+
+        // Inside deadzone: stays completely still
+        input.setMove(0f, -0.05f)
+        repeat(5) { sim.step(0.016f) }
+        assertEquals(0f, speed(), 0.001f)
+
+        // Slight deflection past deadzone ramps up smoothly (not instant snap) toward full speed
+        input.setMove(0f, -0.20f)
+        sim.step(0.016f)
+        val afterOneStep = speed()
+        assertTrue("Expected gradual acceleration, got $afterOneStep", afterOneStep > 0.2f && afterOneStep < cfg.moveSpeed * 0.7f)
+
+        repeat(60) { sim.step(0.016f) }
+        val cruiseSpeed = speed()
+        assertEquals(
+            "Slight deflection should reach full fixed move speed",
+            cfg.moveSpeed,
+            cruiseSpeed,
+            0.15f
+        )
+
+        // Releasing stick keeps stopping inertia, then settles cleanly to 0
+        input.setMove(0f, 0f)
+        repeat(2) { sim.step(0.016f) }
+        val afterRelease = speed()
+        assertTrue("Expected stopping inertia after release, got $afterRelease", afterRelease > 0.5f && afterRelease < cruiseSpeed)
+
+        repeat(90) { sim.step(0.016f) }
+        assertEquals(0f, speed(), 0.001f)
+    }
+
+    @Test
+    fun devTuningSanitizesAndAppliesMultipliers() {
+        val dirty = DevTuningConfig.DEFAULT.copy(
+            moveSpeed = Float.NaN,
+            moveAccel = 999f,
+            moveDecel = -5f,
+            heroRadius = 2.0f,
+            cameraZoom = Float.POSITIVE_INFINITY,
+            enemyHpMult = 0.01f
+        )
+        val clean = dirty.sanitized()
+        assertEquals(DevTuningConfig.DEFAULT.moveSpeed, clean.moveSpeed, 0.001f)
+        assertEquals(40.0f, clean.moveAccel, 0.001f)
+        assertEquals(1.0f, clean.moveDecel, 0.001f)
+        assertEquals(0.48f, clean.heroRadius, 0.001f)
+        assertEquals(DevTuningConfig.DEFAULT.cameraZoom, clean.cameraZoom, 0.001f)
+        assertTrue(clean.enemyHpMult >= 0.1f)
+
+        val edited = DevTuningConfig.DEFAULT.copy(moveSpeed = 6.0f, heroHpMult = 2.0f)
+        assertEquals(2, edited.diffCount())
+        assertEquals(1, edited.diffCount(DevTuningCategory.MOVEMENT))
+        val resetMove = edited.resetCategory(DevTuningCategory.MOVEMENT)
+        assertEquals(DevTuningConfig.DEFAULT.moveSpeed, resetMove.moveSpeed, 0.001f)
+        assertEquals(2.0f, resetMove.heroHpMult, 0.001f)
+        assertEquals(1, resetMove.diffCount())
+
+        val origin = HeroOrigin.MAN_AT_ARMS
+        val wpn = LootAndPerks.startingWeapon(origin)
+        val off = LootAndPerks.startingOffhand(origin)
+        val baseStats = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, null, null, emptyList(), emptyMap(), DevTuningConfig.DEFAULT
+        )
+        val boostedStats = LootAndPerks.computeHeroStats(
+            origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
+            wpn, off, null, null, emptyList(), emptyMap(), edited
+        )
+        assertEquals(baseStats.maxHp * 2, boostedStats.maxHp)
     }
 }

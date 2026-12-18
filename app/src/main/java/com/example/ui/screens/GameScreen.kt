@@ -95,6 +95,7 @@ fun GameScreen(
     hud: HudSnapshot,
     overlay: GameOverlay,
     anvilNotice: String?,
+    joystickDeadzone: Float,
     onHudSnapshot: (HudSnapshot) -> Unit,
     onMove: (Float, Float) -> Unit,
     onAttackPress: () -> Unit,
@@ -106,6 +107,7 @@ fun GameScreen(
     onInteract: () -> Unit,
     onOpenInventory: () -> Unit,
     onOpenPause: () -> Unit,
+    onOpenDevMenu: () -> Unit,
     onCloseOverlay: () -> Unit,
     onEquipItem: (String) -> Unit,
     onSalvageItem: (String) -> Unit,
@@ -483,6 +485,7 @@ fun GameScreen(
                         isCompactPortrait -> 128.dp
                         else -> 142.dp
                     },
+                    deadzoneFraction = joystickDeadzone,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 4.dp, bottom = 10.dp)
@@ -575,6 +578,7 @@ fun GameScreen(
             GameOverlay.None -> Unit
             GameOverlay.Pause -> PauseOverlay(
                 onResume = onCloseOverlay,
+                onOpenDevMenu = onOpenDevMenu,
                 onSaveAndExit = onSaveAndExit,
                 onAbandon = onAbandonRun
             )

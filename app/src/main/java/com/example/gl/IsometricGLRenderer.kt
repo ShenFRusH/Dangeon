@@ -68,6 +68,8 @@ class IsometricGLRenderer(
 
     private var viewWidth = 1
     private var viewHeight = 1
+    private var lastAppliedFov = -1f
+    private var lastAppliedAspect = -1f
     private var camX = 0f
     private var camZ = 0f
     private var camInitialized = false
@@ -103,10 +105,7 @@ class IsometricGLRenderer(
         viewWidth = width.coerceAtLeast(1)
         viewHeight = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
-        val aspect = viewWidth.toFloat() / viewHeight.toFloat()
-        // Narrow perspective FOV delivers crisp isometric proportions with rich 3D depth.
-        val fov = if (aspect < 0.9f) 46f else 33f
-        Matrix.perspectiveM(projMatrix, 0, fov, aspect, 1.0f, 70f)
+        lastAppliedFov = -1f
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -141,25 +140,34 @@ class IsometricGLRenderer(
                 camInitialized = true
             }
 
+            val cfg = simulation.tuning
+            val aspect = viewWidth.toFloat() / viewHeight.toFloat()
+            val fov = if (aspect < 0.9f) cfg.cameraFovPortrait else cfg.cameraFovLandscape
+            if (fov != lastAppliedFov || aspect != lastAppliedAspect) {
+                Matrix.perspectiveM(projMatrix, 0, fov, aspect, 1.0f, 120f)
+                lastAppliedFov = fov
+                lastAppliedAspect = aspect
+            }
+
             if (!camInitialized) {
                 camX = hero.x
                 camZ = hero.z
                 camInitialized = true
             } else {
-                val smooth = (7.5f * dt).coerceAtMost(1f)
+                val smooth = (1f - kotlin.math.exp(-cfg.cameraSmooth * dt))
                 camX += (hero.x - camX) * smooth
                 camZ += (hero.z - camZ) * smooth
             }
 
-            val shake = if (greyboxMode) 0f else simulation.shakeIntensity
+            val shake = if (greyboxMode) 0f else simulation.shakeIntensity * cfg.cameraShakeMult
             val shakeX = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.4f else 0f
             val shakeY = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.3f else 0f
 
-            val aspect = viewWidth.toFloat() / viewHeight.toFloat()
-            val zoom = if (aspect < 0.85f) 1.28f else 1.0f
-            val camEyeX = camX + 9.2f * zoom + shakeX
-            val camEyeY = 11.4f * zoom + shakeY
-            val camEyeZ = camZ + 9.2f * zoom
+            val baseZoom = if (aspect < 0.85f) 1.28f else 1.0f
+            val zoom = baseZoom * cfg.cameraZoom
+            val camEyeX = camX + cfg.cameraDistOffset * zoom + shakeX
+            val camEyeY = cfg.cameraHeight * zoom + shakeY
+            val camEyeZ = camZ + cfg.cameraDistOffset * zoom
 
             Matrix.setLookAtM(
                 viewMatrix, 0,

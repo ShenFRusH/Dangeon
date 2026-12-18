@@ -3,7 +3,8 @@ package com.example.game
 import android.os.SystemClock
 
 class InputState {
-    private val bufferWindowMs = 170L
+    @Volatile
+    var bufferWindowMs: Long = 170L
 
     @Volatile
     var moveScreenX: Float = 0f
@@ -55,8 +56,13 @@ class InputState {
     }
 
     fun consumeAttack(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (attackHeld || now - attackPressedAt <= bufferWindowMs) {
+        if (attackHeld) {
+            attackPressedAt = 0L
+            return true
+        }
+        val ts = attackPressedAt
+        if (ts == 0L) return false
+        if (SystemClock.uptimeMillis() - ts <= bufferWindowMs) {
             attackPressedAt = 0L
             return true
         }
