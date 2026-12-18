@@ -524,7 +524,7 @@ class DungeonSimulation(
         AnvilState(
             restUsed = anvilRestUsed,
             sharpenCost = 45 + anvilSharpenPurchases * 35 + (floor.floorNumber - 1) * 18,
-            sharpenBonus = 2,
+            sharpenBonusPct = 1.5f,
             forgeCost = 75 + (floor.floorNumber - 1) * 28,
             weaponName = equippedWeapon.displayName,
             weaponDamage = equippedWeapon.totalDamage,
@@ -873,7 +873,7 @@ class DungeonSimulation(
                 hero.comboResetTimer = cfg.comboResetSec
                 val wpn = equippedWeapon.weaponKind ?: com.example.model.WeaponKind.SWORD
                 val baseDur = if (step == 2) cfg.attackDurStep3Sec else cfg.attackDurStep12Sec
-                hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.09f, 1.2f)
+                hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.09f, 2.0f)
                 hero.attackTimer = hero.attackDuration
                 val effRange = wpn.range * cfg.meleeRangeFactor
                 aimAtNearestEnemy(worldMoveX, worldMoveZ, effRange + 1.5f)

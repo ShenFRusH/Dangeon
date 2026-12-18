@@ -279,6 +279,9 @@ class DungeonAndRpgTest {
         assertEquals(1, ItemRarity.WORN.salvageIron)
 
         val sharpened = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS).copy(sharpenCount = 2)
-        assertEquals(7 + 4, sharpened.totalDamage)
+        assertEquals(7f * 1.03f, sharpened.rawTotalDamage, 0.001f)
+        assertEquals(1.2f, com.example.model.WeaponKind.SWORD.range, 0.001f)
+        assertEquals(0.50f, DevTuningConfig.DEFAULT.attackDurStep12Sec, 0.001f)
+        assertEquals(0.85f, DevTuningConfig.DEFAULT.attackDurStep3Sec, 0.001f)
     }
 }

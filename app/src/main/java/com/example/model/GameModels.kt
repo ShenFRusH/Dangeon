@@ -1,6 +1,7 @@
 package com.example.model
 
 import com.squareup.moshi.JsonClass
+import kotlin.math.roundToInt
 
 enum class ScreenRoute {
     SANDBOX,
@@ -102,7 +103,7 @@ enum class HeroOrigin(
 }
 
 enum class WeaponKind(val label: String, val range: Float, val arcDeg: Float, val speedMult: Float) {
-    SWORD("Меч", 1.3f, 70f, 1.0f),
+    SWORD("Меч", 1.2f, 70f, 1.0f),
     AXE("Секира", 2.35f, 130f, 0.84f),
     MACE("Булава", 1.95f, 105f, 0.92f),
     SABER("Тесак", 1.90f, 110f, 1.16f),
@@ -147,7 +148,8 @@ data class GearItem(
     val bonusEnd: Int = 0,
     val sharpenCount: Int = 0
 ) {
-    val totalDamage: Int get() = damage + sharpenCount * 2
+    val rawTotalDamage: Float get() = damage * (1f + sharpenCount * 0.015f)
+    val totalDamage: Int get() = rawTotalDamage.roundToInt()
     val displayName: String get() = if (sharpenCount > 0) "$name +$sharpenCount" else name
 }
 
@@ -469,7 +471,7 @@ data class LevelUpOffer(
 data class AnvilState(
     val restUsed: Boolean,
     val sharpenCost: Int,
-    val sharpenBonus: Int,
+    val sharpenBonusPct: Float,
     val forgeCost: Int,
     val weaponName: String,
     val weaponDamage: Int,

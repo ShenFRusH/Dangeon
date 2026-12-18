@@ -70,7 +70,7 @@ object LootAndPerks {
     ): GearItem {
         val rarity = rollRarity(floor, qualityBonus + tuning.itemQualityDelta, rng, minRarity)
         val slot = forcedSlot ?: EquipSlot.entries[rng.nextInt(EquipSlot.entries.size)]
-        val floorScale = 1f + (floor - 1) * 0.16f
+        val floorScale = 1f + (floor - 1) * 0.10f
         val mult = floorScale * rarity.statMult * tuning.itemStatFactor * (0.88f + rng.nextFloat() * 0.20f)
 
         val prefix = prefixes[rarity]!!.random(rng)
@@ -228,7 +228,7 @@ object LootAndPerks {
         val staminaRegen = (tuning.baseStaminaRegen + tEnd * tuning.staminaRegenPerEnd) *
             (1f + forge(ForgeUpgradeType.DRILL_STAMINA) * 0.08f)
 
-        val rawDmg = (weapon.totalDamage + tStr * tuning.damagePerStr).toFloat()
+        val rawDmg = weapon.rawTotalDamage + tStr * tuning.damagePerStr
         val dmgMult = (1f + stacks(PerkId.KEEN_EDGE) * 0.18f) *
             (1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f)
         val dmgMin = (rawDmg * dmgMult * (tuning.damageSpreadMinPct / 100f)).roundToInt().coerceAtLeast(1)

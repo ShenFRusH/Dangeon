@@ -24,6 +24,6 @@ class DevTuningRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "iron_vow_dev_tuning"
-        private const val KEY_CONFIG = "config_json_v5"
+        private const val KEY_CONFIG = "config_json_v6"
     }
 }

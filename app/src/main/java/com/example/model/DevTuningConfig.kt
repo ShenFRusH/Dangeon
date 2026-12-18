@@ -62,8 +62,8 @@ data class DevTuningConfig(
 
     // 4. Combat concrete timings & distances
     val comboResetSec: Float = 0.75f,
-    val attackDurStep12Sec: Float = 0.25f,
-    val attackDurStep3Sec: Float = 0.35f,
+    val attackDurStep12Sec: Float = 0.50f,
+    val attackDurStep3Sec: Float = 0.85f,
     val comboDmgStep1: Float = 1.00f,
     val comboDmgStep2: Float = 1.05f,
     val comboDmgStep3: Float = 1.15f,

@@ -530,7 +530,7 @@ fun AnvilOverlay(
             Spacer(Modifier.height(8.dp))
             AnvilActionRow(
                 title = stringResource(R.string.anvil_sharpen_title),
-                desc = "${state.weaponName} (${state.weaponDamage}) → +${state.sharpenBonus} урона",
+                desc = "${state.weaponName} (${state.weaponDamage}) → +${String.format(java.util.Locale.US, "%.1f", state.sharpenBonusPct).trimEnd('0').trimEnd('.')}% урона",
                 actionLabel = "${state.sharpenCost} з.",
                 enabled = state.runGold >= state.sharpenCost,
                 icon = Icons.Filled.Upgrade,
