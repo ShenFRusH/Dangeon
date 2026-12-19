@@ -3,6 +3,7 @@ package com.example.game
 import com.example.model.Biome
 import com.example.model.DevTuningConfig
 import com.example.model.EnemyKind
+import com.example.model.EquipSlot
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -338,7 +339,28 @@ object DungeonGenerator {
                 }
             ) return false
             if (pad > 0f && anvilProp != null && hypot(x - anvilProp.x, z - anvilProp.z) < 1.8f) return false
-            obstacles.add(ObstacleSim(nextObstacleId++, kind, x, z, halfW, halfD, height, rotY))
+            val rackWeapon = if (kind == ObstacleKind.WEAPON_RACK && rng.nextFloat() < 0.45f) {
+                LootAndPerks.generateLoot(
+                    floor = floorNumber,
+                    qualityBonus = 0f,
+                    rng = rng,
+                    forcedSlot = EquipSlot.WEAPON,
+                    tuning = tuning
+                )
+            } else null
+            obstacles.add(
+                ObstacleSim(
+                    id = nextObstacleId++,
+                    kind = kind,
+                    x = x,
+                    z = z,
+                    halfW = halfW,
+                    halfD = halfD,
+                    height = height,
+                    rotY = rotY,
+                    storedWeapon = rackWeapon
+                )
+            )
             return true
         }
 
@@ -509,18 +531,34 @@ object DungeonGenerator {
             if (!isTileWalkable(px.toInt(), pz.toInt())) return
             if (tiles[pz.toInt() * MAP_W + px.toInt()] == TILE_PILLAR) return
             if (overlapsObstacle(px, pz, 0.45f)) return
+            if (hypot(px - startRoom.cx, pz - startRoom.cz) < 1.65f) return
             if (anvilProp != null && hypot(px - anvilProp.x, pz - anvilProp.z) < 1.15f) return
             props.add(PropSim(nextPropId++, kind, px, pz, true, rng.nextFloat() * 360f))
         }
 
-        fun findClearEnemyPos(r: DungeonRoom, baseX: Float, baseZ: Float): Pair<Float, Float>? {
-            if (isTileWalkable(baseX.toInt(), baseZ.toInt()) && !overlapsObstacle(baseX, baseZ, 0.58f)) {
+        fun isOutsideSafeSpawn(x: Float, z: Float, isBoss: Boolean = false): Boolean {
+            if (x >= startRoom.x - 0.5f && x <= startRoom.x + startRoom.w + 0.5f &&
+                z >= startRoom.z - 0.5f && z <= startRoom.z + startRoom.h + 0.5f
+            ) return false
+            val baseAggro = (if (isBoss) 11.5f else 8.6f) * tuning.enemyAggroFactor
+            val safeRadius = maxOf(11.8f, baseAggro + 2.8f)
+            return hypot(x - startRoom.cx, z - startRoom.cz) >= safeRadius
+        }
+
+        fun findClearEnemyPos(r: DungeonRoom, baseX: Float, baseZ: Float, isBoss: Boolean = false): Pair<Float, Float>? {
+            if (isTileWalkable(baseX.toInt(), baseZ.toInt()) &&
+                !overlapsObstacle(baseX, baseZ, 0.58f) &&
+                isOutsideSafeSpawn(baseX, baseZ, isBoss)
+            ) {
                 return baseX to baseZ
             }
-            for (attempt in 0 until 12) {
+            for (attempt in 0 until 20) {
                 val ex = r.x + 1.35f + rng.nextFloat() * (r.w - 2.7f)
                 val ez = r.z + 1.35f + rng.nextFloat() * (r.h - 2.7f)
-                if (isTileWalkable(ex.toInt(), ez.toInt()) && !overlapsObstacle(ex, ez, 0.58f)) {
+                if (isTileWalkable(ex.toInt(), ez.toInt()) &&
+                    !overlapsObstacle(ex, ez, 0.58f) &&
+                    isOutsideSafeSpawn(ex, ez, isBoss)
+                ) {
                     return ex to ez
                 }
             }
@@ -567,7 +605,9 @@ object DungeonGenerator {
                     braziers.add(BrazierLight(r.x + 1.4f, r.z + r.h - 1.4f, 3.7f))
                     braziers.add(BrazierLight(r.x + r.w - 1.4f, r.z + r.h - 1.4f, 5.1f))
                     val bossKind = if ((floorNumber / 3) % 2 == 1) EnemyKind.BOSS_WARDEN else EnemyKind.BOSS_INQUISITOR
-                    enemies.add(spawnEnemy(nextEnemyId++, bossKind, r.cx, r.cz - 1.2f, floorNumber, rng, tuning))
+                    findClearEnemyPos(r, r.cx, r.cz - 1.2f, isBoss = true)?.let { (bx, bz) ->
+                        enemies.add(spawnEnemy(nextEnemyId++, bossKind, bx, bz, floorNumber, rng, tuning))
+                    } ?: enemies.add(spawnEnemy(nextEnemyId++, bossKind, r.cx, r.cz - 1.2f, floorNumber, rng, tuning))
                 }
                 RoomRole.STAIRS -> {
                     braziers.add(BrazierLight(r.cx - 1.5f, r.cz - 1.2f, 0.8f))

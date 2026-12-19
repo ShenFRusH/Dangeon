@@ -445,6 +445,11 @@ fun GameScreen(
                             prompt.item.rarity.composeColor(),
                             Icons.Filled.Inventory2
                         )
+                        is InteractPrompt.TakeRackWeapon -> Triple(
+                            stringResource(R.string.hud_rack_weapon_prompt, prompt.item.displayName),
+                            prompt.item.rarity.composeColor(),
+                            Icons.Filled.SportsMartialArts
+                        )
                         is InteractPrompt.UseAnvil -> Triple(
                             stringResource(R.string.hud_anvil_prompt),
                             TorchEmber,

@@ -327,7 +327,7 @@ class IsometricGLRenderer(
             // Level obstacles (corridor rubble, shelves, cabinets, weapon racks, tables, stone tombs)
             for (o in floor.obstacles) {
                 if (hypot(o.x - hero.x, o.z - hero.z) > 17.5f) continue
-                drawObstacle(o)
+                drawObstacle(o, time)
             }
 
             // Breakable props
@@ -514,6 +514,16 @@ class IsometricGLRenderer(
                 drawVerticalSprite(pt.x, pt.y, pt.z, s, s * 1.15f, camBillboardYaw, textures.radialGlow, pt.r, pt.g, pt.b, alpha)
             }
 
+            // Highlight weapon racks holding a random lootable weapon
+            for (o in floor.obstacles) {
+                val weapon = o.storedWeapon ?: continue
+                if (!o.alive || hypot(o.x - hero.x, o.z - hero.z) > 16f) continue
+                val (rr, gg, bb) = rarityRgb(weapon.rarity)
+                val pulse = 0.70f + 0.30f * sin(time * 3.8f + o.id)
+                drawGroundSprite(o.x, 0.045f, o.z, 1.35f, 1.35f, 0f, textures.radialGlow, rr, gg, bb, 0.22f * pulse)
+                drawVerticalSprite(o.x, 0.92f, o.z, 0.42f * pulse, 1.05f, camBillboardYaw, textures.radialGlow, rr, gg, bb, 0.20f * pulse)
+            }
+
             // Loot gear subtle metallic ground ring & vertical sheen
             for (d in simulation.lootDrops) {
                 if (d.kind == LootKind.GEAR) {
@@ -614,25 +624,38 @@ class IsometricGLRenderer(
         heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
     }
 
-    private fun drawObstacle(o: ObstacleSim) {
+    private fun drawObstacle(o: ObstacleSim, time: Float) {
+        if (!o.alive && o.breakAnim >= 1f) return
+        val breaking = !o.alive
+        val bt = if (breaking) o.breakAnim.coerceIn(0f, 1f) else 0f
+        val shakeX = if (o.hitShake > 0f && !breaking) sin(time * 68f + o.id) * 0.045f * (o.hitShake / 0.16f) else 0f
+        val shakeZ = if (o.hitShake > 0f && !breaking) cos(time * 54f + o.id) * 0.032f * (o.hitShake / 0.16f) else 0f
+        val scaleFade = if (breaking) (1f - bt * 0.72f).coerceAtLeast(0.18f) else 1f
+        val dropY = if (breaking) bt * bt * 0.42f else 0f
+        val spreadMul = if (breaking) 1f + bt * 0.95f else 1f
         val cy = cos(o.rotY)
         val sy = sin(o.rotY)
         fun partBox(ox: Float, oy: Float, oz: Float, sx: Float, syDim: Float, sz: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float, extraYaw: Float = 0f, pitchDeg: Float = 0f, rollDeg: Float = 0f) {
-            val wx = o.x + ox * cy + oz * sy
-            val wz = o.z - ox * sy + oz * cy
+            val lox = ox * spreadMul
+            val loz = oz * spreadMul
+            val wx = o.x + shakeX + lox * cy + loz * sy
+            val wz = o.z + shakeZ - lox * sy + loz * cy
+            val wy = (oy * scaleFade - dropY).coerceAtLeast(0.03f)
+            val bPitch = if (breaking) pitchDeg + (if (oz >= 0f) 1f else -1f) * bt * 58f else pitchDeg
+            val bRoll = if (breaking) rollDeg + (if (ox >= 0f) -1f else 1f) * bt * 48f else rollDeg
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, wx, oy, wz)
+            Matrix.translateM(modelMatrix, 0, wx, wy, wz)
             val yDeg = (o.rotY + extraYaw) * (180f / PI.toFloat())
             if (yDeg != 0f) Matrix.rotateM(modelMatrix, 0, yDeg, 0f, 1f, 0f)
-            if (pitchDeg != 0f) Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
-            if (rollDeg != 0f) Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
-            Matrix.scaleM(modelMatrix, 0, sx, syDim, sz)
+            if (bPitch != 0f) Matrix.rotateM(modelMatrix, 0, bPitch, 1f, 0f, 0f)
+            if (bRoll != 0f) Matrix.rotateM(modelMatrix, 0, bRoll, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, sx * scaleFade, syDim * scaleFade, sz * scaleFade)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(lit.uModel, 1, false, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvpMatrix, 0)
             GLES20.glUniform3f(lit.uTint, r, g, b)
             GLES20.glUniform1f(lit.uSpecStrength, spec)
-            GLES20.glUniform1f(lit.uHitFlash, 0f)
+            GLES20.glUniform1f(lit.uHitFlash, if (o.hitShake > 0.08f && !breaking) 0.18f else 0f)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
             cube.drawLit(lit)
         }
@@ -708,6 +731,14 @@ class IsometricGLRenderer(
                         partBox(ox, 0.92f, 0.0f, 0.22f, 0.04f, 0.04f, textures.iron, 0.66f, 0.60f, 0.48f, 0.55f, 0f, -8f, 0f)
                         partBox(ox, 1.04f, -0.02f, 0.04f, 0.20f, 0.04f, textures.wood, 0.36f, 0.24f, 0.16f, 0.08f, 0f, -8f, 0f)
                     }
+                }
+                // Highlighted lootable weapon placed prominently in front of the rack
+                val rackLoot = o.storedWeapon
+                if (rackLoot != null) {
+                    val (rr, gg, bb) = rarityRgb(rackLoot.rarity)
+                    partBox(0f, 0.74f, 0.19f, 0.10f, 0.96f, 0.04f, heroTextures.bladeSteel, 0.96f, 0.96f, 1.0f, 0.92f, 0f, -12f, 18f)
+                    partBox(-0.09f, 1.04f, 0.13f, 0.28f, 0.06f, 0.06f, textures.white, rr, gg, bb, 0.78f, 0f, -12f, 18f)
+                    partBox(-0.14f, 1.18f, 0.10f, 0.06f, 0.24f, 0.05f, textures.wood, 0.42f, 0.28f, 0.18f, 0.12f, 0f, -12f, 18f)
                 }
             }
             ObstacleKind.TABLE -> {

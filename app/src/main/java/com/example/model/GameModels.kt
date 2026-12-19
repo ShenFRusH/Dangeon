@@ -572,6 +572,7 @@ data class EnemyBarItem(
 
 sealed interface InteractPrompt {
     data class PickupGear(val dropId: Int, val item: GearItem) : InteractPrompt
+    data class TakeRackWeapon(val obstacleId: Int, val item: GearItem) : InteractPrompt
     data class DescendStairs(val nextFloor: Int, val lockedByBoss: Boolean) : InteractPrompt
     data object UseAnvil : InteractPrompt
 }

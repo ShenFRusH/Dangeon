@@ -110,9 +110,9 @@ fun InventoryOverlay(
 ) {
     BackHandler(onBack = onClose)
 
-    var selectedBagId by remember { mutableStateOf(state.bag.firstOrNull()?.id) }
+    var selectedBagId by remember { mutableStateOf<String?>(null) }
     var selectedSlot by remember { mutableStateOf<EquipSlot?>(null) }
-    val selectedBagItem = state.bag.firstOrNull { it.id == selectedBagId } ?: state.bag.firstOrNull()
+    val selectedBagItem = state.bag.firstOrNull { it.id == selectedBagId }
 
     val slotBounds = remember { mutableStateMapOf<EquipSlot, Rect>() }
     var bagDropBounds by remember { mutableStateOf<Rect?>(null) }
@@ -247,7 +247,7 @@ fun InventoryOverlay(
                     hoveredSlot = hoveredSlot,
                     onSlotBounds = { slot, rect -> slotBounds[slot] = rect },
                     onTapSlot = { slot ->
-                        selectedSlot = slot
+                        selectedSlot = if (selectedSlot == slot) null else slot
                         selectedBagId = null
                     },
                     onDragStart = { slot, item, startPos ->
@@ -338,56 +338,59 @@ fun InventoryOverlay(
                         state.bag.forEach { item ->
                             val isSel = item.id == selectedBagItem?.id && selectedSlot == null
                             val itemOriginState = remember(item.id) { mutableStateOf(Offset.Zero) }
-                            BagItemCard(
-                                item = item,
-                                selected = isSel,
-                                isDragging = (dragSource as? DragSource.FromBag)?.item?.id == item.id,
-                                onPositioned = { itemOriginState.value = it.boundsInRoot().topLeft },
-                                onClick = {
-                                    selectedBagId = item.id
-                                    selectedSlot = null
-                                },
-                                onDragStart = { localOffset ->
-                                    selectedBagId = item.id
-                                    selectedSlot = null
-                                    dragSource = DragSource.FromBag(item)
-                                    dragPosRoot = itemOriginState.value + localOffset
-                                },
-                                onDragDelta = { delta -> dragPosRoot += delta },
-                                onDragEnd = {
-                                    val src = dragSource
-                                    if (src is DragSource.FromBag) {
-                                        val target = slotBounds[src.item.slot]
-                                        if (target != null && target.contains(dragPosRoot)) {
-                                            latestOnEquip(src.item.id)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                BagItemCard(
+                                    item = item,
+                                    selected = isSel,
+                                    isDragging = (dragSource as? DragSource.FromBag)?.item?.id == item.id,
+                                    onPositioned = { itemOriginState.value = it.boundsInRoot().topLeft },
+                                    onClick = {
+                                        selectedBagId = if (selectedBagId == item.id && selectedSlot == null) null else item.id
+                                        selectedSlot = null
+                                    },
+                                    onDragStart = { localOffset ->
+                                        selectedBagId = item.id
+                                        selectedSlot = null
+                                        dragSource = DragSource.FromBag(item)
+                                        dragPosRoot = itemOriginState.value + localOffset
+                                    },
+                                    onDragDelta = { delta -> dragPosRoot += delta },
+                                    onDragEnd = {
+                                        val src = dragSource
+                                        if (src is DragSource.FromBag) {
+                                            val target = slotBounds[src.item.slot]
+                                            if (target != null && target.contains(dragPosRoot)) {
+                                                latestOnEquip(src.item.id)
+                                            }
                                         }
+                                        dragSource = null
+                                    },
+                                    onDragCancel = { dragSource = null }
+                                )
+                                if (isSel) {
+                                    val equipped = when (item.slot) {
+                                        EquipSlot.WEAPON -> state.weapon
+                                        EquipSlot.OFFHAND -> state.offhand
+                                        EquipSlot.ARMOR -> state.armor
+                                        EquipSlot.HELM -> state.helm
                                     }
-                                    dragSource = null
-                                },
-                                onDragCancel = { dragSource = null }
-                            )
+                                    SelectedItemPanel(
+                                        item = item,
+                                        equipped = equipped,
+                                        isCurrentlyEquipped = false,
+                                        runGold = state.runGold,
+                                        runIron = state.runIron,
+                                        onEquip = { onEquip(item.id) },
+                                        onUnequip = {},
+                                        onRepair = { onRepair(item.id) },
+                                        onSalvage = { onSalvage(item.id) }
+                                    )
+                                }
+                            }
                         }
-                    }
-
-                    // Selected BAG item comparison & actions
-                    if (selectedSlot == null && selectedBagItem != null) {
-                        val equipped = when (selectedBagItem.slot) {
-                            EquipSlot.WEAPON -> state.weapon
-                            EquipSlot.OFFHAND -> state.offhand
-                            EquipSlot.ARMOR -> state.armor
-                            EquipSlot.HELM -> state.helm
-                        }
-                        SelectedItemPanel(
-                            item = selectedBagItem,
-                            equipped = equipped,
-                            isCurrentlyEquipped = false,
-                            runGold = state.runGold,
-                            runIron = state.runIron,
-                            onEquip = { onEquip(selectedBagItem.id) },
-                            onUnequip = {},
-                            onRepair = { onRepair(selectedBagItem.id) },
-                            onSalvage = { onSalvage(selectedBagItem.id) }
-                        )
                     }
                 }
 

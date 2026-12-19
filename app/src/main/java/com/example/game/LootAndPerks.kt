@@ -76,46 +76,32 @@ object LootAndPerks {
         )
     }
 
-    /**
-     * Provides one starter piece of each armor class (Light, Medium, Heavy) plus a matching helm
-     * in the run bag so the player can test all classes, sets, visuals, and drag-and-drop immediately.
-     */
-    fun starterBagArmorSamples(origin: HeroOrigin): List<GearItem> {
-        val light = createSetItem(
-            set = ArmorSetId.SCOUT_LEATHER,
-            slot = EquipSlot.ARMOR,
-            floor = 1,
-            rarity = ItemRarity.WORN,
-            idOverride = "starter_light_armor"
-        )
-        val medium = createSetItem(
-            set = ArmorSetId.GARRISON_MAIL,
-            slot = EquipSlot.ARMOR,
-            floor = 1,
-            rarity = ItemRarity.WORN,
-            idOverride = "starter_medium_armor"
-        )
-        val heavy = createSetItem(
-            set = ArmorSetId.IRON_VOW_PLATE,
-            slot = EquipSlot.ARMOR,
-            floor = 1,
-            rarity = ItemRarity.WORN,
-            idOverride = "starter_heavy_armor"
-        )
-        val helmSet = when (origin) {
-            HeroOrigin.RANGER -> ArmorSetId.SCOUT_LEATHER
-            HeroOrigin.EXECUTIONER -> ArmorSetId.EXECUTIONER_PLATE
-            HeroOrigin.MAN_AT_ARMS -> ArmorSetId.GARRISON_MAIL
-        }
-        val helm = createSetItem(
-            set = helmSet,
-            slot = EquipSlot.HELM,
-            floor = 1,
-            rarity = ItemRarity.WORN,
-            idOverride = "starter_helm"
-        )
-        return listOf(light, medium, heavy, helm)
+    fun startingArmorSet(origin: HeroOrigin): ArmorSetId = when (origin) {
+        HeroOrigin.MAN_AT_ARMS -> ArmorSetId.GARRISON_MAIL      // Type 1: Medium armor
+        HeroOrigin.EXECUTIONER -> ArmorSetId.EXECUTIONER_PLATE  // Type 2: Heavy armor
+        HeroOrigin.RANGER -> ArmorSetId.SCOUT_LEATHER           // Type 3: Light armor
     }
+
+    fun startingArmor(origin: HeroOrigin): GearItem = createSetItem(
+        set = startingArmorSet(origin),
+        slot = EquipSlot.ARMOR,
+        floor = 1,
+        rarity = ItemRarity.WORN,
+        idOverride = "start_arm_${origin.name}"
+    )
+
+    fun startingHelm(origin: HeroOrigin): GearItem = createSetItem(
+        set = startingArmorSet(origin),
+        slot = EquipSlot.HELM,
+        floor = 1,
+        rarity = ItemRarity.WORN,
+        idOverride = "start_hlm_${origin.name}"
+    )
+
+    /**
+     * Legacy helper retained for compatibility; new runs now equip origin armor directly with an empty bag.
+     */
+    fun starterBagArmorSamples(origin: HeroOrigin): List<GearItem> = emptyList()
 
     fun weaponWeightAndDur(kind: WeaponKind, rarity: ItemRarity): Pair<Float, Int> {
         val baseW = when (kind) {

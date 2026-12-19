@@ -89,9 +89,16 @@ class ObstacleSim(
     val halfW: Float,
     val halfD: Float,
     val height: Float,
-    val rotY: Float = 0f
+    val rotY: Float = 0f,
+    var storedWeapon: GearItem? = null,
+    val isDestructible: Boolean = (kind == ObstacleKind.SHELF || kind == ObstacleKind.CABINET || kind == ObstacleKind.TABLE),
+    var hp: Float = if (kind == ObstacleKind.SHELF || kind == ObstacleKind.CABINET || kind == ObstacleKind.TABLE) 20f else 9999f,
+    var alive: Boolean = true,
+    var breakAnim: Float = 0f, // 0 = intact, counts 0 -> 1 while collapsing/shattering
+    var hitShake: Float = 0f
 ) {
     fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
+        if (!alive) return false
         val closestX = cx.coerceIn(x - halfW, x + halfW)
         val closestZ = cz.coerceIn(z - halfD, z + halfD)
         val dx = cx - closestX
@@ -100,6 +107,7 @@ class ObstacleSim(
     }
 
     fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
+        if (!alive) return false
         return kotlin.math.abs(cx - x) < halfW + r && kotlin.math.abs(cz - z) < halfD + r
     }
 }
@@ -160,7 +168,12 @@ class EnemySim(
     var telegraphIsCircle: Boolean = false,
     var telegraphIsCone: Boolean = false,
     var telegraphIsOverhead: Boolean = false,
-    var attackShape: EnemyAttackShape = EnemyAttackShape.CONE
+    var attackShape: EnemyAttackShape = EnemyAttackShape.CONE,
+    var pathTiles: List<Pair<Int, Int>> = emptyList(),
+    var pathIndex: Int = 0,
+    var pathTimer: Float = 0f,
+    var pathGoalTx: Int = -1,
+    var pathGoalTz: Int = -1
 )
 
 enum class LootKind {

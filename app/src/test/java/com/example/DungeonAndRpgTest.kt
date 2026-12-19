@@ -362,14 +362,16 @@ class DungeonAndRpgTest {
         assertTrue(brokenHeavyStats.armor < heavyStats.armor)
         assertTrue(brokenHeavyStats.maxHp < heavyStats.maxHp)
 
-        // Simulation unequip returns armor to bag & updates state
+        // Simulation starts with class-matched armor & helm equipped and an empty bag
         val sim = DungeonSimulation(InputState())
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
-        assertTrue(sim.getInventoryState().bag.size >= 4) // starter samples present
-        sim.equipItem("starter_heavy_armor")
-        assertEquals(com.example.model.ArmorClass.HEAVY, sim.stats.dominantArmorClass)
+        assertTrue(sim.getInventoryState().bag.isEmpty())
+        assertEquals(com.example.model.ArmorClass.MEDIUM, sim.stats.dominantArmorClass)
         sim.unequipSlot(com.example.model.EquipSlot.ARMOR)
         assertEquals(null, sim.equippedArmor)
+        assertEquals(1, sim.getInventoryState().bag.size)
+        sim.unequipSlot(com.example.model.EquipSlot.HELM)
+        assertEquals(null, sim.equippedHelm)
         assertEquals(null, sim.stats.dominantArmorClass)
     }
 
@@ -1115,5 +1117,174 @@ class DungeonAndRpgTest {
         sim.step(0.02f)
         assertTrue("Expected PICKUP_IRON on ore pickup, got $events", AudioEvent.PICKUP_IRON in events)
         assertTrue("Expected PICKUP_SUPPLY on bandage/flask pickup, got $events", AudioEvent.PICKUP_SUPPLY in events)
+    }
+
+    @Test
+    fun startingArmorMatchesMenuOrderAndBagStartsEmpty() {
+        val sim = DungeonSimulation(InputState())
+        val expected = listOf(
+            HeroOrigin.MAN_AT_ARMS to com.example.model.ArmorClass.MEDIUM,
+            HeroOrigin.EXECUTIONER to com.example.model.ArmorClass.HEAVY,
+            HeroOrigin.RANGER to com.example.model.ArmorClass.LIGHT
+        )
+        for ((origin, expectedClass) in expected) {
+            sim.startNewRun(origin, emptyMap())
+            assertEquals("Wrong armor class for $origin", expectedClass, sim.equippedArmor?.armorClass)
+            assertEquals("Wrong helm class for $origin", expectedClass, sim.equippedHelm?.armorClass)
+            assertEquals("Wrong dominant class for $origin", expectedClass, sim.stats.dominantArmorClass)
+            assertTrue("Expected empty bag on run start for $origin", sim.getInventoryState().bag.isEmpty())
+        }
+    }
+
+    @Test
+    fun weaponRacksSpawnWeaponsAndAllowPickup() {
+        var foundRackWeapon = false
+        for (seed in 1L..20L) {
+            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
+            val racks = floor.obstacles.filter { it.kind == com.example.game.ObstacleKind.WEAPON_RACK }
+            if (racks.any { it.storedWeapon != null }) {
+                foundRackWeapon = true
+                assertTrue(
+                    "Stored rack item must be a weapon",
+                    racks.mapNotNull { it.storedWeapon }.all { it.slot == com.example.model.EquipSlot.WEAPON }
+                )
+            }
+        }
+        assertTrue("Expected weapon racks to occasionally spawn weapons across seeds 1..20", foundRackWeapon)
+
+        // Verify triggerInteract picks up storedWeapon into empty bag
+        val sim = DungeonSimulation(InputState())
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val sampleWeapon = LootAndPerks.generateLoot(1, 0f, kotlin.random.Random(7), forcedSlot = com.example.model.EquipSlot.WEAPON)
+        val rack = com.example.game.ObstacleSim(
+            id = 888, kind = com.example.game.ObstacleKind.WEAPON_RACK,
+            x = sim.hero.x, z = sim.hero.z + 1.0f,
+            halfW = 0.66f, halfD = 0.26f, height = 1.32f,
+            storedWeapon = sampleWeapon
+        )
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        val base = floorField.get(sim) as com.example.game.DungeonFloor
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                base.floorNumber, base.biome, base.width, base.height,
+                base.tiles, base.explored, base.rooms,
+                base.spawnX, base.spawnZ, base.stairsX, base.stairsZ,
+                base.isBossFloor, base.braziers, base.anvil,
+                base.props, base.enemies, base.generationId,
+                obstacles = listOf(rack)
+            )
+        )
+        val prompt = sim.buildHudSnapshot { _, _, _ -> 0f to 0f }.interactPrompt
+        assertTrue("Expected TakeRackWeapon prompt, got $prompt", prompt is com.example.model.InteractPrompt.TakeRackWeapon)
+        sim.triggerInteract()
+        assertEquals(null, rack.storedWeapon)
+        assertEquals(1, sim.getInventoryState().bag.size)
+        assertEquals(sampleWeapon.id, sim.getInventoryState().bag.first().id)
+    }
+
+    @Test
+    fun propsCollideAndDestructibleFurnitureBreaksSilentlyAt20Hp() {
+        val input = InputState()
+        val sim = DungeonSimulation(input)
+        val events = captureAudio(sim)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+
+        val w = 14; val h = 14
+        val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
+        for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
+        for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
+        val crate = com.example.game.PropSim(9001, com.example.game.PropKind.CRATE, 7.0f, 8.0f, true)
+        val table = com.example.game.ObstacleSim(9002, com.example.game.ObstacleKind.TABLE, 9.0f, 7.0f, 0.72f, 0.38f, 0.66f)
+        assertTrue(table.isDestructible)
+        assertEquals(20f, table.hp, 0.001f)
+
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CASEMATE, w, h,
+                tiles, ByteArray(w * h) { 1 },
+                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
+                7.0f, 7.0f, 11.0f, 11.0f,
+                false, emptyList(), null, mutableListOf(crate), mutableListOf(), 777L,
+                obstacles = listOf(table)
+            )
+        )
+        sim.hero.x = 7.0f; sim.hero.z = 7.0f
+        assertTrue("Alive crate must block standing", !sim.canStand(7.0f, 8.0f, 0.30f))
+        input.setMove(0f, 1f)
+        repeat(25) { sim.step(0.02f) }
+        input.setMove(0f, 0f)
+        assertTrue("Hero must be blocked by crate (z=${sim.hero.z})", sim.hero.z < 7.60f)
+
+        // Two 10-damage projectiles destroy the 20 HP wooden table with ZERO floating damage numbers
+        sim.worldTexts.clear()
+        events.clear()
+        sim.projectiles.add(com.example.game.ProjectileSim(701, true, 9.0f, 6.2f, 0f, 10f, 10))
+        repeat(8) { sim.step(0.02f) }
+        assertTrue(table.alive)
+        assertEquals(10f, table.hp, 0.001f)
+        assertTrue("No floating damage text allowed on furniture", sim.worldTexts.isEmpty())
+
+        sim.projectiles.add(com.example.game.ProjectileSim(702, true, 9.0f, 6.2f, 0f, 10f, 10))
+        repeat(10) { sim.step(0.02f) }
+        assertTrue("Table should shatter at 0 HP", !table.alive)
+        assertTrue("Break animation must advance", table.breakAnim > 0f)
+        assertTrue("Expected CRATE_BREAK on shatter, got $events", AudioEvent.CRATE_BREAK in events)
+        assertTrue("Broken table must stop blocking", sim.canStand(9.0f, 7.0f, 0.30f))
+        assertTrue("No floating damage text allowed on furniture break", sim.worldTexts.isEmpty())
+    }
+
+    @Test
+    fun spawnZoneRemainsSafeOutsideEnemyAggro() {
+        for (seed in 1L..12L) {
+            val floor = DungeonGenerator.generate(floorNumber = 1, seed = seed)
+            val startRoom = floor.rooms.first { it.role == com.example.game.RoomRole.START }
+            for (e in floor.enemies) {
+                val inStart = e.x >= startRoom.x && e.x <= startRoom.x + startRoom.w &&
+                    e.z >= startRoom.z && e.z <= startRoom.z + startRoom.h
+                assertTrue("Enemy spawned inside START room (seed=$seed)", !inStart)
+                val dist = kotlin.math.hypot(e.x - floor.spawnX, e.z - floor.spawnZ)
+                assertTrue("Enemy too close to spawn (seed=$seed, dist=$dist)", dist >= 11.5f)
+            }
+        }
+    }
+
+    @Test
+    fun enemyPathfindsAroundWallObstacle() {
+        val input = InputState()
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+
+        val w = 14; val h = 14
+        val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
+        for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
+        for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
+        // Build a wall divider between enemy (6.5, 4.5) and hero (6.5, 8.5), with doorway gap at x=9..11
+        for (x in 3..8) tiles[6 * w + x] = com.example.game.TILE_WALL
+
+        val enemy = DungeonGenerator.spawnEnemy(9901, com.example.model.EnemyKind.LOOTER, 6.5f, 4.5f, 1, kotlin.random.Random(1)).apply {
+            aggroed = true
+            state = com.example.game.EnemyAiState.CHASE
+        }
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CASEMATE, w, h,
+                tiles, ByteArray(w * h) { 1 },
+                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.COMBAT)),
+                6.5f, 8.5f, 11.5f, 11.5f,
+                false, emptyList(), null, mutableListOf(), mutableListOf(enemy), 999L
+            )
+        )
+        sim.hero.x = 6.5f; sim.hero.z = 8.5f
+        sim.hero.invulnTimer = 999f
+
+        val startDist = kotlin.math.hypot(enemy.x - sim.hero.x, enemy.z - sim.hero.z)
+        repeat(220) { sim.step(0.025f) }
+        val endDist = kotlin.math.hypot(enemy.x - sim.hero.x, enemy.z - sim.hero.z)
+        assertTrue("Enemy should route around wall toward hero (x=${enemy.x}, z=${enemy.z}, start=$startDist, end=$endDist)", endDist < startDist - 1.0f || enemy.x > 8.2f)
     }
 }
