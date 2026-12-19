@@ -50,14 +50,25 @@ jobs:
           gradle-version: wrapper
 
       - name: Prepare debug keystore
+        id: sign
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Using persistent signing keystore from GitHub secret DEBUG_KEYSTORE_BASE64."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+          elif [ -s debug.keystore.base64 ]; then
+            echo "Using persistent signing keystore from repository file debug.keystore.base64."
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           else
-            keytool -genkeypair -v -keystore debug.keystore -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::Missing persistent signing keystore. Add GitHub Actions secret DEBUG_KEYSTORE_BASE64 (copy contents of debug.keystore.base64 from AI Studio) or add debug.keystore.base64 to the repository root. Refusing to generate a random key because it causes Android package-conflict errors on every update."
+            exit 1
           fi
+          SHA256="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey \
+            | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-F:]+).*$/\1/p' | head -n 1)"
+          test -n "$SHA256"
+          echo "Signing certificate SHA-256: ${SHA256}"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve release version
         id: ver
@@ -105,6 +116,7 @@ jobs:
           ROLLBACK_TAG: ${{ steps.ver.outputs.rollback_tag }}
           MAJOR: ${{ steps.ver.outputs.major }}
           MINOR: ${{ steps.ver.outputs.minor }}
+          SIGN_SHA256: ${{ steps.sign.outputs.sha256 }}
         run: |
           if [ -z "$ROLLBACK_TAG" ]; then
             echo "No rollback tag configured; skipping."
@@ -133,7 +145,7 @@ jobs:
           gh release create "$ROLLBACK_TAG" "$RB_APK" \
             --target "$GITHUB_SHA" \
             --title "Точка отката ${ROLLBACK_TAG} (до линии ${MAJOR}.${MINOR}.x)" \
-            --notes "Контрольная версия для отката перед переходом на линейку ${MAJOR}.${MINOR}.x. Ветка: ${GITHUB_REF_NAME}, коммит: ${GITHUB_SHA::7}, сборка #${GITHUB_RUN_NUMBER}. Создаётся один раз и не перезаписывается." \
+            --notes "Контрольная версия для отката перед переходом на линейку ${MAJOR}.${MINOR}.x. Ветка: ${GITHUB_REF_NAME}, коммит: ${GITHUB_SHA::7}, сборка #${GITHUB_RUN_NUMBER}. Подпись SHA-256: ${SIGN_SHA256}. Создаётся один раз и не перезаписывается." \
             --latest=false
 
       - name: Build Debug APK
@@ -167,6 +179,7 @@ jobs:
           TAG: ${{ steps.ver.outputs.tag }}
           STAGE: ${{ steps.ver.outputs.stage }}
           ROLLBACK_TAG: ${{ steps.ver.outputs.rollback_tag }}
+          SIGN_SHA256: ${{ steps.sign.outputs.sha256 }}
         run: |
           APK_OUT="${RUNNER_TEMP}/IronVow-${TAG}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
@@ -180,7 +193,7 @@ jobs:
           else
             TITLE="Сборка ${VERSION}"
           fi
-          NOTES="Автосборка #${GITHUB_RUN_NUMBER} из ветки ${GITHUB_REF_NAME}, коммит ${GITHUB_SHA::7}."
+          NOTES="Автосборка #${GITHUB_RUN_NUMBER} из ветки ${GITHUB_REF_NAME}, коммит ${GITHUB_SHA::7}. Подпись SHA-256: ${SIGN_SHA256}."
           if [ -n "$ROLLBACK_TAG" ]; then
             NOTES="${NOTES} Точка отката предыдущей линейки: ${ROLLBACK_TAG}."
           fi
