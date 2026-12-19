@@ -1563,4 +1563,139 @@ class DungeonAndRpgTest {
             assertTrue("$kind must not be active during recovery", !recPose.swingActive)
         }
     }
+
+    @Test
+    fun garrisonStartingMediumArmorMeshesAndSelectionValid() {
+        val startArmor = LootAndPerks.startingArmor(HeroOrigin.MAN_AT_ARMS)
+        val startHelm = LootAndPerks.startingHelm(HeroOrigin.MAN_AT_ARMS)
+        assertEquals(com.example.model.ArmorSetId.GARRISON_MAIL, startArmor.armorSet)
+        assertEquals(com.example.model.ArmorSetId.GARRISON_MAIL, startHelm.armorSet)
+        assertTrue(com.example.gl.HeroRenderer.usesGarrisonBrigandine(startArmor))
+        assertTrue(com.example.gl.HeroRenderer.usesGarrisonBrigandine(startHelm))
+        assertTrue(com.example.gl.HeroRenderer.usesGarrisonBrigandine(startArmor.copy(armorSet = null)))
+
+        assertTrue(!com.example.gl.HeroRenderer.usesGarrisonBrigandine(null))
+        assertTrue(
+            !com.example.gl.HeroRenderer.usesGarrisonBrigandine(
+                LootAndPerks.createSetItem(
+                    com.example.model.ArmorSetId.MERCENARY_SCALE,
+                    com.example.model.EquipSlot.ARMOR
+                )
+            )
+        )
+        assertTrue(!com.example.gl.HeroRenderer.usesGarrisonBrigandine(LootAndPerks.startingArmor(HeroOrigin.EXECUTIONER)))
+        assertTrue(!com.example.gl.HeroRenderer.usesGarrisonBrigandine(LootAndPerks.startingArmor(HeroOrigin.RANGER)))
+        assertTrue(!com.example.gl.HeroRenderer.usesGarrisonBrigandine(LootAndPerks.startingHelm(HeroOrigin.EXECUTIONER)))
+
+        val expectedNames = setOf(
+            "helmSallet", "neckCollar", "brigandineTorso", "brigandineFauld", "gambesonHipTab",
+            "waistBelt", "beltStraps", "chainmailSkirt", "pauldronLeft", "pauldronRight",
+            "gambesonSleeveCap", "couterLeft", "couterRight", "gauntlet", "cuisse",
+            "poleynLeft", "poleynRight", "greave", "sabaton"
+        )
+        val raw = com.example.gl.GarrisonArmorMeshSet.buildRawMeshData()
+        assertEquals(expectedNames, raw.keys)
+
+        fun avgNormalAtExtreme(verts: FloatArray, axis: Int, maxSide: Boolean, eps: Float = 0.002f): Float {
+            var extreme = if (maxSide) Float.NEGATIVE_INFINITY else Float.POSITIVE_INFINITY
+            var i = 0
+            while (i < verts.size) {
+                val v = verts[i + axis]
+                if (if (maxSide) v > extreme else v < extreme) extreme = v
+                i += 8
+            }
+            var sum = 0f
+            var count = 0
+            i = 0
+            while (i < verts.size) {
+                val v = verts[i + axis]
+                if (kotlin.math.abs(v - extreme) <= eps) {
+                    sum += verts[i + 3 + axis]
+                    count++
+                }
+                i += 8
+            }
+            assertTrue("Expected vertices near extreme $extreme on axis $axis", count > 0)
+            return sum / count
+        }
+
+        for ((name, verts) in raw) {
+            assertTrue("$name must be non-empty", verts.isNotEmpty())
+            assertEquals("$name must contain complete triangles (8 floats * 3 verts)", 0, verts.size % 24)
+            var i = 0
+            while (i < verts.size) {
+                for (k in 0 until 8) {
+                    assertTrue("$name[$i+$k] must be finite", verts[i + k].isFinite())
+                }
+                val nx = verts[i + 3]
+                val ny = verts[i + 4]
+                val nz = verts[i + 5]
+                val len = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+                assertTrue("$name normal at $i not unit length: $len", kotlin.math.abs(len - 1f) < 0.02f)
+                i += 8
+            }
+        }
+
+        // Sabaton grounded cleanly at SABATON_SOLE_Y with outward normals
+        val sabaton = raw.getValue("sabaton")
+        var sabMinY = Float.POSITIVE_INFINITY
+        for (i in sabaton.indices step 8) {
+            if (sabaton[i + 1] < sabMinY) sabMinY = sabaton[i + 1]
+        }
+        assertTrue(
+            "sabaton minY=$sabMinY expected ${com.example.gl.GarrisonArmorMeshSet.SABATON_SOLE_Y}",
+            kotlin.math.abs(sabMinY - com.example.gl.GarrisonArmorMeshSet.SABATON_SOLE_Y) < 0.002f
+        )
+        var instepSumNy = 0f
+        var instepCount = 0
+        for (i in sabaton.indices step 8) {
+            if (sabaton[i + 2] > 0.08f && sabaton[i + 1] > com.example.gl.GarrisonArmorMeshSet.SABATON_SOLE_Y + 0.03f) {
+                instepSumNy += sabaton[i + 4]
+                instepCount++
+            }
+        }
+        assertTrue("Expected sabaton instep vertices", instepCount > 0)
+        assertTrue("sabaton instep normal must point up, got ${instepSumNy / instepCount}", instepSumNy / instepCount > 0f)
+        val sabSoleNy = avgNormalAtExtreme(sabaton, axis = 1, maxSide = false)
+        assertTrue("sabaton sole normal must point down, got $sabSoleNy", sabSoleNy < 0f)
+        val sabToeNz = avgNormalAtExtreme(sabaton, axis = 2, maxSide = true)
+        assertTrue("sabaton toe normal must point forward, got $sabToeNz", sabToeNz > 0f)
+
+        // Sallet outward front/rear normals and lower rear lobster-tail than front visor rim
+        val sallet = raw.getValue("helmSallet")
+        val salFrontNz = avgNormalAtExtreme(sallet, axis = 2, maxSide = true)
+        val salRearNz = avgNormalAtExtreme(sallet, axis = 2, maxSide = false)
+        assertTrue("helmSallet front normal must point +Z, got $salFrontNz", salFrontNz > 0f)
+        assertTrue("helmSallet rear normal must point -Z, got $salRearNz", salRearNz < 0f)
+        var frontMinY = Float.POSITIVE_INFINITY
+        var rearMinY = Float.POSITIVE_INFINITY
+        for (i in sallet.indices step 8) {
+            val y = sallet[i + 1]
+            val z = sallet[i + 2]
+            if (z > 0.08f && y < frontMinY) frontMinY = y
+            if (z < -0.10f && y < rearMinY) rearMinY = y
+        }
+        assertTrue("helmSallet rear tail ($rearMinY) should drop below front rim ($frontMinY)", rearMinY < frontMinY)
+
+        // Core closed/tubular armor pieces face outward along Z
+        for (name in listOf("brigandineTorso", "cuisse", "greave")) {
+            val v = raw.getValue(name)
+            val fNz = avgNormalAtExtreme(v, axis = 2, maxSide = true)
+            val rNz = avgNormalAtExtreme(v, axis = 2, maxSide = false)
+            assertTrue("$name front normal must point +Z, got $fNz", fNz > 0f)
+            assertTrue("$name rear normal must point -Z, got $rNz", rNz < 0f)
+        }
+
+        // Mirrored left (-X) and right (+X) plate pairs have outward normals
+        for ((left, right) in listOf(
+            "pauldronLeft" to "pauldronRight",
+            "couterLeft" to "couterRight",
+            "poleynLeft" to "poleynRight"
+        )) {
+            val lNx = avgNormalAtExtreme(raw.getValue(left), axis = 0, maxSide = false)
+            val rNx = avgNormalAtExtreme(raw.getValue(right), axis = 0, maxSide = true)
+            assertTrue("$left outer normal should point -X, got $lNx", lNx < 0f)
+            assertTrue("$right outer normal should point +X, got $rNx", rNx > 0f)
+        }
+    }
 }

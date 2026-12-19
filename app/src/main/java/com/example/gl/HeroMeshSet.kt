@@ -73,7 +73,8 @@ class HeroMeshSet(
     val saberBlade: GlMesh,
     val halberdHead: GlMesh,
     val cylinder: GlMesh,
-    val cube: GlMesh
+    val cube: GlMesh,
+    val garrison: GarrisonArmorMeshSet
 ) {
     fun dispose() {
         pelvis.dispose(); underwear.dispose(); underwearLeg.dispose()
@@ -89,6 +90,7 @@ class HeroMeshSet(
         swordBlade.dispose(); axeBlade.dispose(); maceHead.dispose()
         saberBlade.dispose(); halberdHead.dispose()
         cylinder.dispose(); cube.dispose()
+        garrison.dispose()
     }
 
     private class Ring(
@@ -160,7 +162,8 @@ class HeroMeshSet(
                 saberBlade = buildSaberBlade(),
                 halberdHead = buildHalberdHead(),
                 cylinder = MeshBuilder.buildCylinder(24),
-                cube = MeshBuilder.buildUnitCube()
+                cube = MeshBuilder.buildUnitCube(),
+                garrison = GarrisonArmorMeshSet.build()
             )
         }
 

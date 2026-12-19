@@ -443,6 +443,85 @@ private fun DrawScope.drawShieldIcon(set: ArmorSetId, trim: Color, wear: Float) 
 private fun DrawScope.drawArmorIcon(set: ArmorSetId, armorClass: ArmorClass, trim: Color, wear: Float) {
     val w = size.width
     val h = size.height
+    val outline = Color(0xFF141110)
+
+    if (set == ArmorSetId.GARRISON_MAIL) {
+        val steelLight = Color(0xFFA8A49E).scaleRgb(wear)
+        val steelDark = Color(0xFF564B42).scaleRgb(wear)
+        val rust = Color(0xFF7D5030).scaleRgb(wear)
+        val brigTop = Color(0xFF5C4739).scaleRgb(wear)
+        val brigBot = Color(0xFF33261E).scaleRgb(wear)
+        val mail = Color(0xFF5A5248).scaleRgb(wear)
+        val gambeson = Color(0xFFC2B296).scaleRgb(wear)
+        val belt = Color(0xFF543522).scaleRgb(wear)
+        val brass = Color(0xFFD4AC62)
+
+        // Rusted chainmail skirt hem
+        val skirt = Path().apply {
+            moveTo(w * 0.27f, h * 0.68f)
+            lineTo(w * 0.73f, h * 0.68f)
+            lineTo(w * 0.77f, h * 0.88f)
+            lineTo(w * 0.23f, h * 0.88f)
+            close()
+        }
+        drawPath(skirt, Brush.verticalGradient(listOf(mail.scaleRgb(1.1f), mail.scaleRgb(0.68f)), h * 0.68f, h * 0.88f))
+        for (row in 0..3) {
+            val ry = h * (0.72f + row * 0.042f)
+            drawLine(Color(0xFF2B2621), Offset(w * 0.26f, ry), Offset(w * 0.74f, ry), w * 0.014f)
+        }
+        // Asymmetric peeking beige gambeson tab on viewer's right hip
+        drawRect(gambeson, Offset(w * 0.52f, h * 0.68f), Size(w * 0.18f, h * 0.08f))
+
+        // High padded oatmeal-beige quilted gambeson collar
+        drawRoundRect(gambeson, Offset(w * 0.39f, h * 0.10f), Size(w * 0.22f, h * 0.14f), CornerRadius(w * 0.04f))
+        drawLine(Color(0xFF8C7D66), Offset(w * 0.40f, h * 0.17f), Offset(w * 0.60f, h * 0.17f), w * 0.018f)
+
+        // Fitted dark leather brigandine torso & tattered fauld
+        val torso = Path().apply {
+            moveTo(w * 0.30f, h * 0.18f)
+            lineTo(w * 0.40f, h * 0.22f)
+            lineTo(w * 0.60f, h * 0.22f)
+            lineTo(w * 0.70f, h * 0.18f)
+            lineTo(w * 0.78f, h * 0.32f)
+            lineTo(w * 0.70f, h * 0.50f)
+            lineTo(w * 0.72f, h * 0.69f)
+            lineTo(w * 0.58f, h * 0.72f)
+            lineTo(w * 0.50f, h * 0.67f)
+            lineTo(w * 0.42f, h * 0.72f)
+            lineTo(w * 0.28f, h * 0.69f)
+            lineTo(w * 0.30f, h * 0.50f)
+            lineTo(w * 0.22f, h * 0.32f)
+            close()
+        }
+        drawPath(torso, Brush.verticalGradient(listOf(brigTop, brigBot), h * 0.18f, h * 0.72f))
+
+        // Vertical plate seams & dense rows of small brass rivets
+        for (fx in floatArrayOf(0.39f, 0.50f, 0.61f)) {
+            drawLine(Color(0xFF201813), Offset(w * fx, h * 0.23f), Offset(w * fx, h * 0.68f), w * 0.016f)
+        }
+        for (ry in floatArrayOf(0.28f, 0.37f, 0.46f, 0.54f, 0.65f)) {
+            for (rx in floatArrayOf(0.34f, 0.43f, 0.57f, 0.66f)) {
+                drawCircle(brass, w * 0.016f, Offset(w * rx, h * ry))
+            }
+        }
+        // Small jagged front battle tear peeking pale gambeson
+        drawOval(gambeson, Offset(w * 0.52f, h * 0.50f), Size(w * 0.055f, h * 0.06f))
+
+        // Worn brown leather waist belt, brass buckle & dangling front strap
+        drawRect(belt, Offset(w * 0.29f, h * 0.57f), Size(w * 0.42f, h * 0.065f))
+        drawRect(belt.scaleRgb(1.1f), Offset(w * 0.46f, h * 0.61f), Size(w * 0.055f, h * 0.13f))
+        drawRoundRect(brass, Offset(w * 0.47f, h * 0.56f), Size(w * 0.085f, h * 0.08f), CornerRadius(1.5f))
+
+        // Compact multi-lame rusted steel pauldrons
+        for (cx in floatArrayOf(0.21f, 0.79f)) {
+            val pGrad = Brush.radialGradient(listOf(steelLight, rust, steelDark), Offset(w * cx, h * 0.26f), w * 0.16f)
+            drawOval(pGrad, Offset(w * (cx - 0.13f), h * 0.19f), Size(w * 0.26f, h * 0.22f))
+            drawLine(outline, Offset(w * (cx - 0.11f), h * 0.31f), Offset(w * (cx + 0.11f), h * 0.31f), w * 0.018f)
+            drawOval(trim.copy(alpha = 0.75f), Offset(w * (cx - 0.13f), h * 0.19f), Size(w * 0.26f, h * 0.22f), style = Stroke(w * 0.025f))
+        }
+        drawPath(torso, outline, style = Stroke(w * 0.024f, join = StrokeJoin.Round))
+        return
+    }
     val bodyColor = when (set) {
         ArmorSetId.SCOUT_LEATHER -> Color(0xFF3E593B)
         ArmorSetId.REAVER_GAMBESON -> Color(0xFF744830)
@@ -520,6 +599,38 @@ private fun DrawScope.drawHelmIcon(set: ArmorSetId, armorClass: ArmorClass, trim
             drawPath(hood, trim.copy(alpha = 0.7f), style = Stroke(w * 0.04f, join = StrokeJoin.Round))
         }
         ArmorClass.MEDIUM -> {
+            if (set == ArmorSetId.GARRISON_MAIL) {
+                val steelHi = Color(0xFFB4B0AA).scaleRgb(wear)
+                val steelMid = Color(0xFF7B736B).scaleRgb(wear)
+                val rustDark = Color(0xFF4F3B2C).scaleRgb(wear)
+                // Gothic visored sallet silhouette (domed skull + flared sweeping tail/brim)
+                val sallet = Path().apply {
+                    moveTo(w * 0.12f, h * 0.68f)
+                    quadraticTo(w * 0.22f, h * 0.56f, w * 0.26f, h * 0.40f)
+                    quadraticTo(w * 0.28f, h * 0.16f, w * 0.50f, h * 0.14f)
+                    quadraticTo(w * 0.70f, h * 0.16f, w * 0.72f, h * 0.38f)
+                    lineTo(w * 0.86f, h * 0.62f)
+                    quadraticTo(w * 0.62f, h * 0.60f, w * 0.36f, h * 0.66f)
+                    close()
+                }
+                drawPath(sallet, Brush.linearGradient(listOf(steelHi, steelMid, rustDark), Offset(w * 0.30f, h * 0.16f), Offset(w * 0.78f, h * 0.70f)))
+                // Dark underside shadow cavity
+                drawOval(Color(0xFF14110F), Offset(w * 0.24f, h * 0.62f), Size(w * 0.52f, h * 0.12f))
+                // Recessed split horizontal ocular eye-slit + brow lip
+                drawRect(Color(0xFF100E0D), Offset(w * 0.42f, h * 0.41f), Size(w * 0.14f, h * 0.048f))
+                drawRect(Color(0xFF100E0D), Offset(w * 0.60f, h * 0.41f), Size(w * 0.14f, h * 0.048f))
+                drawLine(steelHi, Offset(w * 0.40f, h * 0.39f), Offset(w * 0.74f, h * 0.39f), w * 0.022f)
+                // Medial crest highlight
+                drawLine(steelHi.copy(alpha = 0.72f), Offset(w * 0.49f, h * 0.16f), Offset(w * 0.58f, h * 0.39f), w * 0.022f)
+                // Lower-visor breathing holes
+                for (pt in arrayOf(Offset(0.46f, 0.51f), Offset(0.52f, 0.52f), Offset(0.58f, 0.51f), Offset(0.49f, 0.56f), Offset(0.55f, 0.56f))) {
+                    drawCircle(Color(0xFF161311), w * 0.015f, Offset(w * pt.x, h * pt.y))
+                }
+                // Temple pivot rivet & crisp outline
+                drawCircle(trim, w * 0.026f, Offset(w * 0.34f, h * 0.44f))
+                drawPath(sallet, outline, style = Stroke(w * 0.028f, join = StrokeJoin.Round))
+                return
+            }
             val metal = if (set == ArmorSetId.MERCENARY_SCALE) Color(0xFFB59F72) else Color(0xFFA2ABB8)
             val dome = Path().apply {
                 moveTo(w * 0.22f, h * 0.56f)

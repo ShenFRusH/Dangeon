@@ -34,6 +34,10 @@ class HeroTextures {
     val hair: Int
     val bladeSteel: Int
     val shieldWood: Int
+    val brigandine: Int
+    val rustedSteel: Int
+    val salletSteel: Int
+    val rustedChainmail: Int
 
     init {
         val sz = 1024
@@ -49,12 +53,17 @@ class HeroTextures {
         hair = upload(createHair(sz), repeat = true)
         bladeSteel = upload(createBladeSteel(sz), repeat = true)
         shieldWood = upload(createShieldWood(sz), repeat = true)
+        brigandine = upload(GarrisonArmorTextures.createBrigandine(sz), repeat = true)
+        rustedSteel = upload(GarrisonArmorTextures.createRustedSteel(sz), repeat = true)
+        salletSteel = upload(GarrisonArmorTextures.createSalletSteel(sz), repeat = true)
+        rustedChainmail = upload(GarrisonArmorTextures.createRustedChainmail(sz), repeat = true)
     }
 
     fun dispose() {
         val ids = intArrayOf(
             plateSteel, chainmail, scaleMail, gambeson, leather, linen,
-            woolCloak, trousers, skin, hair, bladeSteel, shieldWood
+            woolCloak, trousers, skin, hair, bladeSteel, shieldWood,
+            brigandine, rustedSteel, salletSteel, rustedChainmail
         )
         GLES20.glDeleteTextures(ids.size, ids, 0)
     }

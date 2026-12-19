@@ -17,7 +17,8 @@ import kotlin.math.PI
  * Visually adapts every equipped slot:
  *  - No armor equipped: bare athletic strongman in homespun medieval linen underwear
  *  - LIGHT armor: quilted gambeson / leather jerkin & leather cowl
- *  - MEDIUM armor: riveted chainmail hauberk (or overlapping scale mail) & kettle helm
+ *  - MEDIUM armor: worn brass-riveted brigandine, chainmail skirt/sleeves, plate legs & sallet
+ *    (GARRISON_MAIL) or overlapping scale mail & kettle helm (MERCENARY_SCALE)
  *  - HEAVY armor: forged steel cuirass, pauldrons, greaves, cloak & barbute/greathelm
  *  - OFFHAND: 6 distinct thin curved shields on right arm (+X), slung while drinking
  *  - WEAPON: exact mesh on left arm (-X) + rarity trim + subtle tarnish when durability drops low
@@ -165,7 +166,39 @@ class HeroRenderer(
             ArmorSetId.MERCENARY_SCALE -> { gambR = 0.38f * armorWear; gambG = 0.32f * armorWear; gambB = 0.24f * armorWear }
             else -> { gambR = 0.32f * armorWear; gambG = 0.25f * armorWear; gambB = 0.20f * armorWear }
         }
+        val isGarrisonArmor = usesGarrisonBrigandine(armorItem)
         val medTex = if (armorSet == ArmorSetId.MERCENARY_SCALE) heroTex.scaleMail else heroTex.chainmail
+        val garSteelR: Float; val garSteelG: Float; val garSteelB: Float; val garSteelSpec: Float
+        val garBrigR: Float; val garBrigG: Float; val garBrigB: Float
+        val garMailR: Float; val garMailG: Float; val garMailB: Float
+        val garGambR = 0.78f * armorWear; val garGambG = 0.71f * armorWear; val garGambB = 0.58f * armorWear
+        val garStrapR = 0.36f * armorWear; val garStrapG = 0.23f * armorWear; val garStrapB = 0.14f * armorWear
+        val garBrassR = (0.76f * 0.65f + trimR * 0.35f) * armorWear
+        val garBrassG = (0.60f * 0.65f + trimG * 0.35f) * armorWear
+        val garBrassB = (0.32f * 0.65f + trimB * 0.35f) * armorWear
+        when (armorItem?.rarity) {
+            ItemRarity.FORGED -> {
+                garSteelR = 0.96f * armorWear; garSteelG = 0.97f * armorWear; garSteelB = 0.98f * armorWear; garSteelSpec = 0.66f * armorWear
+                garBrigR = 0.98f * armorWear; garBrigG = 0.95f * armorWear; garBrigB = 0.92f * armorWear
+                garMailR = 0.92f * armorWear; garMailG = 0.90f * armorWear; garMailB = 0.87f * armorWear
+            }
+            ItemRarity.MASTERWORK -> {
+                garSteelR = 1.00f * armorWear; garSteelG = 0.96f * armorWear; garSteelB = 0.88f * armorWear; garSteelSpec = 0.76f * armorWear
+                garBrigR = 1.00f * armorWear; garBrigG = 0.94f * armorWear; garBrigB = 0.86f * armorWear
+                garMailR = 0.96f * armorWear; garMailG = 0.92f * armorWear; garMailB = 0.86f * armorWear
+            }
+            ItemRarity.RELIC -> {
+                garSteelR = 0.76f * armorWear; garSteelG = 0.65f * armorWear; garSteelB = 0.63f * armorWear; garSteelSpec = 0.84f * armorWear
+                garBrigR = 0.88f * armorWear; garBrigG = 0.70f * armorWear; garBrigB = 0.66f * armorWear
+                garMailR = 0.78f * armorWear; garMailG = 0.70f * armorWear; garMailB = 0.68f * armorWear
+            }
+            else -> {
+                // WORN starting medium armor: exact weathered dark brigandine & rusted gunmetal steel
+                garSteelR = 0.90f * armorWear; garSteelG = 0.88f * armorWear; garSteelB = 0.85f * armorWear; garSteelSpec = 0.56f * armorWear
+                garBrigR = 0.96f * armorWear; garBrigG = 0.93f * armorWear; garBrigB = 0.90f * armorWear
+                garMailR = 0.88f * armorWear; garMailG = 0.85f * armorWear; garMailB = 0.80f * armorWear
+            }
+        }
 
         top = 0
         Matrix.setIdentityM(stack[0], 0)
@@ -185,6 +218,18 @@ class HeroRenderer(
             // Unarmored: snug homespun linen drawers + thin woven cord
             emit(lit, vpMatrix, meshes.underwear, heroTex.linen, linenR, linenG, linenB, 0.05f, flash)
             emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.105f, 0f, 0.96f, 0.34f, 0.96f, 0.42f, 0.32f, 0.22f, 0.08f, flash)
+        } else if (isGarrisonArmor) {
+            emit(lit, vpMatrix, meshes.pelvis, heroTex.trousers, 0.22f * armorWear, 0.17f * armorWear, 0.13f * armorWear, 0.08f, flash)
+            // Long rusted-iron chainmail haubergeon skirt extending to mid-thigh
+            emit(lit, vpMatrix, meshes.garrison.chainmailSkirt, heroTex.rustedChainmail, garMailR, garMailG, garMailB, 0.36f * armorWear, flash)
+            // Asymmetric peeking dirty-oatmeal quilted gambeson tab on wearer's left hip (+X)
+            emit(lit, vpMatrix, meshes.garrison.gambesonHipTab, heroTex.gambeson, garGambR, garGambG, garGambB, 0.06f, flash)
+            // Short jagged tattered brass-riveted brigandine fauld over the chainmail
+            emit(lit, vpMatrix, meshes.garrison.brigandineFauld, heroTex.brigandine, garBrigR, garBrigG, garBrigB, 0.20f * armorWear, flash)
+            // Worn brown leather waist belt, twin dangling front strap ends & aged brass buckle
+            emit(lit, vpMatrix, meshes.garrison.waistBelt, heroTex.leather, garStrapR, garStrapG, garStrapB, 0.22f, flash)
+            emit(lit, vpMatrix, meshes.garrison.beltStraps, heroTex.leather, garStrapR * 1.04f, garStrapG * 1.02f, garStrapB * 0.98f, 0.20f, flash)
+            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0.012f, 0.084f, 0.172f, 0.072f, 0.060f, 0.028f, garBrassR, garBrassG, garBrassB, 0.72f, flash)
         } else {
             emit(lit, vpMatrix, meshes.pelvis, heroTex.trousers, trouserR, trouserG, trouserB, 0.08f, flash)
             val skirtTex = when (armorClass) {
@@ -219,11 +264,18 @@ class HeroRenderer(
             thighPitch = pose.leftThighPitch, thighRoll = pose.leftThighRoll,
             kneePitch = pose.leftKneePitch, anklePitch = pose.leftAnklePitch,
             armorClass = armorClass,
+            isGarrison = isGarrisonArmor,
             skinR = skinR, skinG = skinG, skinB = skinB,
             linenR = linenR, linenG = linenG, linenB = linenB,
             trouserR = trouserR, trouserG = trouserG, trouserB = trouserB,
-            metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
-            leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
+            metalR = if (isGarrisonArmor) garSteelR else metalR,
+            metalG = if (isGarrisonArmor) garSteelG else metalG,
+            metalB = if (isGarrisonArmor) garSteelB else metalB,
+            metalSpec = if (isGarrisonArmor) garSteelSpec else metalSpec,
+            leatherR = if (isGarrisonArmor) garStrapR else leatherR,
+            leatherG = if (isGarrisonArmor) garStrapG else leatherG,
+            leatherB = if (isGarrisonArmor) garStrapB else leatherB,
+            brassR = garBrassR, brassG = garBrassG, brassB = garBrassB,
             flash = flash
         )
         drawLeg(
@@ -231,11 +283,18 @@ class HeroRenderer(
             thighPitch = pose.rightThighPitch, thighRoll = pose.rightThighRoll,
             kneePitch = pose.rightKneePitch, anklePitch = pose.rightAnklePitch,
             armorClass = armorClass,
+            isGarrison = isGarrisonArmor,
             skinR = skinR, skinG = skinG, skinB = skinB,
             linenR = linenR, linenG = linenG, linenB = linenB,
             trouserR = trouserR, trouserG = trouserG, trouserB = trouserB,
-            metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
-            leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
+            metalR = if (isGarrisonArmor) garSteelR else metalR,
+            metalG = if (isGarrisonArmor) garSteelG else metalG,
+            metalB = if (isGarrisonArmor) garSteelB else metalB,
+            metalSpec = if (isGarrisonArmor) garSteelSpec else metalSpec,
+            leatherR = if (isGarrisonArmor) garStrapR else leatherR,
+            leatherG = if (isGarrisonArmor) garStrapG else leatherG,
+            leatherB = if (isGarrisonArmor) garStrapB else leatherB,
+            brassR = garBrassR, brassG = garBrassG, brassB = garBrassB,
             flash = flash
         )
 
@@ -258,10 +317,16 @@ class HeroRenderer(
                 emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0.28f, 0.168f, 0.068f, 0.34f, 0.022f, leatherR * 0.85f, leatherG * 0.85f, leatherB * 0.85f, 0.22f, flash)
             }
             ArmorClass.MEDIUM -> {
-                val mailSpec = if (armorSet == ArmorSetId.MERCENARY_SCALE) 0.58f else 0.44f
-                emit(lit, vpMatrix, meshes.torso, medTex, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, mailSpec, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.26f, 0.180f, 0.098f, 0.30f, 0.020f, clothR, clothG, clothB, 0.06f, flash)
-                emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.495f, 0f, 0.68f, 0.70f, 0.68f, leatherR, leatherG, leatherB, 0.24f, flash)
+                if (isGarrisonArmor) {
+                    // Fitted distressed dark leather brigandine studded with brass rivets
+                    emit(lit, vpMatrix, meshes.garrison.brigandineTorso, heroTex.brigandine, garBrigR, garBrigG, garBrigB, 0.20f * armorWear, flash)
+                    drawGarrisonShoulderStraps(lit, vpMatrix, garStrapR, garStrapG, garStrapB, garBrassR, garBrassG, garBrassB, flash)
+                } else {
+                    val mailSpec = if (armorSet == ArmorSetId.MERCENARY_SCALE) 0.58f else 0.44f
+                    emit(lit, vpMatrix, meshes.torso, medTex, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, mailSpec, flash)
+                    emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.26f, 0.180f, 0.098f, 0.30f, 0.020f, clothR, clothG, clothB, 0.06f, flash)
+                    emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.495f, 0f, 0.68f, 0.70f, 0.68f, leatherR, leatherG, leatherB, 0.24f, flash)
+                }
             }
             ArmorClass.HEAVY -> {
                 emit(lit, vpMatrix, meshes.torso, heroTex.chainmail, 0.66f * armorWear, 0.68f * armorWear, 0.72f * armorWear, 0.42f, flash)
@@ -283,7 +348,7 @@ class HeroRenderer(
             rotX(pose.cloakLowerPitch)
             emit(lit, vpMatrix, meshes.capeLower, heroTex.woolCloak, clothR * 0.90f, clothG * 0.90f, clothB * 0.90f, 0.04f, flash)
             pop()
-        } else if (armorClass == ArmorClass.MEDIUM) {
+        } else if (armorClass == ArmorClass.MEDIUM && !isGarrisonArmor) {
             push()
             translate(0f, 0.485f, -0.156f)
             rotX(pose.cloakUpperPitch)
@@ -297,7 +362,11 @@ class HeroRenderer(
         translate(0f, 0.520f, 0.008f)
         rotY(pose.headYaw)
         rotX(pose.headPitch)
-        emit(lit, vpMatrix, meshes.neck, heroTex.skin, skinR, skinG, skinB, 0.08f, flash)
+        if (isGarrisonArmor) {
+            emit(lit, vpMatrix, meshes.garrison.neckCollar, heroTex.gambeson, garGambR, garGambG, garGambB, 0.06f, flash)
+        } else {
+            emit(lit, vpMatrix, meshes.neck, heroTex.skin, skinR, skinG, skinB, 0.08f, flash)
+        }
 
         translate(0f, 0.070f, 0.006f)
         drawHeadAndHelm(
@@ -315,11 +384,20 @@ class HeroRenderer(
             armPitch = pose.leftArmPitch, armRoll = pose.leftArmRoll, armYaw = pose.leftArmYaw,
             elbowPitch = pose.leftElbowPitch,
             armorClass = armorClass,
+            isGarrison = isGarrisonArmor,
             medTex = medTex,
             skinR = skinR, skinG = skinG, skinB = skinB,
-            gambR = gambR, gambG = gambG, gambB = gambB,
-            metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
-            leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
+            gambR = if (isGarrisonArmor) garGambR else gambR,
+            gambG = if (isGarrisonArmor) garGambG else gambG,
+            gambB = if (isGarrisonArmor) garGambB else gambB,
+            metalR = if (isGarrisonArmor) garSteelR else metalR,
+            metalG = if (isGarrisonArmor) garSteelG else metalG,
+            metalB = if (isGarrisonArmor) garSteelB else metalB,
+            metalSpec = if (isGarrisonArmor) garSteelSpec else metalSpec,
+            mailR = garMailR, mailG = garMailG, mailB = garMailB,
+            leatherR = if (isGarrisonArmor) garStrapR else leatherR,
+            leatherG = if (isGarrisonArmor) garStrapG else leatherG,
+            leatherB = if (isGarrisonArmor) garStrapB else leatherB,
             wpnItem = wpnItem, offhandItem = null, pose = pose,
             wpnWear = wpnWear, flash = flash
         )
@@ -332,11 +410,20 @@ class HeroRenderer(
             armPitch = pose.rightArmPitch, armRoll = pose.rightArmRoll, armYaw = pose.rightArmYaw,
             elbowPitch = pose.rightElbowPitch,
             armorClass = armorClass,
+            isGarrison = isGarrisonArmor,
             medTex = medTex,
             skinR = skinR, skinG = skinG, skinB = skinB,
-            gambR = gambR, gambG = gambG, gambB = gambB,
-            metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
-            leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
+            gambR = if (isGarrisonArmor) garGambR else gambR,
+            gambG = if (isGarrisonArmor) garGambG else gambG,
+            gambB = if (isGarrisonArmor) garGambB else gambB,
+            metalR = if (isGarrisonArmor) garSteelR else metalR,
+            metalG = if (isGarrisonArmor) garSteelG else metalG,
+            metalB = if (isGarrisonArmor) garSteelB else metalB,
+            metalSpec = if (isGarrisonArmor) garSteelSpec else metalSpec,
+            mailR = garMailR, mailG = garMailG, mailB = garMailB,
+            leatherR = if (isGarrisonArmor) garStrapR else leatherR,
+            leatherG = if (isGarrisonArmor) garStrapG else leatherG,
+            leatherB = if (isGarrisonArmor) garStrapB else leatherB,
             wpnItem = null, offhandItem = offhandItem, pose = pose,
             wpnWear = 1f, flash = flash
         )
@@ -373,7 +460,13 @@ class HeroRenderer(
         loadTrimPalette(helmItem.rarity)
         val htr = tr; val htg = tg; val htb = tb
 
-        emit(lit, vpMatrix, meshes.head, heroTex.skin, skinR * 0.88f, skinG * 0.84f, skinB * 0.80f, 0.08f, flash)
+        val isGarrisonHelm = usesGarrisonBrigandine(helmItem)
+        if (isGarrisonHelm) {
+            // Deeply shadowed interior head under the overhanging visored sallet
+            emitScaled(lit, vpMatrix, meshes.head, heroTex.leather, 0f, 0.005f, 0f, 0.90f, 0.88f, 0.90f, 0.08f, 0.07f, 0.07f, 0.04f, flash)
+        } else {
+            emit(lit, vpMatrix, meshes.head, heroTex.skin, skinR * 0.88f, skinG * 0.84f, skinB * 0.80f, 0.08f, flash)
+        }
         when (helmItem.armorClass ?: ArmorClass.MEDIUM) {
             ArmorClass.LIGHT -> {
                 val cowlR = if (helmItem.armorSet == ArmorSetId.SCOUT_LEATHER) 0.25f * helmWear else clothR * 0.85f
@@ -386,9 +479,13 @@ class HeroRenderer(
                 emitScaled(lit, vpMatrix, meshes.jointCap, textures.white, 0.034f, 0.142f, 0.096f, 0.022f, 0.013f, 0.013f, 0.14f, 0.11f, 0.10f, 0.12f, flash)
             }
             ArmorClass.MEDIUM -> {
-                emit(lit, vpMatrix, meshes.helmKettle, heroTex.plateSteel, hr, hg, hb, hs, flash)
-                emitScaled(lit, vpMatrix, meshes.browRidge, heroTex.skin, 0f, 0.136f, 0.094f, 0.85f, 0.75f, 0.85f, skinR * 0.85f, skinG * 0.80f, skinB * 0.75f, 0.08f, flash)
-                emitScaled(lit, vpMatrix, meshes.nose, heroTex.skin, 0f, 0.108f, 0.100f, 0.95f, 0.95f, 0.95f, skinR * 0.92f, skinG * 0.88f, skinB * 0.84f, 0.08f, flash)
+                if (isGarrisonHelm) {
+                    drawGarrisonSallet(lit, vpMatrix, helmItem.rarity, helmWear, flash)
+                } else {
+                    emit(lit, vpMatrix, meshes.helmKettle, heroTex.plateSteel, hr, hg, hb, hs, flash)
+                    emitScaled(lit, vpMatrix, meshes.browRidge, heroTex.skin, 0f, 0.136f, 0.094f, 0.85f, 0.75f, 0.85f, skinR * 0.85f, skinG * 0.80f, skinB * 0.75f, 0.08f, flash)
+                    emitScaled(lit, vpMatrix, meshes.nose, heroTex.skin, 0f, 0.108f, 0.100f, 0.95f, 0.95f, 0.95f, skinR * 0.92f, skinG * 0.88f, skinB * 0.84f, 0.08f, flash)
+                }
             }
             ArmorClass.HEAVY -> {
                 if (helmItem.armorSet == ArmorSetId.EXECUTIONER_PLATE) {
@@ -412,10 +509,12 @@ class HeroRenderer(
         armPitch: Float, armRoll: Float, armYaw: Float,
         elbowPitch: Float,
         armorClass: ArmorClass?,
+        isGarrison: Boolean,
         medTex: Int,
         skinR: Float, skinG: Float, skinB: Float,
         gambR: Float, gambG: Float, gambB: Float,
         metalR: Float, metalG: Float, metalB: Float, metalSpec: Float,
+        mailR: Float, mailG: Float, mailB: Float,
         leatherR: Float, leatherG: Float, leatherB: Float,
         wpnItem: GearItem?,
         offhandItem: GearItem?,
@@ -432,8 +531,20 @@ class HeroRenderer(
             null -> emitScaled(lit, vpMatrix, meshes.deltoidCap, heroTex.skin, -sideSign * 0.012f, -0.002f, 0f, 1.0f, 1.0f, 1.0f, skinR, skinG, skinB, 0.10f, flash)
             ArmorClass.LIGHT -> emitScaled(lit, vpMatrix, meshes.deltoidCap, heroTex.gambeson, -sideSign * 0.012f, -0.002f, 0f, 1.04f, 1.02f, 1.04f, gambR * 1.06f, gambG * 1.06f, gambB * 1.06f, 0.12f, flash)
             ArmorClass.MEDIUM -> {
-                emitScaled(lit, vpMatrix, meshes.deltoidCap, medTex, -sideSign * 0.012f, -0.002f, 0f, 1.04f, 1.02f, 1.04f, metalR * 0.88f, metalG * 0.89f, metalB * 0.92f, 0.42f, flash)
-                emitScaled(lit, vpMatrix, meshes.pauldron, medTex, sideSign * 0.014f, 0.022f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.78f, flash)
+                if (isGarrison) {
+                    // Dirty-oatmeal quilted gambeson shoulder/armpit padding peeking under pauldron
+                    emitScaled(lit, vpMatrix, meshes.deltoidCap, heroTex.gambeson, -sideSign * 0.012f, -0.002f, 0f, 1.06f, 1.04f, 1.06f, gambR, gambG, gambB, 0.06f, flash)
+                    // Multi-lame rusted steel pauldron with gentle arm-follow tilt (no negative scale)
+                    push()
+                    rotX(armPitch * 0.22f)
+                    rotZ(armRoll * 0.28f)
+                    val pauldronMesh = if (isLeft) meshes.garrison.pauldronLeft else meshes.garrison.pauldronRight
+                    emit(lit, vpMatrix, pauldronMesh, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
+                    pop()
+                } else {
+                    emitScaled(lit, vpMatrix, meshes.deltoidCap, medTex, -sideSign * 0.012f, -0.002f, 0f, 1.04f, 1.02f, 1.04f, metalR * 0.88f, metalG * 0.89f, metalB * 0.92f, 0.42f, flash)
+                    emitScaled(lit, vpMatrix, meshes.pauldron, medTex, sideSign * 0.014f, 0.022f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.78f, flash)
+                }
             }
             ArmorClass.HEAVY -> {
                 emitScaled(lit, vpMatrix, meshes.deltoidCap, heroTex.gambeson, -sideSign * 0.012f, -0.002f, 0f, 1.04f, 1.02f, 1.04f, gambR * 1.10f, gambG * 1.10f, gambB * 1.10f, 0.12f, flash)
@@ -448,7 +559,16 @@ class HeroRenderer(
         when (armorClass) {
             null -> emit(lit, vpMatrix, meshes.upperArm, heroTex.skin, skinR, skinG, skinB, 0.10f, flash)
             ArmorClass.LIGHT -> emit(lit, vpMatrix, meshes.upperArm, heroTex.gambeson, gambR * 1.08f, gambG * 1.08f, gambB * 1.08f, 0.12f, flash)
-            ArmorClass.MEDIUM -> emit(lit, vpMatrix, meshes.upperArm, medTex, metalR * 0.88f, metalG * 0.89f, metalB * 0.92f, 0.44f, flash)
+            ArmorClass.MEDIUM -> {
+                if (isGarrison) {
+                    emit(lit, vpMatrix, meshes.upperArm, heroTex.rustedChainmail, mailR, mailG, mailB, 0.36f, flash)
+                    emit(lit, vpMatrix, meshes.garrison.gambesonSleeveCap, heroTex.gambeson, gambR, gambG, gambB, 0.06f, flash)
+                    // Thin brown leather pauldron-retaining bicep strap
+                    emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.145f, 0f, 0.49f, 0.28f, 0.65f, leatherR, leatherG, leatherB, 0.20f, flash)
+                } else {
+                    emit(lit, vpMatrix, meshes.upperArm, medTex, metalR * 0.88f, metalG * 0.89f, metalB * 0.92f, 0.44f, flash)
+                }
+            }
             ArmorClass.HEAVY -> emit(lit, vpMatrix, meshes.upperArm, heroTex.gambeson, gambR * 1.12f, gambG * 1.12f, gambB * 1.12f, 0.12f, flash)
         }
 
@@ -456,14 +576,30 @@ class HeroRenderer(
         if (armorClass == ArmorClass.HEAVY) {
             emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, sideSign * 0.008f, 0f, -0.028f, 0.118f, 0.110f, 0.110f, metalR, metalG, metalB, metalSpec, flash)
         } else if (armorClass == ArmorClass.MEDIUM) {
-            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.leather, sideSign * 0.008f, 0f, -0.024f, 0.094f, 0.088f, 0.088f, leatherR, leatherG, leatherB, 0.24f, flash)
+            if (isGarrison) {
+                // Winged pointed steel couter + thin leather retaining strap around elbow crook
+                push()
+                rotX(elbowPitch * 0.45f)
+                val couterMesh = if (isLeft) meshes.garrison.couterLeft else meshes.garrison.couterRight
+                emit(lit, vpMatrix, couterMesh, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
+                emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.002f, 0f, 0.35f, 0.26f, 0.46f, leatherR, leatherG, leatherB, 0.20f, flash)
+                pop()
+            } else {
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.leather, sideSign * 0.008f, 0f, -0.024f, 0.094f, 0.088f, 0.088f, leatherR, leatherG, leatherB, 0.24f, flash)
+            }
         }
         rotX(elbowPitch)
 
         when (armorClass) {
             null -> emit(lit, vpMatrix, meshes.forearm, heroTex.skin, skinR * 0.97f, skinG * 0.97f, skinB * 0.97f, 0.10f, flash)
             ArmorClass.LIGHT -> emit(lit, vpMatrix, meshes.forearm, heroTex.leather, leatherR * 1.1f, leatherG * 1.1f, leatherB * 1.1f, 0.24f, flash)
-            ArmorClass.MEDIUM -> emit(lit, vpMatrix, meshes.forearm, heroTex.leather, leatherR * 1.0f, leatherG * 1.0f, leatherB * 1.0f, 0.28f, flash)
+            ArmorClass.MEDIUM -> {
+                if (isGarrison) {
+                    emit(lit, vpMatrix, meshes.forearm, heroTex.rustedChainmail, mailR, mailG, mailB, 0.36f, flash)
+                } else {
+                    emit(lit, vpMatrix, meshes.forearm, heroTex.leather, leatherR * 1.0f, leatherG * 1.0f, leatherB * 1.0f, 0.28f, flash)
+                }
+            }
             ArmorClass.HEAVY -> emit(lit, vpMatrix, meshes.forearm, heroTex.plateSteel, metalR * 0.94f, metalG * 0.94f, metalB * 0.94f, metalSpec * 0.95f, flash)
         }
 
@@ -472,6 +608,8 @@ class HeroRenderer(
             emit(lit, vpMatrix, meshes.hand, heroTex.skin, skinR * 0.94f, skinG * 0.94f, skinB * 0.94f, 0.08f, flash)
         } else if (armorClass == ArmorClass.HEAVY) {
             emit(lit, vpMatrix, meshes.gauntlet, heroTex.plateSteel, metalR * 0.88f, metalG * 0.88f, metalB * 0.90f, metalSpec * 0.85f, flash)
+        } else if (isGarrison) {
+            emit(lit, vpMatrix, meshes.garrison.gauntlet, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
         } else {
             emit(lit, vpMatrix, meshes.gauntlet, heroTex.leather, leatherR * 1.2f, leatherG * 1.2f, leatherB * 1.2f, 0.30f, flash)
         }
@@ -575,14 +713,44 @@ class HeroRenderer(
                         emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.156f, 0.09f, 0.08f, 0.042f, trimR, trimG, trimB, 0.78f, 0f)
                     }
                     ArmorClass.MEDIUM -> {
-                        val mailSpec = if (armorSet == ArmorSetId.MERCENARY_SCALE) 0.60f else 0.46f
-                        emit(lit, vpMatrix, meshes.torso, medTex, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, mailSpec, 0f)
-                        emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.26f, 0.180f, 0.098f, 0.30f, 0.020f, clothR, clothG, clothB, 0.06f, 0f)
-                        emitScaled(lit, vpMatrix, meshes.skirt, medTex, 0f, -0.05f, 0f, 0.98f, 0.62f, 0.98f, metalR * 0.86f, metalG * 0.86f, metalB * 0.88f, mailSpec * 0.8f, 0f)
-                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.02f, 0f, 1.0f, 1.0f, 1.0f, leatherR, leatherG, leatherB, 0.24f, 0f)
-                        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.156f, 0.095f, 0.082f, 0.042f, trimR, trimG, trimB, 0.78f, 0f)
-                        emitScaled(lit, vpMatrix, meshes.pauldron, medTex, -0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
-                        emitScaled(lit, vpMatrix, meshes.pauldron, medTex, 0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
+                        if (usesGarrisonBrigandine(item)) {
+                            val sr: Float; val sg: Float; val sb: Float; val ss: Float
+                            val br: Float; val bg: Float; val bb: Float
+                            when (item.rarity) {
+                                ItemRarity.FORGED -> { sr = 0.96f * wear; sg = 0.97f * wear; sb = 0.98f * wear; ss = 0.66f * wear; br = 0.98f * wear; bg = 0.95f * wear; bb = 0.92f * wear }
+                                ItemRarity.MASTERWORK -> { sr = 1.00f * wear; sg = 0.96f * wear; sb = 0.88f * wear; ss = 0.76f * wear; br = 1.00f * wear; bg = 0.94f * wear; bb = 0.86f * wear }
+                                ItemRarity.RELIC -> { sr = 0.76f * wear; sg = 0.65f * wear; sb = 0.63f * wear; ss = 0.84f * wear; br = 0.88f * wear; bg = 0.70f * wear; bb = 0.66f * wear }
+                                else -> { sr = 0.90f * wear; sg = 0.88f * wear; sb = 0.85f * wear; ss = 0.56f * wear; br = 0.96f * wear; bg = 0.93f * wear; bb = 0.90f * wear }
+                            }
+                            val strapR = 0.36f * wear; val strapG = 0.23f * wear; val strapB = 0.14f * wear
+                            val brassR = (0.76f * 0.65f + trimR * 0.35f)
+                            val brassG = (0.60f * 0.65f + trimG * 0.35f)
+                            val brassB = (0.32f * 0.65f + trimB * 0.35f)
+                            emit(lit, vpMatrix, meshes.garrison.brigandineTorso, heroTex.brigandine, br, bg, bb, 0.20f * wear, 0f)
+                            emitScaled(lit, vpMatrix, meshes.garrison.neckCollar, heroTex.gambeson, 0f, 0.515f, 0.008f, 1f, 1f, 1f, 0.78f * wear, 0.71f * wear, 0.58f * wear, 0.06f, 0f)
+                            drawGarrisonShoulderStraps(lit, vpMatrix, strapR, strapG, strapB, brassR, brassG, brassB, 0f)
+                            // Pelvis-relative fauld, peeking gambeson tab, chainmail skirt & belt (offset -0.105 from spine origin)
+                            push()
+                            translate(0f, -0.095f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.garrison.chainmailSkirt, heroTex.rustedChainmail, 0f, 0.02f, 0f, 0.98f, 0.62f, 0.98f, 0.88f * wear, 0.85f * wear, 0.80f * wear, 0.36f * wear, 0f)
+                            emit(lit, vpMatrix, meshes.garrison.gambesonHipTab, heroTex.gambeson, 0.78f * wear, 0.71f * wear, 0.58f * wear, 0.06f, 0f)
+                            emit(lit, vpMatrix, meshes.garrison.brigandineFauld, heroTex.brigandine, br, bg, bb, 0.20f * wear, 0f)
+                            emit(lit, vpMatrix, meshes.garrison.waistBelt, heroTex.leather, strapR, strapG, strapB, 0.22f, 0f)
+                            emit(lit, vpMatrix, meshes.garrison.beltStraps, heroTex.leather, strapR * 1.04f, strapG * 1.02f, strapB * 0.98f, 0.20f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0.012f, 0.084f, 0.172f, 0.072f, 0.060f, 0.028f, brassR, brassG, brassB, 0.74f, 0f)
+                            pop()
+                            emitScaled(lit, vpMatrix, meshes.garrison.pauldronLeft, heroTex.rustedSteel, -0.244f, 0.435f, 0f, 1f, 1f, 1f, sr, sg, sb, ss, 0f)
+                            emitScaled(lit, vpMatrix, meshes.garrison.pauldronRight, heroTex.rustedSteel, 0.244f, 0.435f, 0f, 1f, 1f, 1f, sr, sg, sb, ss, 0f)
+                        } else {
+                            val mailSpec = if (armorSet == ArmorSetId.MERCENARY_SCALE) 0.60f else 0.46f
+                            emit(lit, vpMatrix, meshes.torso, medTex, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, mailSpec, 0f)
+                            emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.26f, 0.180f, 0.098f, 0.30f, 0.020f, clothR, clothG, clothB, 0.06f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.skirt, medTex, 0f, -0.05f, 0f, 0.98f, 0.62f, 0.98f, metalR * 0.86f, metalG * 0.86f, metalB * 0.88f, mailSpec * 0.8f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.02f, 0f, 1.0f, 1.0f, 1.0f, leatherR, leatherG, leatherB, 0.24f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.156f, 0.095f, 0.082f, 0.042f, trimR, trimG, trimB, 0.78f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.pauldron, medTex, -0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.pauldron, medTex, 0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
+                        }
                     }
                     ArmorClass.HEAVY -> {
                         emit(lit, vpMatrix, meshes.torso, heroTex.chainmail, 0.66f * wear, 0.68f * wear, 0.72f * wear, 0.42f, 0f)
@@ -618,9 +786,13 @@ class HeroRenderer(
                         emitScaled(lit, vpMatrix, meshes.browRidge, heroTex.leather, 0f, 0.168f, 0.098f, 1.06f, 1.0f, 1.06f, trimR * 0.85f, trimG * 0.85f, trimB * 0.85f, 0.28f, 0f)
                     }
                     ArmorClass.MEDIUM -> {
-                        val tex = if (item.armorSet == ArmorSetId.MERCENARY_SCALE) heroTex.scaleMail else heroTex.plateSteel
-                        emit(lit, vpMatrix, meshes.helmKettle, tex, hr, hg, hb, hs, 0f)
-                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.plateSteel, 0f, 0.135f, 0f, 0.62f, 0.32f, 0.62f, trimR, trimG, trimB, 0.72f, 0f)
+                        if (usesGarrisonBrigandine(item)) {
+                            drawGarrisonSallet(lit, vpMatrix, item.rarity, wear, 0f)
+                        } else {
+                            val tex = if (item.armorSet == ArmorSetId.MERCENARY_SCALE) heroTex.scaleMail else heroTex.plateSteel
+                            emit(lit, vpMatrix, meshes.helmKettle, tex, hr, hg, hb, hs, 0f)
+                            emitScaled(lit, vpMatrix, meshes.belt, heroTex.plateSteel, 0f, 0.135f, 0f, 0.62f, 0.32f, 0.62f, trimR, trimG, trimB, 0.72f, 0f)
+                        }
                     }
                     ArmorClass.HEAVY -> {
                         if (item.armorSet == ArmorSetId.EXECUTIONER_PLATE) {
@@ -895,13 +1067,17 @@ class HeroRenderer(
         kneePitch: Float,
         anklePitch: Float,
         armorClass: ArmorClass?,
+        isGarrison: Boolean,
         skinR: Float, skinG: Float, skinB: Float,
         linenR: Float, linenG: Float, linenB: Float,
         trouserR: Float, trouserG: Float, trouserB: Float,
         metalR: Float, metalG: Float, metalB: Float, metalSpec: Float,
         leatherR: Float, leatherG: Float, leatherB: Float,
+        brassR: Float, brassG: Float, brassB: Float,
         flash: Float
     ) {
+        val isLeft = hipX < 0f
+        val sideSign = if (isLeft) -1f else 1f
         push()
         translate(hipX, 0f, 0f)
         rotX(thighPitch)
@@ -910,6 +1086,15 @@ class HeroRenderer(
         if (armorClass == null) {
             emit(lit, vpMatrix, meshes.thigh, heroTex.skin, skinR, skinG, skinB, 0.09f, flash)
             emit(lit, vpMatrix, meshes.underwearLeg, heroTex.linen, linenR, linenG, linenB, 0.05f, flash)
+        } else if (isGarrison) {
+            // Dark worn leather/fabric backing peeking behind the strapped steel cuisse
+            emit(lit, vpMatrix, meshes.thigh, heroTex.leather, leatherR * 0.68f, leatherG * 0.64f, leatherB * 0.60f, 0.10f, flash)
+            emit(lit, vpMatrix, meshes.garrison.cuisse, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
+            // Horizontal leather thigh-harness straps & small brass outer buckles
+            emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.355f, -0.002f, 0.47f, 0.24f, 0.62f, leatherR, leatherG, leatherB, 0.20f, flash)
+            emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.255f, 0.002f, 0.54f, 0.24f, 0.72f, leatherR, leatherG, leatherB, 0.20f, flash)
+            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, sideSign * 0.096f, -0.355f, -0.012f, 0.024f, 0.026f, 0.028f, brassR, brassG, brassB, 0.68f, flash)
+            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, sideSign * 0.108f, -0.255f, -0.010f, 0.024f, 0.026f, 0.028f, brassR, brassG, brassB, 0.68f, flash)
         } else {
             emit(lit, vpMatrix, meshes.thigh, heroTex.trousers, trouserR, trouserG, trouserB, 0.10f, flash)
             if (armorClass == ArmorClass.HEAVY) {
@@ -918,23 +1103,86 @@ class HeroRenderer(
         }
 
         translate(0f, -0.44f, 0f)
+        if (isGarrison) {
+            push()
+            rotX(kneePitch * 0.45f)
+            val poleynMesh = if (isLeft) meshes.garrison.poleynLeft else meshes.garrison.poleynRight
+            emit(lit, vpMatrix, poleynMesh, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
+            // Rear knee leather strap
+            emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.0f, -0.008f, 0.42f, 0.26f, 0.56f, leatherR, leatherG, leatherB, 0.20f, flash)
+            pop()
+        }
         rotX(kneePitch)
         when (armorClass) {
             null -> emit(lit, vpMatrix, meshes.calf, heroTex.skin, skinR * 0.96f, skinG * 0.96f, skinB * 0.96f, 0.08f, flash)
             ArmorClass.LIGHT -> emit(lit, vpMatrix, meshes.calf, heroTex.leather, leatherR * 1.1f, leatherG * 1.1f, leatherB * 1.1f, 0.22f, flash)
-            ArmorClass.MEDIUM -> emit(lit, vpMatrix, meshes.calf, heroTex.leather, leatherR * 0.95f, leatherG * 0.95f, leatherB * 0.95f, 0.26f, flash)
+            ArmorClass.MEDIUM -> {
+                if (isGarrison) {
+                    emit(lit, vpMatrix, meshes.calf, heroTex.leather, leatherR * 0.66f, leatherG * 0.62f, leatherB * 0.58f, 0.10f, flash)
+                    emit(lit, vpMatrix, meshes.garrison.greave, heroTex.rustedSteel, metalR, metalG, metalB, metalSpec, flash)
+                    // Three leather greave straps wrapping the calf with outer buckles
+                    emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.145f, -0.010f, 0.44f, 0.22f, 0.64f, leatherR, leatherG, leatherB, 0.20f, flash)
+                    emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.265f, -0.008f, 0.39f, 0.22f, 0.58f, leatherR, leatherG, leatherB, 0.20f, flash)
+                    emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, -0.365f, -0.004f, 0.32f, 0.20f, 0.46f, leatherR, leatherG, leatherB, 0.20f, flash)
+                    emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, sideSign * 0.088f, -0.145f, -0.022f, 0.022f, 0.024f, 0.026f, brassR, brassG, brassB, 0.68f, flash)
+                    emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, sideSign * 0.078f, -0.265f, -0.020f, 0.022f, 0.024f, 0.026f, brassR, brassG, brassB, 0.68f, flash)
+                } else {
+                    emit(lit, vpMatrix, meshes.calf, heroTex.leather, leatherR * 0.95f, leatherG * 0.95f, leatherB * 0.95f, 0.26f, flash)
+                }
+            }
             ArmorClass.HEAVY -> emit(lit, vpMatrix, meshes.calf, heroTex.plateSteel, metalR, metalG, metalB, metalSpec, flash)
         }
 
         translate(0f, -0.425f, 0f)
         rotX(anklePitch)
-        rotY(if (hipX < 0f) -6f else 6f)
+        rotY(if (isLeft) -6f else 6f)
         if (armorClass == null) {
             emit(lit, vpMatrix, meshes.bareFoot, heroTex.skin, skinR * 0.93f, skinG * 0.91f, skinB * 0.89f, 0.07f, flash)
+        } else if (isGarrison) {
+            emit(lit, vpMatrix, meshes.garrison.sabaton, heroTex.rustedSteel, metalR * 0.96f, metalG * 0.94f, metalB * 0.91f, metalSpec * 0.92f, flash)
         } else {
             emit(lit, vpMatrix, meshes.boot, heroTex.leather, leatherR, leatherG, leatherB, 0.24f, flash)
         }
         pop()
+    }
+
+    private fun drawGarrisonSallet(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        rarity: ItemRarity,
+        wear: Float,
+        flash: Float
+    ) {
+        val sr: Float; val sg: Float; val sb: Float; val ss: Float
+        when (rarity) {
+            ItemRarity.FORGED -> { sr = 0.96f * wear; sg = 0.97f * wear; sb = 0.98f * wear; ss = 0.66f * wear }
+            ItemRarity.MASTERWORK -> { sr = 1.00f * wear; sg = 0.96f * wear; sb = 0.88f * wear; ss = 0.76f * wear }
+            ItemRarity.RELIC -> { sr = 0.76f * wear; sg = 0.65f * wear; sb = 0.63f * wear; ss = 0.84f * wear }
+            else -> { sr = 0.92f * wear; sg = 0.90f * wear; sb = 0.87f * wear; ss = 0.58f * wear }
+        }
+        emit(lit, vpMatrix, meshes.garrison.helmSallet, heroTex.salletSteel, sr, sg, sb, ss, flash)
+        // Twin domed steel visor pivot rivets at the temples
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.rustedSteel, -0.118f, 0.146f, 0.012f, 0.022f, 0.022f, 0.022f, sr * 0.92f, sg * 0.90f, sb * 0.88f, ss, flash)
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.rustedSteel, 0.118f, 0.146f, 0.012f, 0.022f, 0.022f, 0.022f, sr * 0.92f, sg * 0.90f, sb * 0.88f, ss, flash)
+    }
+
+    private fun drawGarrisonShoulderStraps(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        strapR: Float, strapG: Float, strapB: Float,
+        brassR: Float, brassG: Float, brassB: Float,
+        flash: Float
+    ) {
+        // Worn brown leather collarbone straps & buckles fastening the pauldrons to the brigandine
+        for (sign in floatArrayOf(-1f, 1f)) {
+            push()
+            translate(sign * 0.156f, 0.498f, 0.012f)
+            rotZ(-sign * 20f)
+            rotX(10f)
+            emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, 0f, 0.044f, 0.022f, 0.24f, strapR, strapG, strapB, 0.20f, flash)
+            emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, -sign * 0.004f, -0.006f, 0.118f, 0.036f, 0.028f, 0.020f, brassR, brassG, brassB, 0.72f, flash)
+            pop()
+        }
     }
 
     private fun drawWeapon(
@@ -1130,6 +1378,15 @@ class HeroRenderer(
             ItemRarity.FORGED -> { tr = 0.80f; tg = 0.76f; tb = 0.68f }
             ItemRarity.MASTERWORK -> { tr = 0.90f; tg = 0.68f; tb = 0.30f }
             ItemRarity.RELIC -> { tr = 0.92f; tg = 0.38f; tb = 0.26f }
+        }
+    }
+
+    companion object {
+        /** Returns true for the starting medium armor set ([ArmorSetId.GARRISON_MAIL], plus untagged medium fallback). */
+        fun usesGarrisonBrigandine(item: GearItem?): Boolean {
+            if (item == null) return false
+            if (item.armorSet == ArmorSetId.GARRISON_MAIL) return true
+            return item.armorSet == null && item.armorClass == ArmorClass.MEDIUM
         }
     }
 }
