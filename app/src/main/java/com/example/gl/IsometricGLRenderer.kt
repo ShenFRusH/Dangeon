@@ -47,6 +47,7 @@ class IsometricGLRenderer(
 
     private lateinit var lit: LitProgram
     private lateinit var unlit: UnlitProgram
+    private lateinit var shadowMap: ShadowMap
     private lateinit var textures: TextureAtlas
 
     private lateinit var cube: GlMesh
@@ -76,6 +77,7 @@ class IsometricGLRenderer(
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
+    private var activeVp: FloatArray = vpMatrix
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
     private val identityMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
@@ -106,12 +108,14 @@ class IsometricGLRenderer(
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glClearColor(0.035f, 0.027f, 0.027f, 1f)
 
+        GlTextureHelper.refreshAnisotropy()
         lit = LitProgram()
         unlit = UnlitProgram()
-        textures = TextureAtlas(context)
+        shadowMap = ShadowMap(ShadowMap.DEFAULT_SIZE)
+        textures = TextureAtlas(context, lit)
 
         cube = MeshBuilder.buildUnitCube()
-        cylinder = MeshBuilder.buildCylinder(10)
+        cylinder = MeshBuilder.buildCylinder(20)
         groundQuad = MeshBuilder.buildGroundQuad()
         verticalQuad = MeshBuilder.buildVerticalQuad()
         slashArc = MeshBuilder.buildSlashArc(16, 0.42f, 1.0f, 130f)
@@ -123,7 +127,7 @@ class IsometricGLRenderer(
         coneFill138 = MeshBuilder.buildSectorFan(20, 138f)
         coneRim138 = MeshBuilder.buildSectorOutline(20, 138f, 0.055f)
         heroMeshes = HeroMeshSet.build()
-        heroTextures = HeroTextures()
+        heroTextures = HeroTextures(lit)
         heroRenderer = HeroRenderer(heroMeshes, heroTextures)
         envRenderer = EnvironmentPropRenderer(cube, cylinder, groundQuad, verticalQuad, textures, heroTextures)
         enemyMeshes = EnemyMeshSet.build()
@@ -198,7 +202,7 @@ class IsometricGLRenderer(
             val shakeX = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.4f else 0f
             val shakeY = if (shake > 0.01f) (Random.nextFloat() * 2f - 1f) * shake * 0.3f else 0f
 
-            val baseZoom = if (aspect < 0.85f) 1.28f else 1.0f
+            val baseZoom = if (aspect < 0.85f) 1.20f else 1.0f
             val zoom = baseZoom * cfg.cameraZoomFactor
             val camEyeX = camX + cfg.cameraDistOffset * zoom + shakeX
             val camEyeY = cfg.cameraHeight * zoom + shakeY
@@ -211,14 +215,22 @@ class IsometricGLRenderer(
                 0f, 1f, 0f
             )
             Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+            activeVp = vpMatrix
+
+            val heroPose = heroAnimator.update(simulation, dt)
 
             if (greyboxMode) {
-                renderGreyboxFrame(camEyeX, camEyeY, camEyeZ, dt)
+                renderGreyboxFrame(camEyeX, camEyeY, camEyeZ, heroPose, dt)
                 if (now - lastHudEmitMs >= 38L) {
                     lastHudEmitMs = now
                     pendingSnapshot = simulation.buildHudSnapshot(::projectWorldToNormScreen).copy(fps = currentFps)
                 }
                 return@synchronized
+            }
+
+            // Real-time directional shadow pass before clearing the main framebuffer
+            if (shadowMap.isAvailable) {
+                renderShadowPass(hero.x, hero.z, heroPose, time, includeWorldProps = true)
             }
 
             GLES20.glClearColor(biome.fogR, biome.fogG, biome.fogB, 1f)
@@ -324,21 +336,15 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Begin lit pass
-            GLES20.glUseProgram(lit.programId)
-            GLES20.glDisable(GLES20.GL_BLEND)
-            GLES20.glDepthMask(true)
-            GLES20.glUniform3f(lit.uAmbient, biome.ambientR, biome.ambientG, biome.ambientB)
-            GLES20.glUniform3f(lit.uFogColor, biome.fogR, biome.fogG, biome.fogB)
-            GLES20.glUniform3f(lit.uCameraPos, camEyeX, camEyeY, camEyeZ)
-            GLES20.glUniform3f(lit.uHeroPos, hero.x, 0f, hero.z)
-            GLES20.glUniform3fv(lit.uLightPos, 5, lightPos, 0)
-            GLES20.glUniform3fv(lit.uLightColor, 5, lightCol, 0)
-            GLES20.glUniform1fv(lit.uLightRadius, 5, lightRad, 0)
-            GLES20.glUniform1f(lit.uFogStart, 8.2f)
-            GLES20.glUniform1f(lit.uFogEnd, 15.8f)
-            GLES20.glUniform1i(lit.uTex, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            // Begin lit PBR pass
+            beginLitPass(
+                camEyeX, camEyeY, camEyeZ,
+                hero.x, hero.z,
+                biome.ambientR, biome.ambientG, biome.ambientB,
+                biome.fogR, biome.fogG, biome.fogB,
+                fogStart = 8.2f, fogEnd = 15.8f,
+                shadowStrength = if (shadowMap.isAvailable) 0.78f else 0f
+            )
 
             // Draw batched static dungeon meshes
             dungeonMeshes?.let { dm ->
@@ -420,7 +426,7 @@ class IsometricGLRenderer(
             }
 
             // Articulated Hero
-            drawHero(dt)
+            drawHero(heroPose, dt)
 
             // Articulated Enemies & Bosses
             for (e in floor.enemies) {
@@ -461,13 +467,14 @@ class IsometricGLRenderer(
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glDepthMask(false)
             GLES20.glUniform1i(unlit.uTex, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
-            // Contact shadows
-            drawGroundSprite(hero.x, 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.58f)
+            // Soft boot contact AO complementing the real-time directional shadow map
+            drawGroundSprite(hero.x, 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.34f)
             for (e in floor.enemies) {
                 if (hypot(e.x - hero.x, e.z - hero.z) > 16f) continue
                 val s = e.kind.scale * 0.95f
-                drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.55f)
+                drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.32f)
             }
 
             // Ground decals (blood stains, impact dust scuffs, scorch marks)
@@ -661,9 +668,12 @@ class IsometricGLRenderer(
         pendingSnapshot?.let(onHudSnapshot)
     }
 
-    private fun renderGreyboxFrame(camEyeX: Float, camEyeY: Float, camEyeZ: Float, dt: Float) {
+    private fun renderGreyboxFrame(camEyeX: Float, camEyeY: Float, camEyeZ: Float, heroPose: HeroPose, dt: Float) {
         val hero = simulation.hero
         val time = simulation.elapsedTime
+        if (shadowMap.isAvailable) {
+            renderShadowPass(hero.x, hero.z, heroPose, time, includeWorldProps = false)
+        }
         val bgR = 0.078f; val bgG = 0.086f; val bgB = 0.098f
         GLES20.glClearColor(bgR, bgG, bgB, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
@@ -674,20 +684,14 @@ class IsometricGLRenderer(
         lightRad[0] = 42.0f
         for (i in 1..4) lightRad[i] = 0f
 
-        GLES20.glUseProgram(lit.programId)
-        GLES20.glDisable(GLES20.GL_BLEND)
-        GLES20.glDepthMask(true)
-        GLES20.glUniform3f(lit.uAmbient, 0.78f, 0.80f, 0.84f)
-        GLES20.glUniform3f(lit.uFogColor, bgR, bgG, bgB)
-        GLES20.glUniform3f(lit.uCameraPos, camEyeX, camEyeY, camEyeZ)
-        GLES20.glUniform3f(lit.uHeroPos, hero.x, 0f, hero.z)
-        GLES20.glUniform3fv(lit.uLightPos, 5, lightPos, 0)
-        GLES20.glUniform3fv(lit.uLightColor, 5, lightCol, 0)
-        GLES20.glUniform1fv(lit.uLightRadius, 5, lightRad, 0)
-        GLES20.glUniform1f(lit.uFogStart, 60f)
-        GLES20.glUniform1f(lit.uFogEnd, 110f)
-        GLES20.glUniform1i(lit.uTex, 0)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        beginLitPass(
+            camEyeX, camEyeY, camEyeZ,
+            hero.x, hero.z,
+            0.78f, 0.80f, 0.84f,
+            bgR, bgG, bgB,
+            fogStart = 60f, fogEnd = 110f,
+            shadowStrength = if (shadowMap.isAvailable) 0.48f else 0f
+        )
 
         dungeonMeshes?.let { dm ->
             drawStaticLit(dm.floorMesh, textures.checkerGrid, 1.0f, 1.0f, 1.0f, 0.0f)
@@ -696,7 +700,7 @@ class IsometricGLRenderer(
         }
 
         // Articulated hero model inside greybox sandbox for clear proportion & motion inspection
-        drawHero(dt)
+        drawHero(heroPose, dt)
 
         // Unlit pass: contact shadow + exact collision radius ring + soft footstep/dash dust
         GLES20.glUseProgram(unlit.programId)
@@ -704,8 +708,9 @@ class IsometricGLRenderer(
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
         GLES20.glUniform1i(unlit.uTex, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
-        drawGroundSprite(hero.x, 0.015f, hero.z, 0.86f, 0.86f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.42f)
+        drawGroundSprite(hero.x, 0.015f, hero.z, 0.86f, 0.86f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.26f)
         if (hero.touchingWall) {
             drawRing(hero.x, 0.03f, hero.z, hero.radius, 0.95f, 0.32f, 0.28f, 0.98f)
         } else {
@@ -725,8 +730,99 @@ class IsometricGLRenderer(
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
-    private fun drawHero(dt: Float) {
-        val pose = heroAnimator.update(simulation, dt)
+    private fun renderShadowPass(
+        heroX: Float,
+        heroZ: Float,
+        heroPose: HeroPose,
+        time: Float,
+        includeWorldProps: Boolean
+    ) {
+        shadowMap.updateLightMatrix(heroX, 0f, heroZ)
+        shadowMap.begin()
+        lit.activeShadowProgram = shadowMap.program
+        activeVp = shadowMap.lightSpaceMatrix
+        try {
+            dungeonMeshes?.let { dm ->
+                drawStaticLit(dm.wallMesh, textures.white, 1f, 1f, 1f, 0f)
+                drawStaticLit(dm.capMesh, textures.white, 1f, 1f, 1f, 0f)
+            }
+            if (includeWorldProps) {
+                val floor = simulation.floor
+                floor.anvil?.let { anvil ->
+                    if (hypot(anvil.x - heroX, anvil.z - heroZ) <= 10.5f) {
+                        drawCylinder(anvil.x, 0.22f, anvil.z, 0.68f, 0.44f, textures.wood, 1f, 1f, 1f, 0f)
+                        drawBox(anvil.x, 0.52f, anvil.z, 0.3f, 0.58f, 0.22f, 0.28f, textures.iron, 1f, 1f, 1f, 0f)
+                        drawBox(anvil.x, 0.66f, anvil.z, 0.3f, 0.82f, 0.14f, 0.34f, textures.iron, 1f, 1f, 1f, 0f)
+                    }
+                }
+                for (w in floor.windows) {
+                    if (hypot(w.x - heroX, w.z - heroZ) > 10.5f) continue
+                    envRenderer.drawMoonWindowFrame(lit, activeVp, w)
+                }
+                for (b in floor.braziers) {
+                    if (hypot(b.x - heroX, b.z - heroZ) > 10.0f) continue
+                    envRenderer.drawWallTorch(lit, activeVp, b)
+                }
+                for (o in floor.obstacles) {
+                    if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > 10.5f) continue
+                    drawObstacle(o, time)
+                }
+                for (p in floor.props) {
+                    if (!p.alive || hypot(p.x - heroX, p.z - heroZ) > 10.5f) continue
+                    if (p.kind == PropKind.BARREL) {
+                        drawCylinder(p.x, 0.34f, p.z, 0.54f, 0.68f, textures.wood, 1f, 1f, 1f, 0f)
+                    } else {
+                        drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.wood, 1f, 1f, 1f, 0f)
+                    }
+                }
+                for (e in floor.enemies) {
+                    if (hypot(e.x - heroX, e.z - heroZ) > 9.5f) continue
+                    enemyRenderer.draw(lit, activeVp, textures, e, time)
+                }
+            }
+            heroRenderer.draw(lit, activeVp, textures, simulation, heroPose)
+        } finally {
+            lit.activeShadowProgram = null
+            activeVp = vpMatrix
+            shadowMap.end(viewWidth, viewHeight)
+        }
+    }
+
+    private fun beginLitPass(
+        camEyeX: Float, camEyeY: Float, camEyeZ: Float,
+        heroX: Float, heroZ: Float,
+        ambR: Float, ambG: Float, ambB: Float,
+        fogR: Float, fogG: Float, fogB: Float,
+        fogStart: Float, fogEnd: Float,
+        shadowStrength: Float
+    ) {
+        GLES20.glUseProgram(lit.programId)
+        lit.resetFrameState()
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(true)
+        GLES20.glUniformMatrix4fv(lit.uLightSpace, 1, false, shadowMap.lightSpaceMatrix, 0)
+        GLES20.glUniform3f(lit.uKeyLightDir, ShadowMap.KEY_LIGHT_DIR[0], ShadowMap.KEY_LIGHT_DIR[1], ShadowMap.KEY_LIGHT_DIR[2])
+        GLES20.glUniform3f(lit.uAmbient, ambR, ambG, ambB)
+        GLES20.glUniform3f(lit.uFogColor, fogR, fogG, fogB)
+        GLES20.glUniform3f(lit.uCameraPos, camEyeX, camEyeY, camEyeZ)
+        GLES20.glUniform3f(lit.uHeroPos, heroX, 0f, heroZ)
+        GLES20.glUniform3fv(lit.uLightPos, 5, lightPos, 0)
+        GLES20.glUniform3fv(lit.uLightColor, 5, lightCol, 0)
+        GLES20.glUniform1fv(lit.uLightRadius, 5, lightRad, 0)
+        GLES20.glUniform1f(lit.uFogStart, fogStart)
+        GLES20.glUniform1f(lit.uFogEnd, fogEnd)
+        GLES20.glUniform1f(lit.uShadowStrength, shadowStrength)
+        GLES20.glUniform1f(lit.uShadowTexelSize, 1f / shadowMap.size)
+        GLES20.glUniform1i(lit.uTex, 0)
+        GLES20.glUniform1i(lit.uNormalMap, 1)
+        GLES20.glUniform1i(lit.uOrmMap, 2)
+        GLES20.glUniform1i(lit.uShadowMap, 3)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    private fun drawHero(pose: HeroPose, dt: Float) {
         heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
         weaponTrailRenderer.update(
             pose = pose,
@@ -740,7 +836,7 @@ class IsometricGLRenderer(
 
     private fun drawObstacle(o: ObstacleSim, time: Float) {
         if (!o.alive && o.breakAnim >= 1f) {
-            if (o.isDestructible) envRenderer.drawObstacleDebris(lit, vpMatrix, o)
+            if (o.isDestructible) envRenderer.drawObstacleDebris(lit, activeVp, o)
             return
         }
         val breaking = !o.alive
@@ -767,14 +863,7 @@ class IsometricGLRenderer(
             if (bPitch != 0f) Matrix.rotateM(modelMatrix, 0, bPitch, 1f, 0f, 0f)
             if (bRoll != 0f) Matrix.rotateM(modelMatrix, 0, bRoll, 0f, 0f, 1f)
             Matrix.scaleM(modelMatrix, 0, sx * scaleFade, syDim * scaleFade, sz * scaleFade)
-            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-            GLES20.glUniformMatrix4fv(lit.uModel, 1, false, modelMatrix, 0)
-            GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvpMatrix, 0)
-            GLES20.glUniform3f(lit.uTint, r, g, b)
-            GLES20.glUniform1f(lit.uSpecStrength, spec)
-            GLES20.glUniform1f(lit.uHitFlash, if (o.hitShake > 0.08f && !breaking) 0.18f else 0f)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-            cube.drawLit(lit)
+            lit.draw(cube, modelMatrix, activeVp, texId, r, g, b, spec, if (o.hitShake > 0.08f && !breaking) 0.18f else 0f)
         }
 
         val w = o.halfW * 2f
@@ -858,7 +947,7 @@ class IsometricGLRenderer(
                     val wy = (0.48f * scaleFade - dropY).coerceAtLeast(0.08f)
                     heroRenderer.drawWeaponOnRack(
                         lit = lit,
-                        vpMatrix = vpMatrix,
+                        vpMatrix = activeVp,
                         textures = textures,
                         weapon = rackLoot,
                         x = wx,
@@ -911,13 +1000,7 @@ class IsometricGLRenderer(
     }
 
     private fun drawStaticLit(mesh: GlMesh, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, identityMatrix, 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, vpMatrix, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, 0f)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        mesh.drawLit(lit)
+        lit.draw(mesh, identityMatrix, activeVp, texId, r, g, b, spec, 0f)
     }
 
     private fun drawBox(
@@ -930,14 +1013,7 @@ class IsometricGLRenderer(
         Matrix.translateM(modelMatrix, 0, x, y, z)
         if (yawRad != 0f) Matrix.rotateM(modelMatrix, 0, yawRad * (180f / PI.toFloat()), 0f, 1f, 0f)
         Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvpMatrix, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, hitFlash)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        cube.drawLit(lit)
+        lit.draw(cube, modelMatrix, activeVp, texId, r, g, b, spec, hitFlash)
     }
 
     private fun drawCylinder(
@@ -947,14 +1023,7 @@ class IsometricGLRenderer(
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, x, y, z)
         Matrix.scaleM(modelMatrix, 0, diam, height, diam)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvpMatrix, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, 0f)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        cylinder.drawLit(lit)
+        lit.draw(cylinder, modelMatrix, activeVp, texId, r, g, b, spec, 0f)
     }
 
     private fun drawGroundSprite(
@@ -1129,7 +1198,7 @@ fun IsometricGameView(
     val glView = remember {
         GLSurfaceView(context).apply {
             setEGLContextClientVersion(2)
-            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+            setEGLConfigChooser(MsaaEglConfigChooser())
             preserveEGLContextOnPause = true
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY

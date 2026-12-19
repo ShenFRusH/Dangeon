@@ -58,6 +58,14 @@ class GlMesh(data: FloatArray) {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
     }
 
+    fun drawShadow(prog: ShadowProgram) {
+        if (vertexCount == 0) return
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+        GLES20.glEnableVertexAttribArray(prog.aPos)
+        GLES20.glVertexAttribPointer(prog.aPos, 3, GLES20.GL_FLOAT, false, 32, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
     fun dispose() {
         if (vboId != 0) {
             GLES20.glDeleteBuffers(1, intArrayOf(vboId), 0)
@@ -200,53 +208,57 @@ object MeshBuilder {
         tx: Int, tz: Int,
         cullHidden: Boolean
     ) {
-        val hUv = (y1 - y0) * 0.5f
-        val wUv = (x1 - x0) * 0.5f
-        // Top cap (dark cut-away stone cross-section)
+        val uvScale = 0.5f
+        val vBot = (y1 - y0) * uvScale
+        val uX0 = x0 * uvScale
+        val uX1 = x1 * uvScale
+        val uZ0 = z0 * uvScale
+        val uZ1 = z1 * uvScale
+        // Top cap (continuous world-space UVs so adjacent wall caps flow seamlessly)
         caps.quad(
-            x0, y1, z0, 0f, 0f,
-            x0, y1, z1, 0f, 1f,
-            x1, y1, z1, 1f, 1f,
-            x1, y1, z0, 1f, 0f,
+            x0, y1, z0, uX0, uZ0,
+            x0, y1, z1, uX0, uZ1,
+            x1, y1, z1, uX1, uZ1,
+            x1, y1, z0, uX1, uZ0,
             0f, 1f, 0f
         )
         // +Z face (facing toward camera)
         if (!cullHidden || floor.tileAt(tx, tz + 1) != TILE_WALL || floor.isCutawayWall(tx, tz + 1) != floor.isCutawayWall(tx, tz)) {
             sides.quad(
-                x0, y0, z1, 0f, hUv,
-                x1, y0, z1, wUv, hUv,
-                x1, y1, z1, wUv, 0f,
-                x0, y1, z1, 0f, 0f,
+                x0, y0, z1, uX0, vBot,
+                x1, y0, z1, uX1, vBot,
+                x1, y1, z1, uX1, 0f,
+                x0, y1, z1, uX0, 0f,
                 0f, 0f, 1f
             )
         }
         // -Z face
         if (!cullHidden || floor.tileAt(tx, tz - 1) != TILE_WALL || floor.isCutawayWall(tx, tz - 1) != floor.isCutawayWall(tx, tz)) {
             sides.quad(
-                x1, y0, z0, 0f, hUv,
-                x0, y0, z0, wUv, hUv,
-                x0, y1, z0, wUv, 0f,
-                x1, y1, z0, 0f, 0f,
+                x1, y0, z0, uX1, vBot,
+                x0, y0, z0, uX0, vBot,
+                x0, y1, z0, uX0, 0f,
+                x1, y1, z0, uX1, 0f,
                 0f, 0f, -1f
             )
         }
         // +X face (facing toward camera)
         if (!cullHidden || floor.tileAt(tx + 1, tz) != TILE_WALL || floor.isCutawayWall(tx + 1, tz) != floor.isCutawayWall(tx, tz)) {
             sides.quad(
-                x1, y0, z1, 0f, hUv,
-                x1, y0, z0, wUv, hUv,
-                x1, y1, z0, wUv, 0f,
-                x1, y1, z1, 0f, 0f,
+                x1, y0, z1, uZ1, vBot,
+                x1, y0, z0, uZ0, vBot,
+                x1, y1, z0, uZ0, 0f,
+                x1, y1, z1, uZ1, 0f,
                 1f, 0f, 0f
             )
         }
         // -X face
         if (!cullHidden || floor.tileAt(tx - 1, tz) != TILE_WALL || floor.isCutawayWall(tx - 1, tz) != floor.isCutawayWall(tx, tz)) {
             sides.quad(
-                x0, y0, z0, 0f, hUv,
-                x0, y0, z1, wUv, hUv,
-                x0, y1, z1, wUv, 0f,
-                x0, y1, z0, 0f, 0f,
+                x0, y0, z0, uZ0, vBot,
+                x0, y0, z1, uZ1, vBot,
+                x0, y1, z1, uZ1, 0f,
+                x0, y1, z0, uZ0, 0f,
                 -1f, 0f, 0f
             )
         }

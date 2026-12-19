@@ -34,11 +34,11 @@ data class DevTuningConfig(
 
     // 2. Camera
     val cameraZoomUnits: Int = BASE_UNITS,
-    val cameraDistOffset: Float = 9.2f,
-    val cameraHeight: Float = 11.4f,
+    val cameraDistOffset: Float = 7.4f,
+    val cameraHeight: Float = 9.4f,
     val cameraSmoothUnits: Int = BASE_UNITS,
-    val cameraFovPortrait: Float = 46f,
-    val cameraFovLandscape: Float = 33f,
+    val cameraFovPortrait: Float = 42f,
+    val cameraFovLandscape: Float = 31f,
     val cameraShakeUnits: Int = BASE_UNITS,
 
     // 3. Hero concrete stats (from Section 2)

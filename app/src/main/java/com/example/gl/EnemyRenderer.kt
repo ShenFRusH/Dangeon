@@ -43,14 +43,7 @@ class EnemyRenderer(
         lit: LitProgram, vpMatrix: FloatArray, mesh: GlMesh, texId: Int,
         r: Float, g: Float, b: Float, spec: Float, flash: Float
     ) {
-        Matrix.multiplyMM(mvp, 0, vpMatrix, 0, stack[top], 0)
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, stack[top], 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvp, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, flash)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        mesh.drawLit(lit)
+        lit.draw(mesh, stack[top], vpMatrix, texId, r, g, b, spec, flash)
     }
 
     private fun emitScaled(

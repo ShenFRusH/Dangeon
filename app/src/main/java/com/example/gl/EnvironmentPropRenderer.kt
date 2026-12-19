@@ -47,14 +47,7 @@ internal class EnvironmentPropRenderer(
         if (pitchDeg != 0f) Matrix.rotateM(model, 0, pitchDeg, 1f, 0f, 0f)
         if (rollDeg != 0f) Matrix.rotateM(model, 0, rollDeg, 0f, 0f, 1f)
         Matrix.scaleM(model, 0, sx, sy, sz)
-        Matrix.multiplyMM(mvp, 0, vpMatrix, 0, model, 0)
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, model, 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvp, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, 0f)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        cube.drawLit(lit)
+        lit.draw(cube, model, vpMatrix, texId, r, g, b, spec, 0f)
     }
 
     private fun drawLitCylLocal(
@@ -73,14 +66,7 @@ internal class EnvironmentPropRenderer(
         if (pitchDeg != 0f) Matrix.rotateM(model, 0, pitchDeg, 1f, 0f, 0f)
         if (rollDeg != 0f) Matrix.rotateM(model, 0, rollDeg, 0f, 0f, 1f)
         Matrix.scaleM(model, 0, diam, height, diam)
-        Matrix.multiplyMM(mvp, 0, vpMatrix, 0, model, 0)
-        GLES20.glUniformMatrix4fv(lit.uModel, 1, false, model, 0)
-        GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvp, 0)
-        GLES20.glUniform3f(lit.uTint, r, g, b)
-        GLES20.glUniform1f(lit.uSpecStrength, spec)
-        GLES20.glUniform1f(lit.uHitFlash, 0f)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        cylinder.drawLit(lit)
+        lit.draw(cylinder, model, vpMatrix, texId, r, g, b, spec, 0f)
     }
 
     private fun drawUnlitQuad(

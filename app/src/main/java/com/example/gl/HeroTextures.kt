@@ -10,18 +10,18 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.opengl.GLES20
-import android.opengl.GLUtils
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Crisp 1024x1024 mipmapped procedural textures for the hero warrior.
- * Uses batched `drawLines` / `drawPoints` and repeating `BitmapShader` tiles
- * for chainmail, scale mail, and woven linen so GL context startup stays fast.
+ * Crisp 1024x1024 mipmapped procedural textures for the hero warrior, each paired with
+ * a 512x512 tangent-space normal map and packed ORM (AO/Roughness/Metallic) map.
  */
-class HeroTextures {
+class HeroTextures(private val lit: LitProgram) {
+    private val allTextureIds = ArrayList<Int>(48)
+
     val plateSteel: Int
     val chainmail: Int
     val scaleMail: Int
@@ -41,47 +41,46 @@ class HeroTextures {
 
     init {
         val sz = 1024
-        plateSteel = upload(createPlateSteel(sz), repeat = true)
-        chainmail = upload(createChainmail(sz), repeat = true)
-        scaleMail = upload(createScaleMail(sz), repeat = true)
-        gambeson = upload(createGambeson(sz), repeat = true)
-        leather = upload(createLeather(sz), repeat = true)
-        linen = upload(createLinen(sz), repeat = true)
-        woolCloak = upload(createWoolCloak(sz), repeat = true)
-        trousers = upload(createTrousers(sz), repeat = true)
-        skin = upload(createSkin(sz), repeat = true)
-        hair = upload(createHair(sz), repeat = true)
-        bladeSteel = upload(createBladeSteel(sz), repeat = true)
-        shieldWood = upload(createShieldWood(sz), repeat = true)
-        brigandine = upload(GarrisonArmorTextures.createBrigandine(sz), repeat = true)
-        rustedSteel = upload(GarrisonArmorTextures.createRustedSteel(sz), repeat = true)
-        salletSteel = upload(GarrisonArmorTextures.createSalletSteel(sz), repeat = true)
-        rustedChainmail = upload(GarrisonArmorTextures.createRustedChainmail(sz), repeat = true)
+        plateSteel = uploadPbr(createPlateSteel(sz), PbrSurfaceProfile.PLATE_STEEL)
+        chainmail = uploadPbr(createChainmail(sz), PbrSurfaceProfile.CHAINMAIL)
+        scaleMail = uploadPbr(createScaleMail(sz), PbrSurfaceProfile.SCALE_MAIL)
+        gambeson = uploadPbr(createGambeson(sz), PbrSurfaceProfile.GAMBESON)
+        leather = uploadPbr(createLeather(sz), PbrSurfaceProfile.LEATHER)
+        linen = uploadPbr(createLinen(sz), PbrSurfaceProfile.FABRIC)
+        woolCloak = uploadPbr(createWoolCloak(sz), PbrSurfaceProfile.FABRIC)
+        trousers = uploadPbr(createTrousers(sz), PbrSurfaceProfile.FABRIC)
+        skin = uploadPbr(createSkin(sz), PbrSurfaceProfile.SKIN)
+        hair = uploadPbr(createHair(sz), PbrSurfaceProfile.HAIR)
+        bladeSteel = uploadPbr(createBladeSteel(sz), PbrSurfaceProfile.BLADE_STEEL)
+        shieldWood = uploadPbr(createShieldWood(sz), PbrSurfaceProfile.DARK_WOOD)
+        brigandine = uploadPbr(GarrisonArmorTextures.createBrigandine(sz), PbrSurfaceProfile.BRIGANDINE)
+        rustedSteel = uploadPbr(GarrisonArmorTextures.createRustedSteel(sz), PbrSurfaceProfile.RUSTED_STEEL)
+        salletSteel = uploadPbr(GarrisonArmorTextures.createSalletSteel(sz), PbrSurfaceProfile.RUSTED_STEEL)
+        rustedChainmail = uploadPbr(GarrisonArmorTextures.createRustedChainmail(sz), PbrSurfaceProfile.RUSTED_CHAINMAIL)
     }
 
     fun dispose() {
-        val ids = intArrayOf(
-            plateSteel, chainmail, scaleMail, gambeson, leather, linen,
-            woolCloak, trousers, skin, hair, bladeSteel, shieldWood,
-            brigandine, rustedSteel, salletSteel, rustedChainmail
-        )
+        if (allTextureIds.isEmpty()) return
+        val ids = IntArray(allTextureIds.size) { allTextureIds[it] }
         GLES20.glDeleteTextures(ids.size, ids, 0)
+        allTextureIds.clear()
     }
 
-    private fun upload(bmp: Bitmap, repeat: Boolean): Int {
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
-        val id = ids[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
-        val wrap = if (repeat) GLES20.GL_REPEAT else GLES20.GL_CLAMP_TO_EDGE
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
-        bmp.recycle()
-        return id
+    private fun uploadPbr(
+        bmp: Bitmap,
+        profile: PbrSurfaceProfile,
+        repeat: Boolean = true,
+        mapSize: Int = 512
+    ): Int {
+        val (normalBmp, ormBmp) = PbrMapGenerator.generateBitmaps(bmp, mapSize, profile, wrap = repeat)
+        val albedoId = GlTextureHelper.upload2D(bmp, repeat = repeat, mipmap = true)
+        val normalId = GlTextureHelper.upload2D(normalBmp, repeat = repeat, mipmap = true)
+        val ormId = GlTextureHelper.upload2D(ormBmp, repeat = repeat, mipmap = true)
+        allTextureIds.add(albedoId)
+        allTextureIds.add(normalId)
+        allTextureIds.add(ormId)
+        lit.registerMaterial(albedoId, normalId, ormId, normalScale = 1.0f)
+        return albedoId
     }
 
     private fun drawMottling(

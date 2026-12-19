@@ -9,11 +9,12 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.opengl.GLES20
-import android.opengl.GLUtils
 import com.example.R
 import kotlin.random.Random
 
-class TextureAtlas(context: Context) {
+class TextureAtlas(context: Context, private val lit: LitProgram) {
+    private val allTextureIds = ArrayList<Int>(32)
+
     val stoneFloor: Int
     val stoneWall: Int
     val wood: Int
@@ -29,145 +30,142 @@ class TextureAtlas(context: Context) {
     val checkerGrid: Int
 
     init {
-        stoneFloor = loadDrawableTexture(context, R.drawable.img_stone_floor_1797592980410, 512)
-        stoneWall = loadDrawableTexture(context, R.drawable.img_stone_wall_1797592980104, 512)
-        wood = uploadBitmap(createWoodBitmap(128), repeat = true, mipmap = true)
-        carpet = uploadBitmap(createCarpetBitmap(128), repeat = true, mipmap = true)
-        iron = uploadBitmap(createIronBitmap(128), repeat = true, mipmap = true)
-        stairs = uploadBitmap(createStairsBitmap(128), repeat = false, mipmap = true)
-        white = uploadBitmap(createSolidBitmap(16, Color.WHITE), repeat = true, mipmap = false)
-        radialGlow = uploadBitmap(createRadialGlowBitmap(128), repeat = false, mipmap = false)
-        slashStreak = uploadBitmap(createSlashStreakBitmap(128), repeat = false, mipmap = false)
-        weaponTrail = uploadBitmap(createWeaponTrailBitmap(128), repeat = false, mipmap = false)
-        thrustStreak = uploadBitmap(createThrustStreakBitmap(128), repeat = false, mipmap = false)
-        smokePuff = uploadBitmap(createSmokePuffBitmap(96), repeat = false, mipmap = false)
-        checkerGrid = uploadBitmap(createCheckerGridBitmap(128), repeat = true, mipmap = true)
-    }
-
-    private fun loadDrawableTexture(context: Context, resId: Int, potSize: Int): Int {
-        val opts = BitmapFactory.Options().apply { inScaled = false }
-        val raw = BitmapFactory.decodeResource(context.resources, resId, opts)
-            ?: return uploadBitmap(createSolidBitmap(64, Color.DKGRAY), true, true)
-        val scaled = if (raw.width != potSize || raw.height != potSize) {
-            Bitmap.createScaledBitmap(raw, potSize, potSize, true).also { raw.recycle() }
-        } else {
-            raw
-        }
-        return uploadBitmap(scaled, repeat = true, mipmap = true)
-    }
-
-    private fun uploadBitmap(bmp: Bitmap, repeat: Boolean, mipmap: Boolean): Int {
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
-        val id = ids[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
-        val wrap = if (repeat) GLES20.GL_REPEAT else GLES20.GL_CLAMP_TO_EDGE
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, wrap)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(
-            GLES20.GL_TEXTURE_2D,
-            GLES20.GL_TEXTURE_MIN_FILTER,
-            if (mipmap) GLES20.GL_LINEAR_MIPMAP_LINEAR else GLES20.GL_LINEAR
+        stoneFloor = loadPbrDrawable(
+            context, R.drawable.img_stone_floor_1797592980410,
+            albedoSize = 1024, mapSize = 512, profile = PbrSurfaceProfile.STONE_FLOOR,
+            albedoGain = 1.12f, macroNoise = true
         )
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-        if (mipmap) GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
-        bmp.recycle()
+        stoneWall = loadPbrDrawable(
+            context, R.drawable.img_stone_wall_1797592980104,
+            albedoSize = 1024, mapSize = 512, profile = PbrSurfaceProfile.STONE_WALL,
+            albedoGain = 1.16f, macroNoise = true
+        )
+        wood = loadPbrDrawable(
+            context, R.drawable.img_dark_wood_1797695021394,
+            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.DARK_WOOD,
+            albedoGain = 1.38f
+        )
+        carpet = loadPbrDrawable(
+            context, R.drawable.img_crimson_carpet_1797695020455,
+            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.WOVEN_CARPET,
+            albedoGain = 1.18f
+        )
+        iron = loadPbrDrawable(
+            context, R.drawable.img_forged_iron_1797695019886,
+            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.FORGED_IRON,
+            albedoGain = 1.30f
+        )
+        stairs = uploadPbr(createStairsBitmap(512), PbrSurfaceProfile.STONE_STAIRS, repeat = false, mapSize = 512)
+        white = track(GlTextureHelper.upload2D(GlTextureHelper.createSolidBitmap(16, Color.WHITE), repeat = true, mipmap = false))
+        radialGlow = track(GlTextureHelper.upload2D(createRadialGlowBitmap(128), repeat = false, mipmap = false))
+        slashStreak = track(GlTextureHelper.upload2D(createSlashStreakBitmap(128), repeat = false, mipmap = false))
+        weaponTrail = track(GlTextureHelper.upload2D(createWeaponTrailBitmap(128), repeat = false, mipmap = false))
+        thrustStreak = track(GlTextureHelper.upload2D(createThrustStreakBitmap(128), repeat = false, mipmap = false))
+        smokePuff = track(GlTextureHelper.upload2D(createSmokePuffBitmap(96), repeat = false, mipmap = false))
+        checkerGrid = track(GlTextureHelper.upload2D(createCheckerGridBitmap(256), repeat = true, mipmap = true))
+    }
+
+    fun dispose() {
+        if (allTextureIds.isEmpty()) return
+        val ids = IntArray(allTextureIds.size) { allTextureIds[it] }
+        GLES20.glDeleteTextures(ids.size, ids, 0)
+        allTextureIds.clear()
+    }
+
+    private fun track(id: Int): Int {
+        allTextureIds.add(id)
         return id
     }
 
-    private fun createSolidBitmap(size: Int, color: Int): Bitmap =
-        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
-
-    private fun createWoodBitmap(size: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val rng = Random(42)
-        c.drawColor(Color.rgb(92, 60, 34))
-        val p = Paint()
-        val planks = 4
-        val pw = size / planks
-        for (i in 0 until planks) {
-            val tone = rng.nextInt(-14, 15)
-            p.color = Color.rgb((92 + tone).coerceIn(40, 140), (60 + tone).coerceIn(25, 95), (34 + tone).coerceIn(15, 65))
-            c.drawRect((i * pw).toFloat(), 0f, ((i + 1) * pw).toFloat(), size.toFloat(), p)
-            p.color = Color.argb(40, 30, 16, 8)
-            repeat(10) {
-                val x = i * pw + rng.nextFloat() * pw
-                c.drawLine(x, 0f, x, size.toFloat(), p)
-            }
-            p.color = Color.rgb(32, 20, 12)
-            p.strokeWidth = 2f
-            c.drawLine((i * pw).toFloat(), 0f, (i * pw).toFloat(), size.toFloat(), p)
+    private fun loadPbrDrawable(
+        context: Context,
+        resId: Int,
+        albedoSize: Int,
+        mapSize: Int,
+        profile: PbrSurfaceProfile,
+        albedoGain: Float = 1.0f,
+        macroNoise: Boolean = false
+    ): Int {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val raw = BitmapFactory.decodeResource(context.resources, resId, opts)
+            ?: return track(GlTextureHelper.upload2D(GlTextureHelper.createSolidBitmap(64, Color.DKGRAY), repeat = true, mipmap = true))
+        val scaled = if (raw.width != albedoSize || raw.height != albedoSize) {
+            Bitmap.createScaledBitmap(raw, albedoSize, albedoSize, true).also { raw.recycle() }
+        } else {
+            raw
         }
-        // Iron bands
-        p.color = Color.rgb(46, 44, 42)
-        c.drawRect(0f, size * 0.16f, size.toFloat(), size * 0.25f, p)
-        c.drawRect(0f, size * 0.75f, size.toFloat(), size * 0.84f, p)
-        return bmp
+        return uploadPbr(scaled, profile, repeat = true, mapSize = mapSize, albedoGain = albedoGain, macroNoise = macroNoise)
     }
 
-    private fun createCarpetBitmap(size: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val rng = Random(99)
-        c.drawColor(Color.rgb(108, 28, 24))
-        val p = Paint()
-        repeat(450) {
-            val x = rng.nextFloat() * size
-            val y = rng.nextFloat() * size
-            p.color = if (rng.nextBoolean()) Color.argb(28, 40, 8, 8) else Color.argb(24, 150, 56, 38)
-            c.drawRect(x, y, x + 4f, y + 4f, p)
-        }
-        // Worn brass woven border motifs
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 4f
-        p.color = Color.rgb(148, 108, 48)
-        c.drawRect(10f, 10f, size - 10f, size - 10f, p)
-        p.strokeWidth = 2f
-        p.color = Color.rgb(62, 16, 14)
-        c.drawRect(22f, 22f, size - 22f, size - 22f, p)
-        return bmp
-    }
+    private fun uploadPbr(
+        src: Bitmap,
+        profile: PbrSurfaceProfile,
+        repeat: Boolean,
+        mapSize: Int,
+        albedoGain: Float = 1.0f,
+        macroNoise: Boolean = false
+    ): Int {
+        // Derive normal/ORM maps before albedo gain so bright highlights never clip relief
+        val (normalBmp, ormBmp) = PbrMapGenerator.generateBitmaps(src, mapSize, profile, wrap = repeat)
+        val albedoBmp = PbrMapGenerator.liftAlbedo(src, albedoGain)
+        if (albedoBmp !== src) src.recycle()
 
-    private fun createIronBitmap(size: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val rng = Random(7)
-        c.drawColor(Color.rgb(38, 34, 32))
-        val p = Paint()
-        repeat(600) {
-            val x = rng.nextFloat() * size
-            val y = rng.nextFloat() * size
-            val v = rng.nextInt(24, 58)
-            p.color = Color.rgb(v, v - 2, v - 3)
-            c.drawCircle(x, y, rng.nextFloat() * 3f + 1f, p)
-        }
-        return bmp
+        val albedoId = track(GlTextureHelper.upload2D(albedoBmp, repeat = repeat, mipmap = true))
+        val normalId = track(GlTextureHelper.upload2D(normalBmp, repeat = repeat, mipmap = true))
+        val ormId = track(GlTextureHelper.upload2D(ormBmp, repeat = repeat, mipmap = true))
+        lit.registerMaterial(albedoId, normalId, ormId, normalScale = 1.0f, macroNoise = macroNoise)
+        return albedoId
     }
 
     private fun createStairsBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val p = Paint()
-        // Outer stone rim
-        c.drawColor(Color.rgb(68, 62, 56))
-        val pad = 12f
-        val inner = size - pad * 2
+        val rng = Random(314)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val s = size / 128f
+        // Outer dressed stone rim
+        c.drawColor(Color.rgb(74, 68, 62))
+        val pad = 12f * s
+        val inner = size - pad * 2f
         val steps = 6
         val sh = inner / steps
         for (i in 0 until steps) {
-            val shade = (92 - i * 14).coerceAtLeast(8)
-            p.color = Color.rgb(shade, shade - 4, shade - 6)
-            c.drawRect(pad, pad + i * sh, size - pad, pad + (i + 1) * sh, p)
-            p.color = Color.rgb((shade + 22).coerceAtMost(130), (shade + 16).coerceAtMost(120), (shade + 10).coerceAtMost(110))
-            c.drawRect(pad, pad + i * sh, size - pad, pad + i * sh + 3f, p)
+            val top = pad + i * sh
+            val bot = pad + (i + 1) * sh
+            val shade = (98 - i * 14).coerceAtLeast(10)
+            p.shader = android.graphics.LinearGradient(
+                0f, top, 0f, bot,
+                Color.rgb((shade + 10).coerceAtMost(135), (shade + 5).coerceAtMost(126), shade),
+                Color.rgb((shade - 12).coerceAtLeast(4), (shade - 14).coerceAtLeast(4), (shade - 15).coerceAtLeast(4)),
+                Shader.TileMode.CLAMP
+            )
+            c.drawRect(pad, top, size - pad, bot, p)
+            p.shader = null
+            // Worn stone tread lip highlight & riser groove
+            p.color = Color.rgb((shade + 26).coerceAtMost(148), (shade + 20).coerceAtMost(138), (shade + 14).coerceAtMost(126))
+            c.drawRect(pad, top, size - pad, top + 3.2f * s, p)
+            p.color = Color.argb(145, 10, 9, 8)
+            c.drawRect(pad, bot - 2.0f * s, size - pad, bot, p)
         }
-        // Dark border frame
+        // Subtle chiseled stone grain & wear speckle for crisp normal-map detail
+        val pts = FloatArray(1400 * 2)
+        for (i in 0 until 1400) {
+            pts[i * 2] = rng.nextFloat() * size
+            pts[i * 2 + 1] = rng.nextFloat() * size
+        }
+        p.strokeWidth = 1.6f * s
+        p.color = Color.argb(32, 18, 16, 14)
+        c.drawPoints(pts, 0, 1400, p)
+        p.color = Color.argb(26, 190, 182, 168)
+        c.drawPoints(pts, 1400, 1400, p)
+        // Weathered bronze stair border frame
         p.style = Paint.Style.STROKE
-        p.strokeWidth = 6f
-        p.color = Color.rgb(168, 126, 56)
+        p.strokeWidth = 6f * s
+        p.color = Color.rgb(174, 132, 60)
         c.drawRect(pad, pad, size - pad, size - pad, p)
+        p.strokeWidth = 2f * s
+        p.color = Color.argb(130, 32, 24, 14)
+        c.drawRect(pad + 3.5f * s, pad + 3.5f * s, size - pad - 3.5f * s, size - pad - 3.5f * s, p)
         return bmp
     }
 
@@ -320,13 +318,15 @@ class TextureAtlas(context: Context) {
         p.color = light; c.drawRect(0f, half, half, size.toFloat(), p)
         p.color = dark; c.drawRect(half, half, size.toFloat(), size.toFloat(), p)
         // Subtle 1-tile hairline border for measuring dash distance accurately
+        val border = (size / 64f).coerceAtLeast(1f)
+        val inset = border * 0.5f
         p.style = Paint.Style.STROKE
-        p.strokeWidth = 2f
+        p.strokeWidth = border
         p.color = Color.rgb(0x28, 0x2C, 0x33)
-        c.drawRect(1f, 1f, half - 1f, half - 1f, p)
-        c.drawRect(half + 1f, 1f, size - 1f, half - 1f, p)
-        c.drawRect(1f, half + 1f, half - 1f, size - 1f, p)
-        c.drawRect(half + 1f, half + 1f, size - 1f, size - 1f, p)
+        c.drawRect(inset, inset, half - inset, half - inset, p)
+        c.drawRect(half + inset, inset, size - inset, half - inset, p)
+        c.drawRect(inset, half + inset, half - inset, size - inset, p)
+        c.drawRect(half + inset, half + inset, size - inset, size - inset, p)
         return bmp
     }
 }
