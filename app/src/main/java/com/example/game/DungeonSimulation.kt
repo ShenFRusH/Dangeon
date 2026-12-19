@@ -303,6 +303,7 @@ class DungeonSimulation(
         hero.postDashTimer = 0f
         hero.evasiveBuffTimer = 0f
         hero.evasiveCooldown = 0f
+        hero.swordComboVariant = 0
         attackBlockedOnHold = false
         hero.wasDashing = false
         hero.dashDustTimer = 0f
@@ -427,6 +428,7 @@ class DungeonSimulation(
         hero.postDashTimer = 0f
         hero.evasiveBuffTimer = 0f
         hero.evasiveCooldown = 0f
+        hero.swordComboVariant = 0
         attackBlockedOnHold = false
         hero.wasDashing = false
         hero.dashDustTimer = 0f
@@ -1046,63 +1048,73 @@ class DungeonSimulation(
                 val oneShotCond = consumeOneShotCondBonusPct()
                 when (origin) {
                     HeroOrigin.MAN_AT_ARMS -> {
-                        // Shield Bash: stun & heavy knockback synced to shield thrust peak
+                        // Shield Bash: stun, knockback, prop break & env collision synced to shield thrust peak
                         startLunge(fx, fz, cfg.lungeDistStep3)
                         val sx = hero.x + fx * 0.45f; val sz = hero.z + fz * 0.45f
+                        val genId = floor.generationId
+                        val bashRange = 2.6f * cfg.meleeRangeFactor
+                        val bashYaw = hero.yaw
                         slashEffects.add(
                             SlashEffectSim(
-                                x = sx, z = sz, yaw = hero.yaw, radius = 2.25f * cfg.meleeRangeFactor, fullCircle = false,
+                                x = sx, z = sz, yaw = bashYaw, radius = 2.25f * cfg.meleeRangeFactor, fullCircle = false,
                                 r = 0.80f, g = 0.72f, b = 0.56f,
                                 life = 0.20f, maxLife = 0.20f, delay = 0.08f,
                                 height = 0.90f, tiltDeg = 0f, alpha = 0.42f, additive = false
                             )
                         )
-                        delayedVfx.add(DelayedVfx(0.10f) {
-                            spawnDustPuff(sx + fx * 0.35f, 0.16f, sz + fz * 0.35f, 7, 0.35f, 2.0f, 0.58f, 0.52f, 0.44f, 0.32f, 0.30f)
-                            spawnSparks(sx + fx * 0.4f, 0.95f, sz + fz * 0.4f, fx, fz, 4, 4.2f)
-                        })
-                        performMeleeHit(
-                            range = 2.6f * cfg.meleeRangeFactor,
-                            arcDeg = 125f,
-                            dmgMult = 1.55f,
-                            knockback = cfg.knockbackDistStep3 * 2.5f * 8.0f,
-                            stunSec = origin.skillStunSec,
-                            forceBleed = false,
-                            oneShotCondPct = oneShotCond,
-                            isComboAttack = false
-                        )
-                        smashPropsInRange(2.4f * cfg.meleeRangeFactor, audioQueue)
-                        shakeIntensity = maxOf(shakeIntensity, 0.20f)
                         audioQueue.add(AudioEvent.SHIELD_BASH)
+                        delayedVfx.add(DelayedVfx(0.10f) {
+                            if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
+                            spawnDustPuff(hero.x + fx * 0.80f, 0.16f, hero.z + fz * 0.80f, 7, 0.35f, 2.0f, 0.58f, 0.52f, 0.44f, 0.32f, 0.30f)
+                            spawnSparks(hero.x + fx * 0.85f, 0.95f, hero.z + fz * 0.85f, fx, fz, 4, 4.2f)
+                            performMeleeHit(
+                                range = bashRange,
+                                arcDeg = 125f,
+                                dmgMult = 1.55f,
+                                knockback = cfg.knockbackDistStep3 * 2.5f * 8.0f,
+                                stunSec = origin.skillStunSec,
+                                forceBleed = false,
+                                oneShotCondPct = oneShotCond,
+                                isComboAttack = false
+                            )
+                            smashPropsInRange(2.4f * cfg.meleeRangeFactor, audioQueueBuffer, bashYaw, 130f)
+                            resolveWeaponEnvCollisions(bashRange * 0.85f, bashYaw, 110f, 0.90f, false, audioQueueBuffer)
+                            shakeIntensity = maxOf(shakeIntensity, 0.20f)
+                        })
                         hapticHeavy = true
                     }
                     HeroOrigin.EXECUTIONER -> {
-                        // Whirlwind Cleave: 360° restrained steel sweep & swirling dust ring
+                        // Whirlwind Cleave: 360° restrained steel sweep & synced impact/env collision
                         val wx = hero.x; val wz = hero.z
+                        val genId = floor.generationId
+                        val whRange = 3.05f * cfg.meleeRangeFactor
+                        val whYaw = hero.yaw
                         slashEffects.add(
                             SlashEffectSim(
-                                x = wx, z = wz, yaw = hero.yaw, radius = 2.85f * cfg.meleeRangeFactor, fullCircle = true,
+                                x = wx, z = wz, yaw = whYaw, radius = 2.85f * cfg.meleeRangeFactor, fullCircle = true,
                                 r = 0.80f, g = 0.46f, b = 0.36f,
                                 life = 0.28f, maxLife = 0.28f, delay = 0.05f,
                                 height = 0.94f, alpha = 0.44f, additive = false
                             )
                         )
-                        delayedVfx.add(DelayedVfx(0.08f) {
-                            spawnDustPuff(wx, 0.14f, wz, 8, 0.85f, 1.9f, 0.52f, 0.46f, 0.40f, 0.26f, 0.30f)
-                        })
-                        performMeleeHit(
-                            range = 3.05f * cfg.meleeRangeFactor,
-                            arcDeg = 360f,
-                            dmgMult = 1.75f,
-                            knockback = cfg.knockbackDistStep3 * 1.5f * 8.0f,
-                            stunSec = origin.skillStunSec,
-                            forceBleed = true,
-                            oneShotCondPct = oneShotCond,
-                            isComboAttack = false
-                        )
-                        smashPropsInRange(2.9f * cfg.meleeRangeFactor, audioQueue)
-                        shakeIntensity = maxOf(shakeIntensity, 0.18f)
                         audioQueue.add(AudioEvent.WHIRLWIND)
+                        delayedVfx.add(DelayedVfx(0.09f) {
+                            if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
+                            spawnDustPuff(hero.x, 0.14f, hero.z, 8, 0.85f, 1.9f, 0.52f, 0.46f, 0.40f, 0.26f, 0.30f)
+                            performMeleeHit(
+                                range = whRange,
+                                arcDeg = 360f,
+                                dmgMult = 1.75f,
+                                knockback = cfg.knockbackDistStep3 * 1.5f * 8.0f,
+                                stunSec = origin.skillStunSec,
+                                forceBleed = true,
+                                oneShotCondPct = oneShotCond,
+                                isComboAttack = false
+                            )
+                            smashPropsInRange(2.9f * cfg.meleeRangeFactor, audioQueueBuffer, whYaw, 360f)
+                            resolveWeaponEnvCollisions(whRange * 0.85f, whYaw, 360f, 0.94f, true, audioQueueBuffer)
+                            shakeIntensity = maxOf(shakeIntensity, 0.18f)
+                        })
                         hapticHeavy = true
                     }
                     HeroOrigin.RANGER -> {
@@ -1152,14 +1164,19 @@ class DungeonSimulation(
                     hero.comboStep = (step + 1) % 3
                     hero.comboResetTimer = cfg.comboResetSec + stats.fencerStacks * 0.15f
                     val wpn = equippedWeapon.weaponKind ?: WeaponKind.SWORD
-                    val spec = comboSpecFor(wpn, step)
+                    if (wpn == WeaponKind.SWORD && step == 0) {
+                        // Rotate through 3 sword combo variations randomly without repeating the previous one back-to-back
+                        hero.swordComboVariant = (hero.swordComboVariant + 1 + rng.nextInt(2)) % 3
+                    }
+                    val spec = comboSpecFor(wpn, step, hero.swordComboVariant)
                     val baseDur = (if (step == 2) cfg.attackDurStep3Sec else cfg.attackDurStep12Sec) * spec.durMult
                     hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.09f, 2.2f)
                     hero.attackTimer = hero.attackDuration
                     val effRange = (wpn.range + stats.polearmBraceStacks * 0.25f) * cfg.meleeRangeFactor * spec.rangeMult
                     aimAtNearestEnemy(worldMoveX, worldMoveZ, effRange + 1.5f)
-                    val fx = sin(hero.yaw)
-                    val fz = cos(hero.yaw)
+                    val attackYaw = hero.yaw
+                    val fx = sin(attackYaw)
+                    val fz = cos(attackYaw)
                     val lungeDist = (if (step == 2) cfg.lungeDistStep3 else cfg.lungeDistStep12) * spec.lungeMult
                     startLunge(fx, fz, lungeDist)
 
@@ -1180,7 +1197,7 @@ class DungeonSimulation(
                     val slashLife = (dur * spec.lifeFrac).coerceIn(0.11f, 0.28f)
                     slashEffects.add(
                         SlashEffectSim(
-                            x = hero.x, z = hero.z, yaw = hero.yaw,
+                            x = hero.x, z = hero.z, yaw = attackYaw,
                             radius = effRange + (if (step == 2) 0.18f else 0.08f),
                             fullCircle = spec.fullCircle,
                             r = sr, g = sg, b = sb,
@@ -1195,66 +1212,73 @@ class DungeonSimulation(
                             isThrust = spec.isThrust
                         )
                     )
+                    val genId = floor.generationId
                     val swingDelay = (dur * spec.delayFrac * 0.85f).coerceAtLeast(0f)
                     if (swingDelay <= 0.02f) {
                         audioQueue.add(spec.swingAudio)
                     } else {
                         val swingEv = spec.swingAudio
                         delayedVfx.add(DelayedVfx(swingDelay) {
+                            if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
                             audioQueueBuffer.add(swingEv)
                         })
                     }
-                    if (spec.slamFrac > 0f) {
-                        val impactX = hero.x + fx * (effRange * 0.72f)
-                        val impactZ = hero.z + fz * (effRange * 0.72f)
-                        delayedVfx.add(DelayedVfx(dur * spec.slamFrac) {
-                            spawnDustPuff(impactX, 0.12f, impactZ, 8, 0.36f, 2.0f, 0.56f, 0.50f, 0.44f, 0.34f, 0.32f)
-                            spawnGroundDecal(impactX, impactZ, 0.48f, 0.12f, 0.10f, 0.09f, 0.26f, 4.5f)
-                            spawnSparks(impactX, 0.18f, impactZ, fx, fz, 5, 3.8f)
-                            shakeIntensity = maxOf(shakeIntensity, 0.16f)
-                        })
-                    }
+                    val oneShotCond = consumeOneShotCondBonusPct()
                     val comboStun = if (step == 2) {
                         maxOf(
                             if (stats.heavyImpact) 0.40f else 0f,
                             if (stats.crusherStacks > 0) 0.20f else 0f
                         )
                     } else 0f
-                    val hits = performMeleeHit(
-                        range = effRange + (if (step == 2) 0.18f * cfg.meleeRangeFactor else 0f),
-                        arcDeg = spec.arcDeg,
-                        dmgMult = dmgMult,
-                        knockback = kb,
-                        stunSec = comboStun,
-                        forceBleed = false,
-                        stunNormalOnly = true,
-                        oneShotCondPct = consumeOneShotCondBonusPct(),
-                        bonusCritPct = if (step == 2) stats.raggedRhythmStacks * 20f else 0f,
-                        baseArmorPierce = (stats.crusherStacks * 0.18f).coerceAtMost(1f),
-                        isComboAttack = true
-                    )
-                    val smashed = smashPropsInRange(effRange, audioQueue)
-                    if (hits > 0) {
-                        val hitEv = spec.hitAudio
-                        val playArmor = lastHitArmored
-                        val playCrit = step == 2 || lastHitCrit
-                        val hitDelay = (dur * spec.delayFrac).coerceAtLeast(0f)
-                        if (hitDelay <= 0.02f) {
-                            audioQueue.add(hitEv)
-                            if (playArmor) audioQueue.add(AudioEvent.HIT_ARMOR)
-                            if (playCrit) audioQueue.add(AudioEvent.HIT_CRIT)
-                        } else {
-                            delayedVfx.add(DelayedVfx(hitDelay) {
-                                audioQueueBuffer.add(hitEv)
-                                if (playArmor) audioQueueBuffer.add(AudioEvent.HIT_ARMOR)
-                                if (playCrit) audioQueueBuffer.add(AudioEvent.HIT_CRIT)
-                            })
+                    val bonusCrit = if (step == 2) stats.raggedRhythmStacks * 20f else 0f
+                    val armorPierce = (stats.crusherStacks * 0.18f).coerceAtMost(1f)
+                    val hitRange = effRange + (if (step == 2) 0.18f * cfg.meleeRangeFactor else 0f)
+                    val hitEv = spec.hitAudio
+                    val isFinisher = step == 2
+                    val contactDelay = (dur * spec.contactFrac).coerceAtLeast(0f)
+                    // Synchronize enemy damage, blood/sparks, prop breaks, env collisions, and impact audio
+                    // to the exact blade-contact frame of the animation.
+                    delayedVfx.add(DelayedVfx(contactDelay) {
+                        if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
+                        val hits = performMeleeHit(
+                            range = hitRange,
+                            arcDeg = spec.arcDeg,
+                            dmgMult = dmgMult,
+                            knockback = kb,
+                            stunSec = comboStun,
+                            forceBleed = false,
+                            stunNormalOnly = true,
+                            oneShotCondPct = oneShotCond,
+                            bonusCritPct = bonusCrit,
+                            baseArmorPierce = armorPierce,
+                            isComboAttack = true
+                        )
+                        val smashed = smashPropsInRange(effRange, audioQueueBuffer, attackYaw, spec.arcDeg + 20f)
+                        resolveWeaponEnvCollisions(effRange * 0.92f, attackYaw, spec.arcDeg, spec.height, spec.fullCircle, audioQueueBuffer)
+                        if (hits > 0) {
+                            audioQueueBuffer.add(hitEv)
+                            if (lastHitArmored) audioQueueBuffer.add(AudioEvent.HIT_ARMOR)
+                            if (isFinisher || lastHitCrit) audioQueueBuffer.add(AudioEvent.HIT_CRIT)
+                            shakeIntensity = maxOf(shakeIntensity, if (isFinisher) 0.14f else 0.06f)
+                            wearEquippedWeapon(if (isFinisher) 2 else 1)
+                        } else if (smashed > 0) {
+                            wearEquippedWeapon(1)
                         }
-                        shakeIntensity = maxOf(shakeIntensity, if (step == 2) 0.14f else 0.06f)
-                        if (step == 2) hapticHeavy = true else hapticLight = true
-                        wearEquippedWeapon(if (step == 2) 2 else 1)
-                    } else if (smashed > 0) {
-                        wearEquippedWeapon(1)
+                    })
+                    if (isFinisher) hapticHeavy = true else hapticLight = true
+                    if (spec.slamFrac > 0f) {
+                        val slamReach = effRange * 0.76f
+                        delayedVfx.add(DelayedVfx(dur * spec.slamFrac) {
+                            if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
+                            val impactX = hero.x + fx * slamReach
+                            val impactZ = hero.z + fz * slamReach
+                            spawnDustPuff(impactX, 0.12f, impactZ, 8, 0.36f, 2.0f, 0.56f, 0.50f, 0.44f, 0.34f, 0.32f)
+                            spawnStoneChips(impactX, 0.12f, impactZ, -fx, -fz, 6)
+                            spawnGroundDecal(impactX, impactZ, 0.48f, 0.12f, 0.10f, 0.09f, 0.26f, 4.5f)
+                            spawnSparks(impactX, 0.18f, impactZ, fx, fz, 5, 3.8f)
+                            audioQueueBuffer.add(AudioEvent.HIT_STONE)
+                            shakeIntensity = maxOf(shakeIntensity, 0.16f)
+                        })
                     }
                 }
             }
@@ -1625,16 +1649,33 @@ class DungeonSimulation(
         }
     }
 
-    private fun smashPropsInRange(range: Float, audioQueue: MutableList<AudioEvent>): Int {
+    private fun smashPropsInRange(
+        range: Float,
+        audioQueue: MutableList<AudioEvent>,
+        aimYaw: Float = hero.yaw,
+        arcDeg: Float = 360f
+    ): Int {
         var count = 0
         var hitCrate = false
         var hitBarrel = false
+        val halfArc = (arcDeg * 0.5f) * (PI.toFloat() / 180f)
         for (p in floor.props) {
             if (!p.alive) continue
-            if (hypot(p.x - hero.x, p.z - hero.z) <= range + 0.35f) {
+            val dx = p.x - hero.x
+            val dz = p.z - hero.z
+            val dist = hypot(dx, dz)
+            if (dist <= range + 0.35f) {
+                val angleDiff = abs(normalizeAngle(atan2(dx, dz) - aimYaw))
+                if (arcDeg < 359f && dist > 0.85f && angleDiff > halfArc) continue
                 p.alive = false
                 count++
-                if (p.kind == PropKind.BARREL) hitBarrel = true else hitCrate = true
+                if (p.kind == PropKind.BARREL) {
+                    hitBarrel = true
+                    val len = dist.coerceAtLeast(0.01f)
+                    spawnSparks(p.x, 0.44f, p.z, -dx / len, -dz / len, 4, 3.8f)
+                } else {
+                    hitCrate = true
+                }
                 spawnSplinters(p.x, 0.42f, p.z, 7)
                 spawnDustPuff(p.x, 0.25f, p.z, 4, 0.25f, 1.1f, 0.50f, 0.44f, 0.36f, 0.30f, 0.32f)
                 val roll = rng.nextFloat()
@@ -1656,6 +1697,100 @@ class DungeonSimulation(
         if (hitCrate) audioQueue.add(AudioEvent.CRATE_BREAK)
         if (hitBarrel) audioQueue.add(AudioEvent.BARREL_BREAK)
         return count
+    }
+
+    /**
+     * Sweeps the active weapon arc against dungeon environment objects (stone walls/pillars,
+     * wrought-iron braziers, and the field anvil), emitting material-accurate particles and SFX.
+     */
+    private fun resolveWeaponEnvCollisions(
+        reach: Float,
+        yaw: Float,
+        arcDeg: Float,
+        height: Float,
+        fullCircle: Boolean,
+        audioQueue: MutableList<AudioEvent>
+    ) {
+        val halfArc = if (fullCircle) PI.toFloat() else (arcDeg * 0.5f).coerceAtLeast(24f) * (PI.toFloat() / 180f)
+        val angSteps = if (fullCircle) 16 else 7
+        val radStart = (reach * 0.52f).coerceAtLeast(0.45f)
+        val radSteps = 3
+
+        var hitStone = false
+        var stoneX = 0f; var stoneZ = 0f; var stoneNx = 0f; var stoneNz = 0f
+        var hitBrazier = false
+        var brX = 0f; var brZ = 0f; var brNx = 0f; var brNz = 0f
+        var hitAnvil = false
+        var anX = 0f; var anZ = 0f; var anNx = 0f; var anNz = 0f
+
+        for (ai in 0..angSteps) {
+            val f = if (angSteps == 0) 0.5f else ai.toFloat() / angSteps
+            val ang = yaw - halfArc + halfArc * 2f * f
+            val dx = sin(ang)
+            val dz = cos(ang)
+            for (ri in 0..radSteps) {
+                val rf = if (radSteps == 0) 1f else ri.toFloat() / radSteps
+                val r = radStart + (reach - radStart) * rf
+                val px = hero.x + dx * r
+                val pz = hero.z + dz * r
+
+                if (!hitStone) {
+                    val tx = px.toInt()
+                    val tz = pz.toInt()
+                    val tile = floor.tileAt(tx, tz)
+                    if (tile == TILE_WALL || tile == TILE_PILLAR) {
+                        hitStone = true
+                        stoneX = px - dx * 0.08f
+                        stoneZ = pz - dz * 0.08f
+                        stoneNx = -dx
+                        stoneNz = -dz
+                    }
+                }
+                if (!hitAnvil) {
+                    floor.anvil?.let { anvil ->
+                        if (hypot(px - anvil.x, pz - anvil.z) <= 0.44f) {
+                            hitAnvil = true
+                            anX = px
+                            anZ = pz
+                            anNx = -dx
+                            anNz = -dz
+                        }
+                    }
+                }
+                if (!hitBrazier) {
+                    for (bi in floor.braziers.indices) {
+                        val b = floor.braziers[bi]
+                        if (hypot(px - b.x, pz - b.z) <= 0.36f) {
+                            hitBrazier = true
+                            brX = px
+                            brZ = pz
+                            brNx = -dx
+                            brNz = -dz
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        if (hitAnvil) {
+            spawnSparks(anX, 0.72f, anZ, anNx, anNz, 10, 5.6f)
+            audioQueue.add(AudioEvent.ANVIL)
+            shakeIntensity = maxOf(shakeIntensity, 0.065f)
+        }
+        if (hitBrazier) {
+            spawnSparks(brX, 0.68f, brZ, brNx, brNz, 8, 5.2f)
+            spawnSmokePuff(brX, 0.78f, brZ, brNx, brNz, 3)
+            audioQueue.add(AudioEvent.HIT_METAL_ENV)
+            shakeIntensity = maxOf(shakeIntensity, 0.055f)
+        }
+        if (hitStone) {
+            spawnSparks(stoneX, height.coerceIn(0.45f, 1.35f), stoneZ, stoneNx, stoneNz, 6, 4.8f)
+            spawnStoneChips(stoneX, height.coerceIn(0.45f, 1.35f), stoneZ, stoneNx, stoneNz, 5)
+            spawnDustPuff(stoneX, (height - 0.12f).coerceAtLeast(0.25f), stoneZ, 4, 0.22f, 1.3f, 0.54f, 0.52f, 0.48f, 0.32f, 0.26f)
+            audioQueue.add(AudioEvent.HIT_STONE)
+            shakeIntensity = maxOf(shakeIntensity, 0.055f)
+        }
     }
 
     private fun onEnemyKilled(e: EnemySim, audioQueue: MutableList<AudioEvent>) {
@@ -2120,10 +2255,29 @@ class DungeonSimulation(
             p.life -= dt
             p.x += p.vx * dt
             p.z += p.vz * dt
-            if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt())) {
+            val anvilHit = floor.anvil?.let { hypot(p.x - it.x, p.z - it.z) <= 0.44f } == true
+            val brazierHit = floor.braziers.any { hypot(p.x - it.x, p.z - it.z) <= 0.34f }
+            if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt()) || anvilHit || brazierHit) {
                 val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
-                spawnDustPuff(p.x, 0.80f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
-                spawnSparks(p.x, 0.80f, p.z, -p.vx / len, -p.vz / len, 3, 4.5f)
+                val nx = -p.vx / len
+                val nz = -p.vz / len
+                when {
+                    anvilHit -> {
+                        spawnSparks(p.x, 0.72f, p.z, nx, nz, 8, 5.2f)
+                        audioQueue.add(AudioEvent.ANVIL)
+                    }
+                    brazierHit -> {
+                        spawnSparks(p.x, 0.68f, p.z, nx, nz, 6, 4.8f)
+                        spawnSmokePuff(p.x, 0.78f, p.z, nx, nz, 3)
+                        audioQueue.add(AudioEvent.HIT_METAL_ENV)
+                    }
+                    !floor.isWalkable(p.x.toInt(), p.z.toInt()) -> {
+                        spawnDustPuff(p.x, 0.80f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
+                        spawnStoneChips(p.x, 0.80f, p.z, nx, nz, 4)
+                        spawnSparks(p.x, 0.80f, p.z, nx, nz, 4, 4.6f)
+                        audioQueue.add(AudioEvent.HIT_STONE)
+                    }
+                }
                 iter.remove()
                 continue
             }
@@ -2232,7 +2386,7 @@ class DungeonSimulation(
                     p.y = minY
                     p.vx *= 0.45f
                     p.vz *= 0.45f
-                    p.vy = if (p.kind == ParticleKind.SPARK || p.kind == ParticleKind.SPLINTER) -p.vy * 0.28f else 0f
+                    p.vy = if (p.kind == ParticleKind.SPARK || p.kind == ParticleKind.SPLINTER || p.kind == ParticleKind.STONE) -p.vy * 0.28f else 0f
                 }
             }
         }
@@ -2522,6 +2676,36 @@ class DungeonSimulation(
         }
     }
 
+    private fun spawnStoneChips(x: Float, y: Float, z: Float, dirX: Float, dirZ: Float, count: Int) {
+        if (particles.size > 160) return
+        val hasDir = abs(dirX) + abs(dirZ) > 0.05f
+        val baseA = if (hasDir) atan2(dirZ, dirX) else 0f
+        repeat(count) {
+            val a = if (hasDir) baseA + (rng.nextFloat() - 0.5f) * 1.9f else rng.nextFloat() * 6.283f
+            val s = 1.4f + rng.nextFloat() * 2.2f
+            val life = 0.28f + rng.nextFloat() * 0.26f
+            val shade = 0.42f + rng.nextFloat() * 0.18f
+            particles.add(
+                ParticleSim(
+                    x = x, y = y, z = z,
+                    vx = cos(a) * s,
+                    vy = 1.5f + rng.nextFloat() * 2.4f,
+                    vz = sin(a) * s,
+                    life = life, maxLife = life,
+                    size = 0.048f + rng.nextFloat() * 0.032f,
+                    r = shade,
+                    g = shade * 0.96f,
+                    b = shade * 0.90f,
+                    gravity = 11.8f,
+                    kind = ParticleKind.STONE,
+                    alpha = 1f,
+                    drag = 1.0f,
+                    growRate = 0f
+                )
+            )
+        }
+    }
+
     private fun spawnHealMist(x: Float, y: Float, z: Float, count: Int) {
         if (particles.size > 160) return
         repeat(count) {
@@ -2570,6 +2754,7 @@ class DungeonSimulation(
         val arcDeg: Float,
         val lungeMult: Float,
         val delayFrac: Float,
+        val contactFrac: Float,
         val lifeFrac: Float,
         val tiltDeg: Float,
         val height: Float,
@@ -2581,31 +2766,46 @@ class DungeonSimulation(
         val slamFrac: Float = 0f
     )
 
-    private fun comboSpecFor(wpn: WeaponKind, step: Int): ComboStepSpec = when (wpn) {
-        WeaponKind.SWORD -> when (step) {
-            0 -> ComboStepSpec(0.95f, 1.00f, 78f, 1.00f, 0.25f, 0.24f, -18f, 0.96f, false, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
-            1 -> ComboStepSpec(0.92f, 1.02f, 82f, 1.00f, 0.24f, 0.24f, 6f, 0.98f, true, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
-            else -> ComboStepSpec(0.90f, 1.32f, 46f, 1.28f, 0.26f, 0.22f, 0f, 1.00f, false, true, false, AudioEvent.SWING_THRUST, AudioEvent.HIT_SWORD)
+    private fun comboSpecFor(wpn: WeaponKind, step: Int, swordVariant: Int = 0): ComboStepSpec = when (wpn) {
+        // Left-hand weapon combos: forehand sweeps L->R (reverse=false), backhand sweeps R->L (reverse=true).
+        // Sword features 3 distinct variations (0=Classical Guard, 1=Wide Cleaver, 2=Crisp Duelist), all strictly:
+        // Hit 1: descending mid-torso L->R, Hit 2: chained descending mid-torso R->L, Hit 3: chained overhead cleave.
+        WeaponKind.SWORD -> when (swordVariant.mod(3)) {
+            0 -> when (step) {
+                0 -> ComboStepSpec(0.95f, 1.00f, 82f, 1.00f, 0.26f, 0.36f, 0.24f, -18f, 1.00f, false, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                1 -> ComboStepSpec(0.92f, 1.02f, 86f, 1.00f, 0.25f, 0.35f, 0.24f, 18f, 0.98f, true, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                else -> ComboStepSpec(1.02f, 1.18f, 72f, 1.12f, 0.36f, 0.47f, 0.22f, 82f, 1.06f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_SWORD, slamFrac = 0.56f)
+            }
+            1 -> when (step) {
+                0 -> ComboStepSpec(0.98f, 1.04f, 92f, 1.02f, 0.28f, 0.38f, 0.25f, -24f, 1.00f, false, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                1 -> ComboStepSpec(0.96f, 1.06f, 96f, 1.02f, 0.27f, 0.37f, 0.25f, 22f, 0.97f, true, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                else -> ComboStepSpec(1.06f, 1.22f, 78f, 1.15f, 0.38f, 0.49f, 0.23f, 72f, 1.08f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_SWORD, slamFrac = 0.58f)
+            }
+            else -> when (step) {
+                0 -> ComboStepSpec(0.90f, 0.98f, 76f, 1.00f, 0.23f, 0.33f, 0.23f, -14f, 1.02f, false, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                1 -> ComboStepSpec(0.88f, 1.00f, 80f, 1.02f, 0.22f, 0.32f, 0.23f, 14f, 1.00f, true, false, false, AudioEvent.SWING_SWORD, AudioEvent.HIT_SWORD)
+                else -> ComboStepSpec(1.00f, 1.16f, 68f, 1.18f, 0.34f, 0.45f, 0.22f, 88f, 1.10f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_SWORD, slamFrac = 0.54f)
+            }
         }
         WeaponKind.SABER -> when (step) {
-            0 -> ComboStepSpec(0.86f, 1.00f, 105f, 1.02f, 0.22f, 0.23f, -10f, 0.96f, false, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
-            1 -> ComboStepSpec(0.84f, 1.02f, 110f, 1.04f, 0.21f, 0.23f, -26f, 0.94f, true, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
-            else -> ComboStepSpec(0.88f, 1.18f, 210f, 1.18f, 0.28f, 0.26f, 0f, 0.98f, false, false, true, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
+            0 -> ComboStepSpec(0.86f, 1.00f, 105f, 1.02f, 0.22f, 0.32f, 0.23f, -10f, 0.96f, false, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
+            1 -> ComboStepSpec(0.84f, 1.02f, 110f, 1.04f, 0.21f, 0.31f, 0.23f, 26f, 0.94f, true, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
+            else -> ComboStepSpec(0.88f, 1.18f, 210f, 1.18f, 0.28f, 0.42f, 0.26f, 0f, 0.98f, false, false, true, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
         }
         WeaponKind.MACE -> when (step) {
-            0 -> ComboStepSpec(1.08f, 1.00f, 108f, 0.96f, 0.32f, 0.25f, 8f, 0.96f, false, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE)
-            1 -> ComboStepSpec(1.06f, 1.00f, 102f, 0.98f, 0.30f, 0.25f, -28f, 0.94f, true, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE)
-            else -> ComboStepSpec(1.14f, 1.12f, 92f, 1.05f, 0.38f, 0.22f, 78f, 1.06f, false, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE, slamFrac = 0.54f)
+            0 -> ComboStepSpec(1.08f, 1.00f, 108f, 0.96f, 0.32f, 0.43f, 0.25f, -8f, 0.96f, false, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE)
+            1 -> ComboStepSpec(1.06f, 1.00f, 102f, 0.98f, 0.30f, 0.41f, 0.25f, 28f, 0.94f, true, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE)
+            else -> ComboStepSpec(1.14f, 1.12f, 92f, 1.05f, 0.38f, 0.48f, 0.22f, 78f, 1.06f, true, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE, slamFrac = 0.54f)
         }
         WeaponKind.AXE -> when (step) {
-            0 -> ComboStepSpec(1.12f, 1.00f, 118f, 0.98f, 0.33f, 0.25f, 24f, 0.98f, false, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE)
-            1 -> ComboStepSpec(1.10f, 1.04f, 145f, 1.00f, 0.31f, 0.26f, 4f, 0.95f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE)
-            else -> ComboStepSpec(1.18f, 1.15f, 100f, 1.08f, 0.40f, 0.22f, 80f, 1.08f, false, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE, slamFrac = 0.56f)
+            0 -> ComboStepSpec(1.12f, 1.00f, 118f, 0.98f, 0.33f, 0.44f, 0.25f, -24f, 0.98f, false, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE)
+            1 -> ComboStepSpec(1.10f, 1.04f, 145f, 1.00f, 0.31f, 0.42f, 0.26f, -4f, 0.95f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE)
+            else -> ComboStepSpec(1.18f, 1.15f, 100f, 1.08f, 0.40f, 0.50f, 0.22f, 80f, 1.08f, true, false, false, AudioEvent.SWING_AXE, AudioEvent.HIT_AXE, slamFrac = 0.56f)
         }
         WeaponKind.HALBERD -> when (step) {
-            0 -> ComboStepSpec(1.02f, 1.18f, 48f, 1.15f, 0.28f, 0.22f, 0f, 1.02f, false, true, false, AudioEvent.SWING_THRUST, AudioEvent.HIT_HALBERD)
-            1 -> ComboStepSpec(1.12f, 1.08f, 135f, 0.96f, 0.34f, 0.26f, 5f, 0.98f, true, false, false, AudioEvent.SWING_HALBERD, AudioEvent.HIT_HALBERD)
-            else -> ComboStepSpec(1.18f, 1.14f, 86f, 1.06f, 0.40f, 0.22f, 76f, 1.08f, false, false, false, AudioEvent.SWING_HALBERD, AudioEvent.HIT_HALBERD, slamFrac = 0.56f)
+            0 -> ComboStepSpec(1.02f, 1.18f, 48f, 1.15f, 0.28f, 0.39f, 0.22f, 0f, 1.02f, false, true, false, AudioEvent.SWING_THRUST, AudioEvent.HIT_HALBERD)
+            1 -> ComboStepSpec(1.12f, 1.08f, 135f, 0.96f, 0.34f, 0.45f, 0.26f, -5f, 0.98f, true, false, false, AudioEvent.SWING_HALBERD, AudioEvent.HIT_HALBERD)
+            else -> ComboStepSpec(1.18f, 1.14f, 86f, 1.06f, 0.40f, 0.50f, 0.22f, 76f, 1.08f, true, false, false, AudioEvent.SWING_HALBERD, AudioEvent.HIT_HALBERD, slamFrac = 0.56f)
         }
     }
 

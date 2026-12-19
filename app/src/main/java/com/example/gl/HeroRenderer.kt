@@ -18,9 +18,9 @@ import kotlin.math.PI
  *  - LIGHT armor: quilted gambeson / leather jerkin & leather cowl
  *  - MEDIUM armor: riveted chainmail hauberk (or overlapping scale mail) & kettle helm
  *  - HEAVY armor: forged steel cuirass, pauldrons, greaves, cloak & barbute/greathelm
- *  - OFFHAND: 6 distinct thin curved shields matching each ArmorSetId (slung while drinking)
- *  - WEAPON: exact mesh + rarity trim + subtle tarnish when durability drops low
- *  - FLASK: leather-wrapped canteen raised in the left hand during the drink animation
+ *  - OFFHAND: 6 distinct thin curved shields on right arm (+X), slung while drinking
+ *  - WEAPON: exact mesh on left arm (-X) + rarity trim + subtle tarnish when durability drops low
+ *  - FLASK: leather-wrapped canteen raised in the right hand during the drink animation
  */
 class HeroRenderer(
     private val meshes: HeroMeshSet,
@@ -286,7 +286,7 @@ class HeroRenderer(
         )
         pop()
 
-        // === LEFT ARM (-X shield / flask side) ===
+        // === LEFT ARM (-X weapon side) ===
         drawArm(
             lit, vpMatrix, textures,
             isLeft = true,
@@ -299,11 +299,11 @@ class HeroRenderer(
             gambR = gambR, gambG = gambG, gambB = gambB,
             metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
             leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
-            wpnItem = null, offhandItem = offhandItem, pose = pose,
-            wpnWear = 1f, flash = flash
+            wpnItem = wpnItem, offhandItem = null, pose = pose,
+            wpnWear = wpnWear, flash = flash
         )
 
-        // === RIGHT ARM (+X weapon side) ===
+        // === RIGHT ARM (+X shield / flask side) ===
         drawArm(
             lit, vpMatrix, textures,
             isLeft = false,
@@ -316,8 +316,8 @@ class HeroRenderer(
             gambR = gambR, gambG = gambG, gambB = gambB,
             metalR = metalR, metalG = metalG, metalB = metalB, metalSpec = metalSpec,
             leatherR = leatherR, leatherG = leatherG, leatherB = leatherB,
-            wpnItem = wpnItem, offhandItem = null, pose = pose,
-            wpnWear = wpnWear, flash = flash
+            wpnItem = null, offhandItem = offhandItem, pose = pose,
+            wpnWear = 1f, flash = flash
         )
 
         pop() // end spine
@@ -456,23 +456,25 @@ class HeroRenderer(
         }
 
         if (isLeft) {
+            if (wpnItem != null) {
+                val wpnKind = wpnItem.weaponKind ?: WeaponKind.SWORD
+                loadTrimPalette(wpnItem.rarity)
+                drawWeapon(lit, vpMatrix, textures, wpnKind, pose, tr * wpnWear, tg * wpnWear, tb * wpnWear, wpnWear, flash)
+            }
+        } else {
             if (offhandItem != null) {
                 drawShield(lit, vpMatrix, offhandItem, pose, flash)
             }
             if (pose.holdingFlask) {
                 drawFlask(lit, vpMatrix, flash)
             }
-        } else if (wpnItem != null) {
-            val wpnKind = wpnItem.weaponKind ?: WeaponKind.SWORD
-            loadTrimPalette(wpnItem.rarity)
-            drawWeapon(lit, vpMatrix, textures, wpnKind, pose, tr * wpnWear, tg * wpnWear, tb * wpnWear, wpnWear, flash)
         }
         pop()
     }
 
     private fun drawFlask(lit: LitProgram, vpMatrix: FloatArray, flash: Float) {
         push()
-        translate(0.02f, -0.04f, 0.04f)
+        translate(-0.02f, -0.04f, 0.04f)
         rotX(90f)
         emit(lit, vpMatrix, meshes.flask, heroTex.leather, 0.50f, 0.30f, 0.18f, 0.22f, flash)
         // Brass neck collar & pale cork stopper
@@ -547,21 +549,23 @@ class HeroRenderer(
         }
 
         push()
+        // Shield meshes have outer boss face along -X; rotY(180) turns it outward along +X on the right arm
+        // while preserving triangle winding and keeping top (+Y) pointing upward along the bent forearm.
         if (pose.holdingFlask) {
-            // Sling forearm-strapped shield slightly back & aside while drinking
-            translate(-0.085f, 0.21f, -0.01f)
+            // Sling forearm-strapped shield slightly back & aside while drinking with right hand
+            translate(0.085f, 0.21f, -0.01f)
             rotX(90f)
-            rotY(-52f)
+            rotY(180f + 52f)
         } else if (isBuckler) {
-            translate(-0.055f, -0.02f, 0.03f + pose.shieldPushZ)
+            translate(0.055f, -0.02f, 0.03f + pose.shieldPushZ)
             rotX(90f + pose.shieldPitch)
-            rotY(18f + pose.shieldYaw)
-            rotZ(-6f + pose.shieldRoll)
+            rotY(180f - 18f - pose.shieldYaw)
+            rotZ(6f - pose.shieldRoll)
         } else {
-            translate(-0.070f, 0.145f, 0.015f + pose.shieldPushZ)
+            translate(0.070f, 0.145f, 0.015f + pose.shieldPushZ)
             rotX(90f + pose.shieldPitch)
-            rotY(18f + pose.shieldYaw)
-            rotZ(-6f + pose.shieldRoll)
+            rotY(180f - 18f - pose.shieldYaw)
+            rotZ(6f - pose.shieldRoll)
         }
         emit(lit, vpMatrix, shieldMesh.body, bodyTex, br, bg, bb, bSpec, flash)
         emit(lit, vpMatrix, shieldMesh.trim, heroTex.plateSteel, trimR, trimG, trimB, trimSpec, flash)
@@ -630,7 +634,7 @@ class HeroRenderer(
         flash: Float
     ) {
         push()
-        translate(0.01f, -0.04f, 0.03f)
+        translate(-0.01f, -0.04f, 0.03f)
         rotX(pose.weaponPitch)
         rotZ(pose.weaponRoll)
         rotY(pose.weaponYaw)
@@ -667,7 +671,7 @@ class HeroRenderer(
             }
             WeaponKind.SABER -> {
                 emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.09f, 0.038f, 0.042f, 0.20f, 0.34f, 0.22f, 0.15f, 0.14f, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0.055f, 0f, 0.00f, 0.13f, 0.040f, 0.15f, trimR, trimG, trimB, 0.76f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, -0.055f, 0f, 0.00f, 0.13f, 0.040f, 0.15f, trimR, trimG, trimB, 0.76f * wear, flash)
                 push()
                 translate(0f, 0f, 0.02f)
                 emit(lit, vpMatrix, meshes.saberBlade, heroTex.bladeSteel, bladeR, bladeG, bladeB, bladeSpec, flash)

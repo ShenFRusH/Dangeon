@@ -156,6 +156,7 @@ enum class ParticleKind {
     BLOOD,
     SPARK,
     SPLINTER,
+    STONE,
     SMOKE,
     MIST
 }
@@ -273,7 +274,8 @@ class HeroSim(
     var dashInvulnTimer: Float = 0f,
     var postDashTimer: Float = 0f,
     var evasiveBuffTimer: Float = 0f,
-    var evasiveCooldown: Float = 0f
+    var evasiveCooldown: Float = 0f,
+    var swordComboVariant: Int = 0
 ) {
     var radius: Float = 0.25f
 }

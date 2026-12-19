@@ -60,10 +60,10 @@ class SoundSynth(context: Context) {
         Thread({
             if (released) return@Thread
             try {
-                // Remove legacy v1 cache directory to keep storage clean.
-                val legacyDir = File(appCacheDir, "iron_vow_sfx")
-                if (legacyDir.exists()) {
-                    legacyDir.deleteRecursively()
+                // Remove legacy cache directories to keep storage clean.
+                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2")) {
+                    val legacyDir = File(appCacheDir, oldName)
+                    if (legacyDir.exists()) legacyDir.deleteRecursively()
                 }
                 val dir = File(appCacheDir, CACHE_DIR_NAME).apply { mkdirs() }
                 for (event in AudioEvent.entries) {
@@ -138,6 +138,8 @@ class SoundSynth(context: Context) {
         AudioEvent.PLAYER_HURT, AudioEvent.ENEMY_DIE -> 0.88f
         AudioEvent.WHIRLWIND, AudioEvent.CROSSBOW, AudioEvent.WAR_CRY -> 0.84f
         AudioEvent.ANVIL -> 0.80f
+        AudioEvent.HIT_METAL_ENV -> 0.78f
+        AudioEvent.HIT_STONE -> 0.76f
         AudioEvent.STAIRS -> 0.76f
         AudioEvent.LEVEL_UP -> 0.78f
     }
@@ -202,6 +204,8 @@ class SoundSynth(context: Context) {
             AudioEvent.LOOT_GEAR -> synthLootGear(rng)
             AudioEvent.LEVEL_UP -> synthLevelUp(rng)
             AudioEvent.ANVIL -> synthAnvil(rng)
+            AudioEvent.HIT_STONE -> synthHitStone(rng)
+            AudioEvent.HIT_METAL_ENV -> synthHitMetalEnv(rng)
             AudioEvent.STAIRS -> synthStairs(rng)
         }
         return finalizePcm(buf)
@@ -503,6 +507,47 @@ class SoundSynth(context: Context) {
         addMetalPartial(out, 0.0f, 2410.0, 22.0, 0.28)
         addMetalPartial(out, 0.0f, 3340.0, 28.0, 0.20)
         addMetalPartial(out, 0.0f, 4280.0, 34.0, 0.14)
+        return out
+    }
+
+    private fun synthHitStone(rng: Random): DoubleArray {
+        val out = alloc(0.24f)
+        val flintBp = Biquad().setBP(sampleRate, 3600.0, 2.4)
+        val gritBp = Biquad().setBP(sampleRate, 1750.0, 1.5)
+        val thudOsc = PhaseOsc()
+        for (i in out.indices) {
+            val t = i * invSr
+            val n = rng.white()
+            val thud = thudOsc.sin(155.0 * exp(-t * 28.0) + 64.0) * exp(-t * 36.0) * 0.56
+            val flint = flintBp.process(n) * exp(-t * 72.0) * 0.92
+            val grit = gritBp.process(n) * exp(-t * 28.0) * 0.48
+            out[i] = thud + flint + grit
+        }
+        // High steel-on-stone spark ring + cascading pebble ticks
+        addMetalPartial(out, 0.0f, 2840.0, 34.0, 0.30)
+        addMetalPartial(out, 0.0f, 4120.0, 40.0, 0.22)
+        addWoodSnap(out, 0.018f, 0.025f, 3100.0, 0.30, rng)
+        addWoodSnap(out, 0.068f, 0.022f, 2680.0, 0.20, rng)
+        addWoodSnap(out, 0.125f, 0.020f, 3450.0, 0.12, rng)
+        return out
+    }
+
+    private fun synthHitMetalEnv(rng: Random): DoubleArray {
+        val out = alloc(0.36f)
+        val strikeBp = Biquad().setBP(sampleRate, 3100.0, 2.1)
+        val bodyBp = Biquad().setBP(sampleRate, 920.0, 1.6)
+        for (i in out.indices) {
+            val t = i * invSr
+            val n = rng.white()
+            out[i] = strikeBp.process(n) * exp(-t * 58.0) * 0.72 +
+                bodyBp.process(n) * exp(-t * 32.0) * 0.48
+        }
+        // Hollow wrought-iron brazier bowl ring
+        addMetalPartial(out, 0.0f, 640.0, 10.5, 0.48)
+        addMetalPartial(out, 0.0f, 1185.0, 12.0, 0.38)
+        addMetalPartial(out, 0.0f, 1920.0, 16.0, 0.28)
+        addMetalPartial(out, 0.0f, 2890.0, 22.0, 0.18)
+        addMetalPartial(out, 0.0f, 3960.0, 28.0, 0.12)
         return out
     }
 
@@ -1066,7 +1111,7 @@ class SoundSynth(context: Context) {
     }
 
     private companion object {
-        const val CACHE_DIR_NAME = "iron_vow_sfx_v2"
+        const val CACHE_DIR_NAME = "iron_vow_sfx_v3"
         const val TWO_PI = 2.0 * PI
     }
 }

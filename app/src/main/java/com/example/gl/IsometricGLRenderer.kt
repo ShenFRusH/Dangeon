@@ -354,6 +354,12 @@ class IsometricGLRenderer(
                         val spin = pt.life * 9f + pt.x * 3f
                         drawBox(pt.x, pt.y, pt.z, spin, s * 1.9f, s * 0.32f, s * 0.68f, textures.wood, pt.r, pt.g, pt.b, 0.04f)
                     }
+                    ParticleKind.STONE -> {
+                        val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+                        val s = pt.size * (0.60f + frac * 0.40f)
+                        val spin = pt.life * 11f + pt.z * 5f
+                        drawBox(pt.x, pt.y, pt.z, spin, s * 1.15f, s * 0.85f, s * 0.92f, textures.stoneWall, pt.r, pt.g, pt.b, 0.08f)
+                    }
                     else -> Unit
                 }
             }
@@ -753,11 +759,18 @@ class IsometricGLRenderer(
         val mesh = if (s.fullCircle) fullRing else slashArc
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
-        val spin = if (s.fullCircle) (1f - frac) * 260f else (1f - frac) * (if (s.reverse) -45f else 45f)
-        Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()) + spin, 0f, 1f, 0f)
+        // Rotate by hero yaw, tilt slash plane (diagonal or vertical overhead), THEN sweep along that plane
+        // so vertical chops travel cleanly top-to-bottom without sideways wobble.
+        Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()), 0f, 1f, 0f)
         if (!s.fullCircle && s.tiltDeg != 0f) {
             Matrix.rotateM(modelMatrix, 0, s.tiltDeg, 0f, 0f, 1f)
         }
+        val spin = if (s.fullCircle) {
+            -(1f - frac) * 260f
+        } else {
+            (1f - frac) * (if (s.reverse) -38f else 38f)
+        }
+        Matrix.rotateM(modelMatrix, 0, spin, 0f, 1f, 0f)
         val sc = s.radius * (0.90f + (1f - frac) * 0.14f)
         Matrix.scaleM(modelMatrix, 0, if (s.reverse) -sc else sc, 1f, sc)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)

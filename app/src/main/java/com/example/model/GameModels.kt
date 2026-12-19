@@ -798,7 +798,9 @@ enum class AudioEvent {
     ANVIL,
     STAIRS,
     ENEMY_DIE,
-    BOSS_SLAM
+    BOSS_SLAM,
+    HIT_STONE,
+    HIT_METAL_ENV
 }
 
 data class ForgeUpgradeUi(

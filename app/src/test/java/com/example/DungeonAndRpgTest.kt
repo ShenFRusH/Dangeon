@@ -10,9 +10,14 @@ import com.example.model.ForgeUpgradeType
 import com.example.model.HeroOrigin
 import com.example.model.ItemRarity
 import com.example.model.PerkId
+import com.example.game.ParticleKind
+import com.example.game.TILE_WALL
+import com.example.model.AudioEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
 
@@ -508,7 +513,7 @@ class DungeonAndRpgTest {
         assertTrue(DungeonGenerator.generate(6, seed = 42L).enemies.any { it.kind.isBoss })
 
         assertEquals(6, com.example.model.ArmorSetId.entries.size)
-        assertEquals(39, com.example.model.AudioEvent.entries.size)
+        assertEquals(41, AudioEvent.entries.size)
     }
 
     @Test
@@ -631,5 +636,166 @@ class DungeonAndRpgTest {
         assertEquals(687f, wardenF3.maxHp, 0.01f) // round(505 * 1.36)
         assertEquals(27, wardenF3.damage)         // round(21 * 1.28)
         assertEquals(17, wardenF3.armor)          // 14 + 3
+    }
+
+    @Test
+    fun swordComboVariationsAndEnvCollisionsSynced() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val audio = captureAudio(sim)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+
+        // 1. All 3 sword combo variations rotate randomly with no back-to-back repeats
+        val seenVariants = mutableSetOf<Int>()
+        var prevVariant = -1
+        repeat(24) { idx ->
+            sim.hero.stamina = sim.stats.maxStamina
+            sim.hero.attackTimer = 0f
+            sim.hero.comboResetTimer = 0f
+            sim.hero.comboStep = 0
+            input.triggerAttack()
+            nowMs += 16L
+            sim.step(0.016f)
+            val v = sim.hero.swordComboVariant
+            assertTrue("Variant out of range: $v", v in 0..2)
+            if (idx > 0) {
+                assertNotEquals("Sword combo variation must not repeat back-to-back", prevVariant, v)
+            }
+            prevVariant = v
+            seenVariants.add(v)
+        }
+        assertEquals("Expected all 3 sword combo variations to appear", setOf(0, 1, 2), seenVariants)
+
+        val seenParticles = mutableSetOf<ParticleKind>()
+        fun stepFramesRecording(count: Int, stopOnAudio: AudioEvent? = null): Int {
+            for (frame in 1..count) {
+                nowMs += 16L
+                sim.step(0.016f)
+                for (p in sim.particles) seenParticles.add(p.kind)
+                if (stopOnAudio != null && stopOnAudio in audio) return frame
+            }
+            return -1
+        }
+
+        // Start a fresh run so pending delayedVfx from the variant loop are cleared
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+
+        // 2. Find an interior walkable tile adjacent to a stone wall and verify delayed hit sync
+        val f = sim.floor
+        var wallTx = -1; var wallTz = -1; var floorTx = -1; var floorTz = -1
+        outer@ for (z in 1 until f.height - 1) {
+            for (x in 1 until f.width - 1) {
+                if (!f.isWalkable(x, z)) continue
+                for ((dx, dz) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                    if (f.tileAt(x + dx, z + dz) == TILE_WALL) {
+                        floorTx = x; floorTz = z
+                        wallTx = x + dx; wallTz = z + dz
+                        break@outer
+                    }
+                }
+            }
+        }
+        assertTrue("Expected a walkable tile next to a wall", floorTx >= 0)
+        sim.hero.x = floorTx + 0.5f
+        sim.hero.z = floorTz + 0.5f
+        sim.hero.yaw = atan2((wallTx + 0.5f) - sim.hero.x, (wallTz + 0.5f) - sim.hero.z)
+        sim.hero.stamina = sim.stats.maxStamina
+        sim.hero.attackTimer = 0f
+        sim.hero.comboResetTimer = 0f
+        sim.hero.comboStep = 0
+        audio.clear()
+        sim.particles.clear()
+        seenParticles.clear()
+
+        input.triggerAttack()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue("HIT_STONE must wait for contact frame, not fire during windup", AudioEvent.HIT_STONE !in audio)
+
+        val wallFrame = stepFramesRecording(35, AudioEvent.HIT_STONE)
+        assertTrue("Expected HIT_STONE at contact frame, got $audio", wallFrame > 0)
+        assertTrue("Expected stone chip particles on contact frame", ParticleKind.STONE in seenParticles)
+        assertTrue("Expected sparks on steel-vs-stone contact frame", ParticleKind.SPARK in seenParticles)
+
+        // 3. Anvil collision emits ANVIL + sparks
+        val anvil = f.anvil
+        assertTrue("Floor 1 must contain an anvil", anvil != null)
+        if (anvil != null) {
+            stepFramesRecording(30) // drain remaining frames
+            sim.hero.x = anvil.x - 0.95f
+            sim.hero.z = anvil.z
+            sim.hero.yaw = atan2(anvil.x - sim.hero.x, anvil.z - sim.hero.z)
+            sim.hero.stamina = sim.stats.maxStamina
+            sim.hero.attackTimer = 0f
+            sim.hero.comboResetTimer = 0f
+            sim.hero.comboStep = 0
+            audio.clear()
+            sim.particles.clear()
+            seenParticles.clear()
+            input.triggerAttack()
+            val anvilFrame = stepFramesRecording(36, AudioEvent.ANVIL)
+            assertTrue("Expected ANVIL audio on steel-vs-anvil hit, got $audio", anvilFrame > 0)
+            assertTrue("Expected sparks on anvil hit", ParticleKind.SPARK in seenParticles)
+        }
+
+        // 4. Brazier collision emits HIT_METAL_ENV + sparks + smoke
+        val brazier = f.braziers.firstOrNull()
+        assertTrue("Floor 1 must contain a brazier", brazier != null)
+        if (brazier != null) {
+            stepFramesRecording(30)
+            val offsets = listOf(0.95f to 0f, -0.95f to 0f, 0f to 0.95f, 0f to -0.95f)
+            val off = offsets.firstOrNull { (ox, oz) -> f.isWalkable((brazier.x + ox).toInt(), (brazier.z + oz).toInt()) }
+                ?: (0.85f to 0f)
+            sim.hero.x = brazier.x + off.first
+            sim.hero.z = brazier.z + off.second
+            sim.hero.yaw = atan2(brazier.x - sim.hero.x, brazier.z - sim.hero.z)
+            sim.hero.stamina = sim.stats.maxStamina
+            sim.hero.attackTimer = 0f
+            sim.hero.comboResetTimer = 0f
+            sim.hero.comboStep = 0
+            audio.clear()
+            sim.particles.clear()
+            seenParticles.clear()
+            input.triggerAttack()
+            val brFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
+            assertTrue("Expected HIT_METAL_ENV audio on brazier hit, got $audio", brFrame > 0)
+            assertTrue("Expected sparks on brazier hit", ParticleKind.SPARK in seenParticles)
+            assertTrue("Expected smoke on brazier hit", ParticleKind.SMOKE in seenParticles)
+        }
+
+        // 5. Crossbow bolt hitting stone wall emits HIT_STONE + stone chips + sparks
+        sim.startNewRun(HeroOrigin.RANGER, emptyMap())
+        sim.floor.enemies.clear()
+        val rf = sim.floor
+        var rwTx = -1; var rwTz = -1; var rfTx = -1; var rfTz = -1
+        outer2@ for (z in 1 until rf.height - 1) {
+            for (x in 1 until rf.width - 1) {
+                if (!rf.isWalkable(x, z)) continue
+                for ((dx, dz) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                    if (rf.tileAt(x + dx, z + dz) == TILE_WALL) {
+                        rfTx = x; rfTz = z
+                        rwTx = x + dx; rwTz = z + dz
+                        break@outer2
+                    }
+                }
+            }
+        }
+        assertTrue("Expected a walkable tile next to a wall for bolt test", rfTx >= 0)
+        sim.hero.x = rfTx + 0.5f
+        sim.hero.z = rfTz + 0.5f
+        sim.hero.yaw = atan2((rwTx + 0.5f) - sim.hero.x, (rwTz + 0.5f) - sim.hero.z)
+        sim.hero.skillCooldown = 0f
+        sim.hero.stamina = sim.stats.maxStamina
+        audio.clear()
+        sim.particles.clear()
+        seenParticles.clear()
+        input.triggerSkill()
+        val boltFrame = stepFramesRecording(30, AudioEvent.HIT_STONE)
+        assertTrue("Expected HIT_STONE when bolt hits wall, got $audio", boltFrame > 0)
+        assertTrue("Expected stone chips when bolt hits wall", ParticleKind.STONE in seenParticles)
+        assertTrue("Expected sparks when bolt hits wall", ParticleKind.SPARK in seenParticles)
     }
 }
