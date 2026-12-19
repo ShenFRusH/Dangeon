@@ -67,6 +67,7 @@ class IsometricGLRenderer(
     private lateinit var enemyMeshes: EnemyMeshSet
     private lateinit var enemyRenderer: EnemyRenderer
     private lateinit var envRenderer: EnvironmentPropRenderer
+    private lateinit var weaponTrailRenderer: WeaponTrailRenderer
     private val heroAnimator = HeroAnimator()
 
     private var dungeonMeshes: DungeonMeshSet? = null
@@ -127,6 +128,7 @@ class IsometricGLRenderer(
         envRenderer = EnvironmentPropRenderer(cube, cylinder, groundQuad, verticalQuad, textures, heroTextures)
         enemyMeshes = EnemyMeshSet.build()
         enemyRenderer = EnemyRenderer(heroMeshes, enemyMeshes, heroTextures)
+        weaponTrailRenderer = WeaponTrailRenderer()
 
         builtGenerationId = -1L
         dungeonMeshes = null
@@ -548,6 +550,9 @@ class IsometricGLRenderer(
             val camBillboardYaw = (PI / 4.0).toFloat()
             drawSoftParticles(camBillboardYaw)
 
+            // Real 3D weapon blade trail ribbon & piercing thrust wake
+            weaponTrailRenderer.draw(unlit, vpMatrix, textures)
+
             // Restrained feathered steel/air slash smears (non-additive, synced via delay)
             for (s in simulation.slashEffects) {
                 if (s.additive || s.delay > 0f) continue
@@ -633,6 +638,9 @@ class IsometricGLRenderer(
                 drawSparkStreak(pt)
             }
 
+            // Subtle leading-edge glint for bladed hero weapons
+            weaponTrailRenderer.drawGlint(unlit, vpMatrix, textures)
+
             // Any additive slash overlays (reserved for rare heavy impacts)
             for (s in simulation.slashEffects) {
                 if (!s.additive || s.delay > 0f) continue
@@ -704,6 +712,13 @@ class IsometricGLRenderer(
             drawRing(hero.x, 0.03f, hero.z, hero.radius, 0.88f, 0.62f, 0.24f, 0.85f)
         }
         drawSoftParticles((PI / 4.0).toFloat())
+        weaponTrailRenderer.draw(unlit, vpMatrix, textures)
+        for (s in simulation.slashEffects) {
+            if (s.additive || s.delay > 0f) continue
+            drawSlashEffect(s)
+        }
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        weaponTrailRenderer.drawGlint(unlit, vpMatrix, textures)
 
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -713,6 +728,14 @@ class IsometricGLRenderer(
     private fun drawHero(dt: Float) {
         val pose = heroAnimator.update(simulation, dt)
         heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
+        weaponTrailRenderer.update(
+            pose = pose,
+            heroRenderer = heroRenderer,
+            heroX = simulation.hero.x,
+            heroZ = simulation.hero.z,
+            dtRaw = dt,
+            generationId = simulation.floor.generationId
+        )
     }
 
     private fun drawObstacle(o: ObstacleSim, time: Float) {
@@ -1030,17 +1053,22 @@ class IsometricGLRenderer(
         val alpha = (s.alpha * env).coerceIn(0f, 0.85f)
         if (alpha <= 0.01f) return
         if (s.isThrust) {
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
-            Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()), 0f, 1f, 0f)
-            val len = s.radius * (0.65f + (1f - frac) * 0.55f)
-            Matrix.translateM(modelMatrix, 0, 0f, 0f, len * 0.50f)
-            Matrix.scaleM(modelMatrix, 0, 0.28f, 1f, len)
-            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-            GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.slashStreak)
+            val yawDeg = s.yaw * (180f / PI.toFloat())
+            val len = s.radius * (0.68f + (1f - frac) * 0.42f)
+            val width = 0.28f
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.thrustStreak)
             GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, alpha)
-            groundQuad.drawUnlit(unlit)
+            for (pass in 0..1) {
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
+                Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+                Matrix.translateM(modelMatrix, 0, 0f, 0f, len * 0.50f)
+                if (pass == 1) Matrix.rotateM(modelMatrix, 0, 90f, 0f, 0f, 1f)
+                Matrix.scaleM(modelMatrix, 0, width, 1f, len)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+                groundQuad.drawUnlit(unlit)
+            }
             return
         }
         val mesh = if (s.fullCircle) fullRing else slashArc
@@ -1053,7 +1081,7 @@ class IsometricGLRenderer(
             Matrix.rotateM(modelMatrix, 0, s.tiltDeg, 0f, 0f, 1f)
         }
         val spin = if (s.fullCircle) {
-            -(1f - frac) * 260f
+            (if (s.reverse) 1f else -1f) * (1f - frac) * 260f
         } else {
             (1f - frac) * (if (s.reverse) -38f else 38f)
         }

@@ -1458,4 +1458,109 @@ class DungeonAndRpgTest {
             assertTrue("Dropped loot ${d.kind} at (${d.x},${d.z}) must be reachable/standable", sim.canStand(d.x, d.z, 0.20f))
         }
     }
+
+    @Test
+    fun weaponSwingTimingAndAnimatorTrailSync() {
+        // Halberd thrust whoosh peaks quickly (23ms) so it must NOT trigger before windup ends
+        val halberdDur = 0.48f
+        val halberdDelay = DungeonSimulation.computeSwingAudioDelay(halberdDur, 0.28f, 0.39f, AudioEvent.SWING_THRUST)
+        assertTrue("Halberd thrust SFX ($halberdDelay) fired before windup ended (${halberdDur * 0.28f})", halberdDelay > halberdDur * 0.28f)
+        assertTrue("Halberd thrust SFX ($halberdDelay) fired after contact (${halberdDur * 0.39f})", halberdDelay <= halberdDur * 0.39f)
+
+        // Sword whoosh peaks at ~82ms; peak must land close to contactFrac
+        val swordDur = 0.42f
+        val swordDelay = DungeonSimulation.computeSwingAudioDelay(swordDur, 0.26f, 0.36f, AudioEvent.SWING_SWORD)
+        assertEquals(swordDur * 0.36f, swordDelay + 0.082f, 0.02f)
+
+        // Shield Bash fires SFX & compact arc right around slam peak (~0.12s), not on frame 0
+        val nowMs = 1000L
+        val input = InputState { nowMs }
+        val sim = DungeonSimulation(input)
+        val events = mutableListOf<AudioEvent>()
+        sim.listener = object : DungeonSimulation.Listener {
+            override fun onAudio(event: AudioEvent) { events.add(event) }
+            override fun onHaptic(heavy: Boolean) {}
+            override fun onLevelUp(offer: com.example.model.LevelUpOffer) {}
+            override fun onOpenAnvil(state: com.example.model.AnvilState) {}
+            override fun onFloorChanged(snapshot: com.example.model.ActiveRunData) {}
+            override fun onRunEnded(summary: com.example.model.RunSummaryData) {}
+        }
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+        sim.slashEffects.clear()
+        events.clear()
+
+        // Basic hero melee attack uses WeaponTrailRenderer (no detached static slashEffects)
+        input.triggerAttack()
+        sim.step(0.02f)
+        assertTrue("Hero basic melee must not spawn detached slashEffects", sim.slashEffects.isEmpty())
+        repeat(40) { sim.step(0.02f) }
+        sim.hero.stamina = sim.stats.maxStamina
+        events.clear()
+        sim.slashEffects.clear()
+
+        input.triggerSkill()
+        repeat(3) { sim.step(0.02f) } // 0.06s (still before 0.12s slam peak)
+        assertTrue("SHIELD_BASH fired too early at 0.06s: $events", AudioEvent.SHIELD_BASH !in events)
+        assertTrue("Shield bash arc spawned too early at 0.06s", sim.slashEffects.isEmpty())
+
+        repeat(5) { sim.step(0.02f) } // 0.16s (past 0.12s slam peak)
+        assertTrue("Expected SHIELD_BASH by 0.16s, got $events", AudioEvent.SHIELD_BASH in events)
+        val bashArc = sim.slashEffects.firstOrNull()
+        assertTrue("Expected compact shield bash arc, got $bashArc", bashArc != null && bashArc.radius <= 1.6f * sim.tuning.meleeRangeFactor)
+
+        // Whirlwind spawns a low floor dust swirl (blade arc is traced by WeaponTrailRenderer)
+        val exInput = InputState { nowMs }
+        val exSim = DungeonSimulation(exInput)
+        exSim.startNewRun(HeroOrigin.EXECUTIONER, emptyMap())
+        exSim.floor.enemies.clear()
+        exSim.slashEffects.clear()
+        exInput.triggerSkill()
+        exSim.step(0.02f)
+        val whRing = exSim.slashEffects.firstOrNull()
+        assertTrue("Expected low full-circle floor dust ring for Whirlwind, got $whRing", whRing != null && whRing.fullCircle && whRing.height <= 0.2f && !whRing.reverse)
+
+        // HeroAnimator toggles swingActive strictly inside strike windows, increments swingId, and hides trail on dash
+        val animator = com.example.gl.HeroAnimator()
+        val wpnField = DungeonSimulation::class.java.getDeclaredField("equippedWeapon").apply { isAccessible = true }
+        var prevSwingId = -1
+        for (kind in com.example.model.WeaponKind.entries) {
+            wpnField.set(sim, sim.equippedWeapon.copy(weaponKind = kind))
+            sim.hero.skillAnimTimer = 0f
+            sim.hero.dashTimer = 0f
+            sim.hero.flaskAnimTimer = 0f
+            sim.hero.isBlocking = false
+            sim.hero.swordComboVariant = 0
+            sim.hero.comboStep = 1 // activeStep = (1 + 2) % 3 = 0
+            sim.hero.attackDuration = 1.0f
+
+            // Reset between weapons
+            sim.hero.attackTimer = 0f
+            animator.update(sim, 0.016f)
+
+            // Windup (p = 0.08)
+            sim.hero.attackTimer = 0.92f
+            val windPose = animator.update(sim, 0.016f)
+            assertTrue("$kind must not be active during windup", !windPose.swingActive)
+
+            // Active strike (p = 0.40)
+            sim.hero.attackTimer = 0.60f
+            val hitPose = animator.update(sim, 0.016f)
+            assertTrue("$kind must be active at mid-strike", hitPose.swingActive)
+            assertEquals("$kind swingIsThrust mismatch", kind == com.example.model.WeaponKind.HALBERD, hitPose.swingIsThrust)
+            assertTrue("swingId must increment for $kind ($prevSwingId -> ${hitPose.swingId})", hitPose.swingId > prevSwingId)
+            prevSwingId = hitPose.swingId
+
+            // Dash interrupts active trail
+            sim.hero.dashTimer = 0.10f
+            val dashPose = animator.update(sim, 0.016f)
+            assertTrue("$kind trail must suppress during dash", !dashPose.swingActive)
+            sim.hero.dashTimer = 0f
+
+            // Recovery (p = 0.90)
+            sim.hero.attackTimer = 0.10f
+            val recPose = animator.update(sim, 0.016f)
+            assertTrue("$kind must not be active during recovery", !recPose.swingActive)
+        }
+    }
 }

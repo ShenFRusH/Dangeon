@@ -23,6 +23,8 @@ class TextureAtlas(context: Context) {
     val white: Int
     val radialGlow: Int
     val slashStreak: Int
+    val weaponTrail: Int
+    val thrustStreak: Int
     val smokePuff: Int
     val checkerGrid: Int
 
@@ -36,6 +38,8 @@ class TextureAtlas(context: Context) {
         white = uploadBitmap(createSolidBitmap(16, Color.WHITE), repeat = true, mipmap = false)
         radialGlow = uploadBitmap(createRadialGlowBitmap(128), repeat = false, mipmap = false)
         slashStreak = uploadBitmap(createSlashStreakBitmap(128), repeat = false, mipmap = false)
+        weaponTrail = uploadBitmap(createWeaponTrailBitmap(128), repeat = false, mipmap = false)
+        thrustStreak = uploadBitmap(createThrustStreakBitmap(128), repeat = false, mipmap = false)
         smokePuff = uploadBitmap(createSmokePuffBitmap(96), repeat = false, mipmap = false)
         checkerGrid = uploadBitmap(createCheckerGridBitmap(128), repeat = true, mipmap = true)
     }
@@ -209,6 +213,65 @@ class TextureAtlas(context: Context) {
                 val leadBias = (0.35f + 0.65f * u)
                 val a = (edgeAlpha * tipFade * leadBias * 255f).toInt().coerceIn(0, 255)
                 val lum = (205 + (v * 50f).toInt()).coerceIn(0, 255)
+                bmp.setPixel(x, y, Color.argb(a, lum, lum, lum))
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Striated steel/air motion-blur ribbon for the 3D weapon trail:
+     * u=0 is oldest tail (transparent), u=1 is leading blade edge (crisp with soft AA tip);
+     * v=0 is inner/base edge (soft), v=1 is outer cutting edge (sharp bright ridge).
+     */
+    private fun createWeaponTrailBitmap(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        for (y in 0 until size) {
+            val v = y.toFloat() / (size - 1)
+            val edge = when {
+                v > 0.92f -> (1f - v) / 0.08f
+                v > 0.80f -> 0.82f + 0.18f * ((v - 0.80f) / 0.12f)
+                else -> (v / 0.80f) * (v / 0.80f) * 0.82f
+            }
+            // Subtle longitudinal steel-air speed striations (strictly non-magical)
+            val streak = 0.84f + 0.10f * kotlin.math.sin(v * 29.0).toFloat() +
+                0.06f * kotlin.math.sin(v * 61.0 + 1.3).toFloat()
+            val ridge = if (v in 0.82f..0.95f) 1f else 0f
+            for (x in 0 until size) {
+                val u = x.toFloat() / (size - 1)
+                val headSoft = if (u > 0.95f) (1f - u) / 0.05f else 1f
+                val tailFade = (u * u * (0.35f + 0.65f * u)).coerceIn(0f, 1f)
+                val a = (edge * streak * headSoft * tailFade * 255f).toInt().coerceIn(0, 255)
+                val lum = (196 + (v * 38f).toInt() + (ridge * 21f).toInt()).coerceIn(0, 255)
+                bmp.setPixel(x, y, Color.argb(a, lum, lum, lum))
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Sharp tapered piercing-air needle pointing toward v=1 (+Z), centered at u=0.5,
+     * fading cleanly to transparent at v=0 (rear tail) and side edges.
+     */
+    private fun createThrustStreakBitmap(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        for (y in 0 until size) {
+            val v = y.toFloat() / (size - 1)
+            val halfWidth = when {
+                v > 0.78f -> ((1f - v) / 0.22f) * 0.42f + 0.03f
+                else -> 0.14f + (v / 0.78f) * 0.31f
+            }
+            val alongFade = when {
+                v > 0.92f -> (1f - v) / 0.08f
+                else -> (v / 0.92f) * (0.28f + 0.72f * v)
+            }
+            for (x in 0 until size) {
+                val u = x.toFloat() / (size - 1)
+                val dist = kotlin.math.abs(u - 0.5f)
+                val across = (1f - dist / halfWidth).coerceIn(0f, 1f)
+                val core = across * across
+                val a = (core * alongFade * 255f).toInt().coerceIn(0, 255)
+                val lum = (210 + (across * 45f).toInt()).coerceIn(0, 255)
                 bmp.setPixel(x, y, Color.argb(a, lum, lum, lum))
             }
         }

@@ -66,6 +66,26 @@ class DungeonSimulation(
         private const val INV_SQRT2 = 0.70710677f
         private const val WAR_CRY_COOLDOWN = 15.0f
         private const val WAR_CRY_DURATION = 4.0f
+
+        internal fun computeSwingAudioDelay(
+            dur: Float,
+            delayFrac: Float,
+            contactFrac: Float,
+            swingAudio: AudioEvent
+        ): Float {
+            val peakOffset = when (swingAudio) {
+                AudioEvent.SWING_SWORD, AudioEvent.SLASH -> 0.082f
+                AudioEvent.SWING_SABER -> 0.071f
+                AudioEvent.SWING_THRUST -> 0.023f
+                AudioEvent.SWING_AXE -> 0.135f
+                AudioEvent.SWING_MACE -> 0.131f
+                AudioEvent.SWING_HALBERD -> 0.143f
+                else -> 0.06f
+            }
+            val minDelay = (dur * delayFrac * 0.58f).coerceAtLeast(0f)
+            val maxDelay = (dur * contactFrac).coerceAtLeast(minDelay)
+            return (maxDelay - peakOffset).coerceIn(minDelay, maxDelay)
+        }
     }
 
     val lock = Any()
@@ -1088,23 +1108,23 @@ class DungeonSimulation(
                 val oneShotCond = consumeOneShotCondBonusPct()
                 when (origin) {
                     HeroOrigin.MAN_AT_ARMS -> {
-                        // Shield Bash: stun, knockback, prop break & env collision synced to shield thrust peak
+                        // Shield Bash: stun, knockback, prop break & env collision synced to shield thrust peak (0.12s)
                         startLunge(fx, fz, cfg.lungeDistStep3)
-                        val sx = hero.x + fx * 0.45f; val sz = hero.z + fz * 0.45f
                         val genId = floor.generationId
                         val bashRange = 2.6f * cfg.meleeRangeFactor
                         val bashYaw = hero.yaw
-                        slashEffects.add(
-                            SlashEffectSim(
-                                x = sx, z = sz, yaw = bashYaw, radius = 2.25f * cfg.meleeRangeFactor, fullCircle = false,
-                                r = 0.80f, g = 0.72f, b = 0.56f,
-                                life = 0.20f, maxLife = 0.20f, delay = 0.08f,
-                                height = 0.90f, tiltDeg = 0f, alpha = 0.42f, additive = false
-                            )
-                        )
-                        audioQueue.add(AudioEvent.SHIELD_BASH)
-                        delayedVfx.add(DelayedVfx(0.10f) {
+                        delayedVfx.add(DelayedVfx(0.12f) {
                             if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
+                            audioQueueBuffer.add(AudioEvent.SHIELD_BASH)
+                            slashEffects.add(
+                                SlashEffectSim(
+                                    x = hero.x + fx * 0.42f, z = hero.z + fz * 0.42f,
+                                    yaw = bashYaw, radius = 1.45f * cfg.meleeRangeFactor, fullCircle = false,
+                                    r = 0.76f, g = 0.70f, b = 0.60f,
+                                    life = 0.16f, maxLife = 0.16f, delay = 0f,
+                                    height = 0.90f, tiltDeg = 0f, alpha = 0.36f, additive = false
+                                )
+                            )
                             spawnDustPuff(hero.x + fx * 0.80f, 0.16f, hero.z + fz * 0.80f, 7, 0.35f, 2.0f, 0.58f, 0.52f, 0.44f, 0.32f, 0.30f)
                             spawnSparks(hero.x + fx * 0.85f, 0.95f, hero.z + fz * 0.85f, fx, fz, 4, 4.2f)
                             performMeleeHit(
@@ -1124,21 +1144,21 @@ class DungeonSimulation(
                         hapticHeavy = true
                     }
                     HeroOrigin.EXECUTIONER -> {
-                        // Whirlwind Cleave: 360° restrained steel sweep & synced impact/env collision
-                        val wx = hero.x; val wz = hero.z
+                        // Whirlwind Cleave: 360° blade ribbon is drawn by WeaponTrailRenderer; add low floor dust swirl
                         val genId = floor.generationId
                         val whRange = 3.05f * cfg.meleeRangeFactor
                         val whYaw = hero.yaw
                         slashEffects.add(
                             SlashEffectSim(
-                                x = wx, z = wz, yaw = whYaw, radius = 2.85f * cfg.meleeRangeFactor, fullCircle = true,
-                                r = 0.80f, g = 0.46f, b = 0.36f,
-                                life = 0.28f, maxLife = 0.28f, delay = 0.05f,
-                                height = 0.94f, alpha = 0.44f, additive = false
+                                x = hero.x, z = hero.z, yaw = whYaw,
+                                radius = 1.80f * cfg.meleeRangeFactor, fullCircle = true,
+                                r = 0.62f, g = 0.58f, b = 0.52f,
+                                life = 0.28f, maxLife = 0.28f, delay = 0.04f,
+                                height = 0.12f, reverse = false, alpha = 0.24f, additive = false
                             )
                         )
                         audioQueue.add(AudioEvent.WHIRLWIND)
-                        delayedVfx.add(DelayedVfx(0.09f) {
+                        delayedVfx.add(DelayedVfx(0.14f) {
                             if (floor.generationId != genId || runEnded || hero.dashTimer > 0f) return@DelayedVfx
                             spawnDustPuff(hero.x, 0.14f, hero.z, 8, 0.85f, 1.9f, 0.52f, 0.46f, 0.40f, 0.26f, 0.30f)
                             performMeleeHit(
@@ -1253,30 +1273,10 @@ class DungeonSimulation(
                         (if (wpn == WeaponKind.MACE) 1.2f else 1.0f) *
                         8.0f * (if (stats.heavyImpact) 1.25f else 1.0f)
                     val dur = hero.attackDuration
-                    val sr = if (step == 2) 0.88f else 0.84f
-                    val sg = if (step == 2) 0.80f else 0.83f
-                    val sb = if (step == 2) 0.68f else 0.80f
-                    val slashAlpha = if (step == 2) 0.56f else 0.46f
-                    val slashLife = (dur * spec.lifeFrac).coerceIn(0.11f, 0.28f)
-                    slashEffects.add(
-                        SlashEffectSim(
-                            x = hero.x, z = hero.z, yaw = attackYaw,
-                            radius = effRange + (if (step == 2) 0.18f else 0.08f),
-                            fullCircle = spec.fullCircle,
-                            r = sr, g = sg, b = sb,
-                            life = slashLife,
-                            maxLife = slashLife,
-                            delay = dur * spec.delayFrac,
-                            height = spec.height,
-                            tiltDeg = spec.tiltDeg,
-                            reverse = spec.reverse,
-                            alpha = slashAlpha,
-                            additive = false,
-                            isThrust = spec.isThrust
-                        )
-                    )
                     val genId = floor.generationId
-                    val swingDelay = (dur * spec.delayFrac * 0.85f).coerceAtLeast(0f)
+                    // Hero slash/thrust visuals are traced directly from the animated 3D weapon by WeaponTrailRenderer.
+                    // Delay each swing whoosh by its clip peak offset so peak loudness lands on the exact contact frame.
+                    val swingDelay = computeSwingAudioDelay(dur, spec.delayFrac, spec.contactFrac, spec.swingAudio)
                     if (swingDelay <= 0.02f) {
                         audioQueue.add(spec.swingAudio)
                     } else {
@@ -2489,7 +2489,7 @@ class DungeonSimulation(
                     0.16f, 0.16f, height = 0.92f, alpha = 0.38f, additive = false, isThrust = true
                 )
             )
-            audioQueue.add(AudioEvent.SWING_SWORD)
+            audioQueue.add(AudioEvent.SWING_THRUST)
             return if (hitByShape) damageHero(e.damage, e.x, e.z, audioQueue, e) else false
         }
 
@@ -2938,7 +2938,7 @@ class DungeonSimulation(
                     ArmorClass.HEAVY -> AudioEvent.STEP_HEAVY
                 }
                 audioQueue.add(stepEv)
-                emitArmorJingles(1.0f)
+                emitArmorJingles(0.86f + rng.nextFloat() * 0.24f)
             }
         }
         hero.lastStepCos = c
@@ -2991,7 +2991,7 @@ class DungeonSimulation(
         if (nearestDist < 9.5f) {
             torchCrackleTimer -= dt
             if (torchCrackleTimer <= 0f) {
-                torchCrackleTimer = 0.55f + rng.nextFloat() * 1.15f
+                torchCrackleTimer = 0.62f + rng.nextFloat() * 0.48f
                 val falloff = (1f - nearestDist / 9.5f).coerceIn(0.14f, 1f)
                 val gain = (falloff * kotlin.math.sqrt(falloff)).coerceIn(0.12f, 0.92f)
                 scaledAudioQueueBuffer.add(AudioEvent.TORCH_CRACKLE to gain)
@@ -3556,7 +3556,7 @@ class DungeonSimulation(
         WeaponKind.SABER -> when (step) {
             0 -> ComboStepSpec(0.86f, 1.00f, 105f, 1.02f, 0.22f, 0.32f, 0.23f, -10f, 0.96f, false, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
             1 -> ComboStepSpec(0.84f, 1.02f, 110f, 1.04f, 0.21f, 0.31f, 0.23f, 26f, 0.94f, true, false, false, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
-            else -> ComboStepSpec(0.88f, 1.18f, 210f, 1.18f, 0.28f, 0.42f, 0.26f, 0f, 0.98f, false, false, true, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
+            else -> ComboStepSpec(0.88f, 1.18f, 210f, 1.18f, 0.24f, 0.38f, 0.26f, 0f, 0.98f, false, false, true, AudioEvent.SWING_SABER, AudioEvent.HIT_SABER)
         }
         WeaponKind.MACE -> when (step) {
             0 -> ComboStepSpec(1.08f, 1.00f, 108f, 0.96f, 0.32f, 0.43f, 0.25f, -8f, 0.96f, false, false, false, AudioEvent.SWING_MACE, AudioEvent.HIT_MACE)

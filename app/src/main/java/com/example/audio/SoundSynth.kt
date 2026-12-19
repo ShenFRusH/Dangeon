@@ -38,7 +38,8 @@ class SoundSynth(context: Context) {
         )
         .build()
 
-    private val soundIds = ConcurrentHashMap<AudioEvent, Int>()
+    private val soundVariants = ConcurrentHashMap<AudioEvent, IntArray>()
+    private val lastVariantIdx = ConcurrentHashMap<AudioEvent, Int>()
     private val loadedIds = ConcurrentHashMap<Int, Boolean>()
 
     @Volatile
@@ -61,23 +62,32 @@ class SoundSynth(context: Context) {
             if (released) return@Thread
             try {
                 // Remove legacy cache directories to keep storage clean.
-                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2", "iron_vow_sfx_v3")) {
+                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2", "iron_vow_sfx_v3", "iron_vow_sfx_v4")) {
                     val legacyDir = File(appCacheDir, oldName)
                     if (legacyDir.exists()) legacyDir.deleteRecursively()
                 }
                 val dir = File(appCacheDir, CACHE_DIR_NAME).apply { mkdirs() }
                 for (event in AudioEvent.entries) {
                     if (released) break
-                    val file = File(dir, "${event.name.lowercase()}.wav")
-                    if (!file.exists() || file.length() <= 44L) {
-                        val pcm = synthesize(event)
+                    val count = variantCount(event)
+                    val ids = IntArray(count)
+                    var anyLoaded = false
+                    for (variant in 0 until count) {
                         if (released) break
-                        writeWav(file, pcm)
+                        val suffix = if (count == 1) "" else "_$variant"
+                        val file = File(dir, "${event.name.lowercase()}$suffix.wav")
+                        if (!file.exists() || file.length() <= 44L) {
+                            val pcm = synthesize(event, variant)
+                            if (released) break
+                            writeWav(file, pcm)
+                        }
+                        if (released) break
+                        val id = soundPool.load(file.absolutePath, 1)
+                        ids[variant] = id
+                        if (id != 0) anyLoaded = true
                     }
-                    if (released) break
-                    val id = soundPool.load(file.absolutePath, 1)
-                    if (id != 0) {
-                        soundIds[event] = id
+                    if (!released && anyLoaded) {
+                        soundVariants[event] = ids
                     }
                 }
             } catch (_: Exception) {
@@ -92,9 +102,11 @@ class SoundSynth(context: Context) {
 
     fun play(event: AudioEvent, pitchJitter: Float = 0.06f, gainScale: Float = 1f) {
         if (released || !enabled || volume <= 0.01f || gainScale <= 0.01f) return
-        val id = soundIds[event] ?: return
-        if (id == 0 || loadedIds[id] != true) return
-        val jitter = if (pitchJitter > 0f) (Random.nextFloat() * 2f - 1f) * pitchJitter else 0f
+        val ids = soundVariants[event] ?: return
+        val id = pickLoadedVariant(event, ids)
+        if (id == 0) return
+        val effJitter = if (pitchJitter == 0.06f) defaultPitchJitter(event) else pitchJitter
+        val jitter = if (effJitter > 0f) (Random.nextFloat() * 2f - 1f) * effJitter else 0f
         val rate = (1f + jitter).coerceIn(0.65f, 1.45f)
         val gain = (volume * eventGain(event) * gainScale).coerceIn(0f, 1f)
         if (gain <= 0.005f) return
@@ -105,9 +117,51 @@ class SoundSynth(context: Context) {
         }
     }
 
+    private fun pickLoadedVariant(event: AudioEvent, ids: IntArray): Int {
+        if (ids.size == 1) {
+            val id = ids[0]
+            return if (id != 0 && loadedIds[id] == true) id else 0
+        }
+        val prev = lastVariantIdx[event] ?: -1
+        val start = Random.nextInt(ids.size)
+        var fallback = 0
+        var fallbackIdx = -1
+        for (offset in ids.indices) {
+            val idx = (start + offset) % ids.size
+            val id = ids[idx]
+            if (id != 0 && loadedIds[id] == true) {
+                if (idx != prev) {
+                    lastVariantIdx[event] = idx
+                    return id
+                }
+                fallback = id
+                fallbackIdx = idx
+            }
+        }
+        if (fallback != 0) lastVariantIdx[event] = fallbackIdx
+        return fallback
+    }
+
+    private fun variantCount(event: AudioEvent): Int = when (event) {
+        AudioEvent.TORCH_CRACKLE,
+        AudioEvent.ARMOR_JINGLE_LIGHT,
+        AudioEvent.ARMOR_JINGLE_CHAIN,
+        AudioEvent.ARMOR_JINGLE_PLATE -> 3
+        else -> 1
+    }
+
+    private fun defaultPitchJitter(event: AudioEvent): Float = when (event) {
+        AudioEvent.TORCH_CRACKLE -> 0.11f
+        AudioEvent.ARMOR_JINGLE_LIGHT,
+        AudioEvent.ARMOR_JINGLE_CHAIN,
+        AudioEvent.ARMOR_JINGLE_PLATE -> 0.09f
+        else -> 0.06f
+    }
+
     fun release() {
         released = true
-        soundIds.clear()
+        soundVariants.clear()
+        lastVariantIdx.clear()
         loadedIds.clear()
         try {
             soundPool.release()
@@ -121,10 +175,10 @@ class SoundSynth(context: Context) {
         AudioEvent.STEP_LIGHT -> 0.50f
         AudioEvent.STEP_MEDIUM -> 0.58f
         AudioEvent.STEP_HEAVY -> 0.66f
-        AudioEvent.ARMOR_JINGLE_LIGHT -> 0.30f
-        AudioEvent.ARMOR_JINGLE_CHAIN -> 0.40f
-        AudioEvent.ARMOR_JINGLE_PLATE -> 0.48f
-        AudioEvent.TORCH_CRACKLE -> 0.34f
+        AudioEvent.ARMOR_JINGLE_LIGHT -> 0.26f
+        AudioEvent.ARMOR_JINGLE_CHAIN -> 0.32f
+        AudioEvent.ARMOR_JINGLE_PLATE -> 0.38f
+        AudioEvent.TORCH_CRACKLE -> 0.28f
         AudioEvent.STAMINA_EMPTY -> 0.46f
         AudioEvent.DASH -> 0.58f
         AudioEvent.SWING_SWORD, AudioEvent.SWING_THRUST, AudioEvent.SWING_SABER -> 0.64f
@@ -159,8 +213,8 @@ class SoundSynth(context: Context) {
         else -> 1
     }
 
-    private fun synthesize(event: AudioEvent): ShortArray {
-        val rng = Random(event.ordinal * 7919 + 421)
+    private fun synthesize(event: AudioEvent, variant: Int = 0): ShortArray {
+        val rng = Random(event.ordinal * 7919 + variant * 104729 + 421)
         val buf = when (event) {
             // --- Heavy muffled footsteps on damp dungeon flagstone ---
             AudioEvent.STEP_BARE -> synthStepBare(rng)
@@ -303,58 +357,114 @@ class SoundSynth(context: Context) {
             val grit = gritBp.process(n) * exp(-abs(t - 0.036) * 58.0) * 0.28
             out[i] = sub + cavity + weight + clack + grit
         }
-        // Heavy iron-shod sabaton contact on stone (muted, never tinny)
-        addMetalClink(out, 0.002f, 0.070f, 840.0, 1390.0, 0.22, rng)
+        // Heavy iron-shod sabaton contact on stone (tight damped iron clack, never ringing)
+        addDampedPlateKnock(out, 0.002f, 0.024f, 460.0, 0.28, rng)
         applyStoneRoom(out, mix = 0.26)
         return out
     }
 
     private fun synthArmorJingleLight(rng: Random): DoubleArray {
-        val out = alloc(0.22f)
-        val leatherBp = Biquad().setBP(sampleRate, 680.0, 2.2)
-        val strapBp = Biquad().setBP(sampleRate, 1480.0, 1.9)
+        // Supple oiled leather & quilted gambeson shifting right after heel strike (no ringing metal)
+        val out = alloc(0.25f)
+        val lead = 0.018
+        val clothBp = Biquad().setBP(sampleRate, 780.0 + rng.nextDouble() * 260.0, 1.15)
+        val highClothBp = Biquad().setBP(sampleRate, 1650.0 + rng.nextDouble() * 320.0, 1.4)
+        val creakBp = Biquad()
+        val creakBase = 270.0 + rng.nextDouble() * 75.0
+        var smooth = 0.0
         for (i in out.indices) {
-            val t = i * invSr
+            val t = i * invSr - lead
+            if (t <= 0.0) continue
+            val u = (t / 0.22).coerceIn(0.0, 1.0)
             val n = rng.white()
-            val env = sin((t / 0.22).coerceIn(0.0, 1.0) * PI).pow(1.4)
-            out[i] = (leatherBp.process(n) * 0.65 + strapBp.process(n) * 0.28) * env
+            smooth = smooth * 0.72 + n * 0.28
+            // Soft double-phase stride rustle (initial flex + settling rub)
+            val primary = exp(-t * 20.0) * (t / 0.018).coerceAtMost(1.0)
+            val secondary = exp(-abs(t - 0.105) * 28.0) * 0.58
+            val env = primary + secondary
+            val sweep = sin(PI * u.pow(0.75))
+            if (i and 15 == 0) creakBp.setBP(sampleRate, creakBase + 190.0 * sweep, 3.4)
+            val creak = creakBp.process(smooth) * (0.45 + 0.55 * sweep) * 0.62
+            val cloth = clothBp.process(n) * 0.52 + highClothBp.process(n) * 0.16
+            out[i] = (creak + cloth) * env
         }
-        // Quiet brass strap buckle tick
-        addMetalClink(out, 0.042f, 0.048f, 1860.0, 2740.0, 0.14, rng)
+        // 1-2 tiny muffled brass strap/buckle ticks
+        addDampedContact(out, 0.036f + rng.nextFloat() * 0.022f, 0.009f, 2250.0 + rng.nextDouble() * 650.0, 3.6, 0.20, rng)
+        if (rng.nextFloat() < 0.65f) {
+            addDampedContact(out, 0.112f + rng.nextFloat() * 0.028f, 0.008f, 2500.0 + rng.nextDouble() * 700.0, 3.8, 0.13, rng)
+        }
         return out
     }
 
     private fun synthArmorJingleChain(rng: Random): DoubleArray {
-        val out = alloc(0.24f)
-        val clothBp = Biquad().setBP(sampleRate, 1250.0, 1.5)
+        // Riveted mail/scale over padded gambeson: dense dry metallic whisper/rustle (zero sleigh bells)
+        val out = alloc(0.27f)
+        val lead = 0.016
+        val padBp = Biquad().setBP(sampleRate, 460.0 + rng.nextDouble() * 140.0, 1.1)
+        val gritBp = Biquad().setBP(sampleRate, 2150.0 + rng.nextDouble() * 380.0, 1.5)
         for (i in out.indices) {
-            val t = i * invSr
-            val env = exp(-t * 14.0) * (t / 0.015).coerceAtMost(1.0)
-            out[i] = clothBp.process(rng.white()) * env * 0.30
+            val t = i * invSr - lead
+            if (t <= 0.0) continue
+            val n = rng.white()
+            val p1 = exp(-t * 22.0) * (t / 0.014).coerceAtMost(1.0)
+            val p2 = exp(-abs(t - 0.112) * 26.0) * 0.56
+            val env = p1 + p2
+            out[i] = (padBp.process(n) * 0.42 + gritBp.process(n) * 0.14) * env
         }
-        // Dense damped riveted mail ring shuffle
-        addMetalClink(out, 0.008f, 0.062f, 2120.0, 3260.0, 0.24, rng)
-        addMetalClink(out, 0.032f, 0.058f, 2540.0, 3880.0, 0.20, rng)
-        addMetalClink(out, 0.062f, 0.054f, 1890.0, 2940.0, 0.18, rng)
-        addMetalClink(out, 0.095f, 0.050f, 2320.0, 3560.0, 0.13, rng)
-        applyStoneRoom(out, mix = 0.14)
+        // Primary heel-jolt ring cluster (heavily damped by wool gambeson in 7-14 ms)
+        val primaryCount = 11 + rng.nextInt(4)
+        repeat(primaryCount) {
+            val at = 0.016f + rng.nextFloat() * 0.058f
+            val dur = 0.007f + rng.nextFloat() * 0.007f
+            val freq = 2900.0 + rng.nextDouble() * 3700.0
+            val q = 3.2 + rng.nextDouble() * 2.2
+            val amp = 0.28 + rng.nextDouble() * 0.24
+            addDampedContact(out, at, dur, freq, q, amp, rng)
+        }
+        // Secondary settling shift cluster
+        val settleCount = 6 + rng.nextInt(4)
+        repeat(settleCount) {
+            val at = 0.088f + rng.nextFloat() * 0.082f
+            val dur = 0.008f + rng.nextFloat() * 0.008f
+            val freq = 2650.0 + rng.nextDouble() * 3350.0
+            val q = 3.0 + rng.nextDouble() * 2.0
+            val amp = 0.16 + rng.nextDouble() * 0.16
+            addDampedContact(out, at, dur, freq, q, amp, rng)
+        }
+        applyStoneRoom(out, mix = 0.10)
         return out
     }
 
     private fun synthArmorJinglePlate(rng: Random): DoubleArray {
-        val out = alloc(0.28f)
-        val shiftBp = Biquad().setBP(sampleRate, 880.0, 1.6)
+        // Articulated steel plate over mail & leather: heavy dull clacks + dry sliding steel (never chimes)
+        val out = alloc(0.30f)
+        val lead = 0.020
+        val leatherBp = Biquad().setBP(sampleRate, 360.0 + rng.nextDouble() * 110.0, 1.25)
+        val scrapeBp = Biquad()
+        val scrapeBase = 1620.0 + rng.nextDouble() * 360.0
         for (i in out.indices) {
-            val t = i * invSr
-            val env = exp(-t * 12.0) * (t / 0.012).coerceAtMost(1.0)
-            out[i] = shiftBp.process(rng.white()) * env * 0.34
+            val t = i * invSr - lead
+            if (t <= 0.0) continue
+            val n = rng.white()
+            val bodyEnv = exp(-t * 17.0) * (t / 0.014).coerceAtMost(1.0) + exp(-abs(t - 0.12) * 24.0) * 0.45
+            val scrapeEnv = exp(-abs(t - 0.044) * 38.0) * 0.72 + exp(-abs(t - 0.118) * 42.0) * 0.36
+            if (i and 15 == 0) {
+                scrapeBp.setBP(sampleRate, scrapeBase + 480.0 * sin(t * 28.0), 2.5)
+            }
+            out[i] = leatherBp.process(n) * bodyEnv * 0.38 + scrapeBp.process(n) * scrapeEnv * 0.28
         }
-        // Heavy articulated tasset/pauldron steel plates knocking together
-        addMetalClink(out, 0.006f, 0.088f, 760.0, 1290.0, 0.36, rng)
-        addMetalClink(out, 0.044f, 0.082f, 1080.0, 1780.0, 0.28, rng)
-        addMetalClink(out, 0.092f, 0.072f, 920.0, 1520.0, 0.20, rng)
-        addMetalClink(out, 0.138f, 0.060f, 1340.0, 2190.0, 0.12, rng)
-        applyStoneRoom(out, mix = 0.20)
+        // Strapped pauldron/tasset/cuisse damped iron knocks (in-phase inertia + secondary settle)
+        addDampedPlateKnock(out, 0.022f + rng.nextFloat() * 0.010f, 0.026f, 295.0 + rng.nextDouble() * 85.0, 0.52, rng)
+        addDampedPlateKnock(out, 0.058f + rng.nextFloat() * 0.016f, 0.022f, 430.0 + rng.nextDouble() * 120.0, 0.34, rng)
+        addDampedPlateKnock(out, 0.116f + rng.nextFloat() * 0.026f, 0.020f, 335.0 + rng.nextDouble() * 110.0, 0.24, rng)
+        // Quiet underlying mail voiders & strap settle
+        val mailCount = 6 + rng.nextInt(3)
+        repeat(mailCount) {
+            val at = 0.024f + rng.nextFloat() * 0.140f
+            val freq = 2900.0 + rng.nextDouble() * 2500.0
+            addDampedContact(out, at, 0.008f + rng.nextFloat() * 0.005f, freq, 3.6, 0.10 + rng.nextDouble() * 0.09, rng)
+        }
+        applyStoneRoom(out, mix = 0.14)
         return out
     }
 
@@ -669,23 +779,70 @@ class SoundSynth(context: Context) {
     }
 
     private fun synthTorchCrackle(rng: Random): DoubleArray {
-        val out = alloc(0.42f)
-        val roarLp = Biquad().setLP(sampleRate, 380.0, 0.85)
-        val hissBp = Biquad().setBP(sampleRate, 1750.0, 1.35)
+        // Warm oil/pitch-soaked medieval wall torch: fluttering flame draft, gentle resin sizzle,
+        // and sparse ultra-short ember ticks with smooth cosine crossfade edges.
+        val durSec = 1.08f
+        val out = alloc(durSec)
+        val fadeIn = 0.24
+        val fadeOut = 0.30
+        val dcHp = Biquad().setHP(sampleRate, 52.0, 0.707)
+        val draftLp = Biquad().setLP(sampleRate, 175.0, 0.75)
+        val bodyBp = Biquad().setBP(sampleRate, 380.0, 0.68)
+        val sizzleBp = Biquad().setBP(sampleRate, 3200.0 + rng.nextDouble() * 600.0, 0.85)
+        val p0 = rng.nextDouble() * TWO_PI
+        val p1 = rng.nextDouble() * TWO_PI
+        val p2 = rng.nextDouble() * TWO_PI
+        val p3 = rng.nextDouble() * TWO_PI
+        var brown = 0.0
+        var warm = 0.0
+        var drift = 0.0
         for (i in out.indices) {
             val t = i * invSr
-            val u = i.toDouble() / out.size
-            val env = sin(PI * u).pow(0.8)
+            val rem = durSec - t
+            val inEnv = if (t < fadeIn) 0.5 - 0.5 * cos(PI * t / fadeIn) else 1.0
+            val outEnv = if (rem < fadeOut) 0.5 - 0.5 * cos(PI * rem / fadeOut) else 1.0
+            val env = inEnv * outEnv * (0.86 + 0.14 * sin(TWO_PI * 0.88 * t + p0))
+
             val n = rng.white()
-            out[i] = (roarLp.process(n) * 0.42 + hissBp.process(n) * 0.14) * env
+            brown = brown * 0.935 + n * 0.065
+            warm = warm * 0.78 + n * 0.22
+            drift = drift * 0.9965 + rng.white() * 0.0035
+
+            // Irregular flame convection flutter
+            val lfo = 0.5 + 0.24 * sin(TWO_PI * 3.3 * t + p1) +
+                0.16 * sin(TWO_PI * 6.8 * t + p2) +
+                0.10 * sin(TWO_PI * 11.9 * t + p3) +
+                drift * 4.5
+            val flutter = lfo.coerceIn(0.18, 1.15)
+            if (i and 15 == 0) {
+                draftLp.setLP(sampleRate, 105.0 + 165.0 * flutter, 0.78)
+                bodyBp.setBP(sampleRate, 310.0 + 210.0 * flutter, 0.70)
+            }
+            val draft = draftLp.process(dcHp.process(brown)) * (1.85 + 0.65 * flutter)
+            val body = bodyBp.process(warm) * (0.56 + 0.34 * flutter)
+            val sizzle = sizzleBp.process(n) * (0.068 + 0.046 * flutter)
+            out[i] = (draft + body + sizzle) * env
         }
-        // Crisp organic resin/ember wood pops
-        val pops = 3 + rng.nextInt(3)
+        // Sparse crisp micro-ember crackles (1.5-4.5 ms, balanced against the flame body)
+        val ticks = 4 + rng.nextInt(4)
+        repeat(ticks) {
+            val at = 0.14f + rng.nextFloat() * 0.74f
+            val dur = 0.0016f + rng.nextFloat() * 0.0028f
+            val freq = 3400.0 + rng.nextDouble() * 3400.0
+            val amp = 0.56 + rng.nextDouble() * 0.54
+            addDampedContact(out, at, dur, freq, 1.9 + rng.nextDouble() * 1.1, amp, rng)
+        }
+        // 1-2 softer resin/tar bubble pops
+        val pops = 1 + rng.nextInt(2)
         repeat(pops) {
-            val at = 0.03f + rng.nextFloat() * 0.34f
-            val freq = 1400.0 + rng.nextDouble() * 2400.0
-            val amp = 0.35 + rng.nextDouble() * 0.55
-            addWoodSnap(out, at, 0.012f + rng.nextFloat() * 0.016f, freq, amp, rng)
+            val at = 0.20f + rng.nextFloat() * 0.62f
+            val dur = 0.0040f + rng.nextFloat() * 0.0032f
+            val freq = 1250.0 + rng.nextDouble() * 750.0
+            addDampedContact(out, at, dur, freq, 2.2, 0.42 + rng.nextDouble() * 0.30, rng)
+        }
+        // Gently glue crackle spikes so finalizePcm normalization never squashes the warm flame bed
+        for (i in out.indices) {
+            out[i] = tanh(out[i] * 1.25)
         }
         return out
     }
@@ -1132,6 +1289,59 @@ class SoundSynth(context: Context) {
         }
     }
 
+    /** Short heavily damped filtered-noise contact (mail ring rub, buckle tick, ember pop — no sine ring). */
+    private fun addDampedContact(
+        buf: DoubleArray,
+        startSec: Float,
+        durSec: Float,
+        freqHz: Double,
+        q: Double,
+        amp: Double,
+        rng: Random
+    ) {
+        val start = (startSec * sampleRate).toInt().coerceIn(0, buf.lastIndex)
+        val end = (start + (durSec * sampleRate).toInt().coerceAtLeast(8)).coerceAtMost(buf.size)
+        val bp = Biquad().setBP(sampleRate, freqHz, q)
+        val decay = 5.8 / durSec.toDouble().coerceAtLeast(0.0012)
+        val attackSec = (durSec * 0.12).coerceIn(0.00025, 0.0012)
+        for (i in start until end) {
+            val t = (i - start) * invSr
+            val att = (t / attackSec).coerceAtMost(1.0)
+            val env = att * exp(-t * decay)
+            buf[i] += bp.process(rng.white()) * env * amp
+        }
+    }
+
+    /** Heavy dull strapped-steel knock: damped low-mid noise + fast-dying inharmonic modes (zero bell tail). */
+    private fun addDampedPlateKnock(
+        buf: DoubleArray,
+        startSec: Float,
+        durSec: Float,
+        baseFreq: Double,
+        amp: Double,
+        rng: Random
+    ) {
+        val start = (startSec * sampleRate).toInt().coerceIn(0, buf.lastIndex)
+        val end = (start + (durSec * sampleRate).toInt().coerceAtLeast(16)).coerceAtMost(buf.size)
+        val bodyBp = Biquad().setBP(sampleRate, baseFreq * 1.35, 1.8)
+        val clickBp = Biquad().setBP(sampleRate, 2350.0, 2.2)
+        val o1 = PhaseOsc()
+        val o2 = PhaseOsc()
+        val o3 = PhaseOsc()
+        val noiseDecay = 5.4 / durSec.toDouble().coerceAtLeast(0.008)
+        val modeDecay = 7.4 / durSec.toDouble().coerceAtLeast(0.008)
+        for (i in start until end) {
+            val t = (i - start) * invSr
+            val att = (t / 0.0008).coerceAtMost(1.0)
+            val n = rng.white()
+            val body = bodyBp.process(n) * exp(-t * noiseDecay) * 0.95
+            val click = clickBp.process(n) * exp(-t * 260.0) * 0.45
+            val modes = (o1.sin(baseFreq) * 0.48 + o2.sin(baseFreq * 1.57) * 0.30 + o3.sin(baseFreq * 2.23) * 0.16) *
+                exp(-t * modeDecay) * 0.52
+            buf[i] += (body + click + modes) * att * amp
+        }
+    }
+
     private fun addMetalPartial(
         buf: DoubleArray,
         startSec: Float,
@@ -1287,7 +1497,7 @@ class SoundSynth(context: Context) {
     }
 
     private companion object {
-        const val CACHE_DIR_NAME = "iron_vow_sfx_v4"
+        const val CACHE_DIR_NAME = "iron_vow_sfx_v5"
         const val TWO_PI = 2.0 * PI
     }
 }

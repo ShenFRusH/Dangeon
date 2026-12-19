@@ -30,6 +30,25 @@ class HeroRenderer(
     private val stack = Array(14) { FloatArray(16) }
     private var top = 0
     private val mvp = FloatArray(16)
+    private val trailIn = FloatArray(4)
+    private val trailOut = FloatArray(4)
+
+    var hasWeaponTrailSample = false
+        private set
+    var trailWeaponKind = WeaponKind.SWORD
+        private set
+    var trailBaseX = 0f
+        private set
+    var trailBaseY = 0f
+        private set
+    var trailBaseZ = 0f
+        private set
+    var trailTipX = 0f
+        private set
+    var trailTipY = 0f
+        private set
+    var trailTipZ = 0f
+        private set
 
     private var mr = 0f; private var mg = 0f; private var mb = 0f; private var ms = 0f
     private var tr = 0f; private var tg = 0f; private var tb = 0f
@@ -109,6 +128,7 @@ class HeroRenderer(
         sim: DungeonSimulation,
         pose: HeroPose
     ) {
+        hasWeaponTrailSample = false
         val h = sim.hero
         val flash = h.hitFlash
         val origin = sim.origin
@@ -470,6 +490,7 @@ class HeroRenderer(
                 drawFlask(lit, vpMatrix, flash)
             }
         }
+        pop()
     }
 
     /**
@@ -935,8 +956,50 @@ class HeroRenderer(
         // and shaft along +Z. Rotating -90 deg around Z maps +X -> -Y (forward/down from the forearm),
         // keeping the sharp edge facing straight ahead in guard and leading overhead chops cleanly.
         rotZ(-90f)
+        sampleWeaponTrailAnchors(kind, pose.swingIsThrust)
         drawWeaponGeometry(lit, vpMatrix, textures, kind, trimR, trimG, trimB, wear, flash)
         pop()
+    }
+
+    private fun sampleWeaponTrailAnchors(kind: WeaponKind, isThrust: Boolean) {
+        val bx: Float; val by: Float; val bz: Float
+        val tx: Float; val ty: Float; val tz: Float
+        when (kind) {
+            WeaponKind.SWORD -> {
+                bx = 0f; by = 0f; bz = 0.14f
+                tx = 0f; ty = 0f; tz = 1.08f
+            }
+            WeaponKind.SABER -> {
+                bx = 0.01f; by = 0f; bz = 0.12f
+                tx = 0.16f; ty = 0f; tz = 0.96f
+            }
+            WeaponKind.AXE -> {
+                // Track the forged bearded cutting edge only (not the wooden shaft)
+                bx = 0.14f; by = 0f; bz = 0.66f
+                tx = 0.42f; ty = 0f; tz = 1.16f
+            }
+            WeaponKind.MACE -> {
+                bx = 0f; by = 0f; bz = 0.56f
+                tx = 0f; ty = 0f; tz = 1.06f
+            }
+            WeaponKind.HALBERD -> if (isThrust) {
+                bx = 0f; by = 0f; bz = 1.24f
+                tx = 0f; ty = 0f; tz = 2.04f
+            } else {
+                bx = 0.14f; by = 0f; bz = 1.10f
+                tx = 0.36f; ty = 0f; tz = 1.78f
+            }
+        }
+        trailIn[0] = bx; trailIn[1] = by; trailIn[2] = bz; trailIn[3] = 1f
+        Matrix.multiplyMV(trailOut, 0, stack[top], 0, trailIn, 0)
+        trailBaseX = trailOut[0]; trailBaseY = trailOut[1]; trailBaseZ = trailOut[2]
+
+        trailIn[0] = tx; trailIn[1] = ty; trailIn[2] = tz; trailIn[3] = 1f
+        Matrix.multiplyMV(trailOut, 0, stack[top], 0, trailIn, 0)
+        trailTipX = trailOut[0]; trailTipY = trailOut[1]; trailTipZ = trailOut[2]
+
+        trailWeaponKind = kind
+        hasWeaponTrailSample = true
     }
 
     private fun drawWeaponGeometry(
@@ -1017,7 +1080,6 @@ class HeroRenderer(
                 pop()
             }
         }
-        pop()
     }
 
     private fun wearTint(item: GearItem?): Float {

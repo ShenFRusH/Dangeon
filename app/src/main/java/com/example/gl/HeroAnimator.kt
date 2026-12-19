@@ -79,6 +79,15 @@ class HeroPose {
     // Full-body extra spin (Executioner Whirlwind, Saber spinning riposte)
     var extraSpinYaw = 0f
 
+    // Active weapon strike metadata driving the real 3D blade trail ribbon
+    var swingActive = false
+    var swingId = 0
+    var swingProgress = 0f
+    var swingStrength = 1f
+    var swingIsThrust = false
+    var swingIsHeavy = false
+    var swingIsSpin = false
+
     fun resetToIdle() {
         rootX = 0f; rootY = 0f; rootZ = 0f
         pelvisYaw = 0f; pelvisRoll = 0f; pelvisPitch = 0f
@@ -96,6 +105,12 @@ class HeroPose {
         holdingFlask = false
         cloakUpperPitch = 10f; cloakLowerPitch = 8f; cloakRoll = 0f
         extraSpinYaw = 0f
+        swingActive = false
+        swingProgress = 0f
+        swingStrength = 1f
+        swingIsThrust = false
+        swingIsHeavy = false
+        swingIsSpin = false
     }
 }
 
@@ -185,6 +200,11 @@ class HeroAnimator {
     // Continuous sword combo state: captures live pose at each strike boundary so Hit 2 starts
     // seamlessly from where Hit 1 ended, and Hit 3 starts seamlessly from where Hit 2 ended.
     private var lastAttackTimer = 0f
+    private var lastAttackStep = -1
+    private var wasAttacking = false
+    private var lastSkillTimer = 0f
+    private var wasSkillAnim = false
+    private var swingSeq = 0
     private var lastSwordStep = -1
     private val swordAnchor = SwordKeyframe()
     private val swordPrevLive = SwordKeyframe()
@@ -344,6 +364,12 @@ class HeroAnimator {
         if (isAttacking) {
             val p = (1f - (h.attackTimer / h.attackDuration.coerceAtLeast(0.05f))).coerceIn(0f, 1f)
             val activeStep = (h.comboStep + 2) % 3
+            val anyNewStrike = !wasAttacking || h.attackTimer > lastAttackTimer + 0.04f || activeStep != lastAttackStep
+            if (anyNewStrike) {
+                swingSeq++
+                lastAttackStep = activeStep
+            }
+            pose.swingId = swingSeq
             val newStrikeStarted = h.attackTimer > lastAttackTimer + 0.04f || activeStep != lastSwordStep
             if (wpn == WeaponKind.SWORD) {
                 if (newStrikeStarted) {
@@ -365,6 +391,7 @@ class HeroAnimator {
                 lastSwordStep = -1
             }
         } else {
+            lastAttackStep = -1
             // Keep swordPrevLive valid through the combo reset window so a chained tap still starts from the exact end pose
             if (h.comboResetTimer <= 0f) {
                 swordPrevValid = false
@@ -385,10 +412,16 @@ class HeroAnimator {
                 }
             }
         }
+        wasAttacking = isAttacking
         lastAttackTimer = h.attackTimer
 
         // 4. Class Martial Skills
-        if (h.skillAnimTimer > 0f) {
+        val isSkillAnim = h.skillAnimTimer > 0f
+        if (isSkillAnim) {
+            if (!wasSkillAnim || h.skillAnimTimer > lastSkillTimer + 0.04f) {
+                swingSeq++
+            }
+            pose.swingId = swingSeq
             val p = (1f - (h.skillAnimTimer / 0.34f)).coerceIn(0f, 1f)
             when (sim.origin) {
                 HeroOrigin.MAN_AT_ARMS -> applyShieldBash(p)
@@ -396,6 +429,8 @@ class HeroAnimator {
                 HeroOrigin.RANGER -> applyCrossbowShot(p)
             }
         }
+        wasSkillAnim = isSkillAnim
+        lastSkillTimer = h.skillAnimTimer
 
         // 5. Healing Flask Drinking (right / shield arm raises canteen while left weapon relaxes)
         if (h.flaskAnimTimer > 0f && h.dashTimer <= 0f) {
@@ -518,6 +553,10 @@ class HeroAnimator {
         pose.cloakLowerPitch = cloakLowerAngle
         pose.cloakRoll = cloakRollAngle
 
+        if (h.dashTimer > 0f || h.flaskAnimTimer > 0f || (h.isBlocking && hasShield)) {
+            pose.swingActive = false
+        }
+
         return pose
     }
 
@@ -552,6 +591,10 @@ class HeroAnimator {
             }
             p < hitEnd -> {
                 val raw = (p - windEnd) / (hitEnd - windEnd).coerceAtLeast(0.01f)
+                pose.swingActive = true
+                pose.swingProgress = raw
+                pose.swingIsHeavy = step == 2
+                pose.swingStrength = if (step == 2) 1.0f else 0.88f
                 val k = if (step == 2) easeInOut(raw) * 0.25f + easeOutCubic(raw) * 0.75f else easeOutCubic(raw)
                 blendSwordFrame(wind, hit, k, hasShield)
                 // Lead sharply with the cutting edge through the entire strike arc (align = 1.00)
@@ -664,6 +707,9 @@ class HeroAnimator {
             if (hasShield) pose.rightArmYaw -= 18f * k else pose.rightArmPitch -= 18f * k
         } else if (p < hitEnd) {
             val raw = (p - windEnd) / (hitEnd - windEnd)
+            pose.swingActive = true
+            pose.swingProgress = raw
+            pose.swingStrength = 0.88f
             val k = easeOutCubic(raw)
             pose.rootY -= drop * k
             pose.pelvisYaw = lerp(-yawSpan * 0.45f, yawSpan * 0.55f, k)
@@ -718,6 +764,9 @@ class HeroAnimator {
             pose.rightThighPitch -= 10f * k
         } else if (p < hitEnd) {
             val raw = (p - windEnd) / (hitEnd - windEnd)
+            pose.swingActive = true
+            pose.swingProgress = raw
+            pose.swingStrength = 0.90f
             val k = easeOutCubic(raw)
             pose.rootY -= drop * k
             pose.pelvisYaw = lerp(yawSpan * 0.45f, -yawSpan * 0.58f, k)
@@ -774,7 +823,12 @@ class HeroAnimator {
                 pose.rightElbowPitch = lerp(-34f, -68f, k)
             }
         } else if (p < hitEnd) {
-            val k = easeOutCubic((p - windEnd) / (hitEnd - windEnd))
+            val raw = (p - windEnd) / (hitEnd - windEnd)
+            pose.swingActive = true
+            pose.swingProgress = raw
+            pose.swingIsThrust = true
+            pose.swingStrength = if (deep) 1.0f else 0.92f
+            val k = easeOutCubic(raw)
             pose.rootY -= drop * k
             pose.pelvisYaw = lerp(-16f, 24f, k)
             pose.spineYaw = lerp(-26f, 34f, k)
@@ -828,7 +882,15 @@ class HeroAnimator {
             pose.leftArmRoll = lerp(-16f, -58f, k)
             pose.leftElbowPitch = lerp(-40f, -22f, k)
         } else if (p < 0.68f) {
-            val k = easeOutCubic((p - 0.24f) / 0.44f)
+            val raw = (p - 0.24f) / 0.44f
+            if (p < 0.64f) {
+                pose.swingActive = true
+                pose.swingProgress = ((p - 0.24f) / 0.40f).coerceIn(0f, 1f)
+                pose.swingIsSpin = true
+                pose.swingIsHeavy = true
+                pose.swingStrength = 0.96f
+            }
+            val k = easeOutCubic(raw)
             val env = sin(k * PI.toFloat())
             pose.extraSpinYaw = k * 360f
             pose.rootY -= 0.11f * (0.4f + 0.6f * env)
@@ -882,6 +944,10 @@ class HeroAnimator {
             pose.rightThighPitch -= 16f * k; pose.rightKneePitch += 22f * k; pose.rightAnklePitch -= 6f * k
         } else if (p < slamEnd) {
             val raw = (p - windEnd) / (slamEnd - windEnd)
+            pose.swingActive = true
+            pose.swingProgress = raw
+            pose.swingIsHeavy = true
+            pose.swingStrength = 1.0f
             val k = easeOutCubic(raw)
             pose.rootY = lerp(0.04f, -drop, k)
             pose.pelvisPitch += 12f * k
@@ -965,8 +1031,14 @@ class HeroAnimator {
     // =========================================================================
 
     private fun applyShieldBash(p: Float) {
-        val k = sin(p * PI.toFloat())
-        pose.rootY -= 0.12f * k
+        // Brief brace -> explosive forward shield slam peaking at p=0.36 (~0.12s) -> grounded recovery
+        val k = when {
+            p < 0.14f -> -0.18f * easeInOut(p / 0.14f)
+            p < 0.36f -> lerp(-0.18f, 1.0f, easeOutCubic((p - 0.14f) / 0.22f))
+            else -> 1f - easeInOut((p - 0.36f) / 0.64f)
+        }
+        val crouch = k.coerceAtLeast(0f)
+        pose.rootY -= 0.12f * crouch
         pose.spinePitch += 24f * k
         pose.spineYaw -= 26f * k
         pose.headPitch -= 16f * k
@@ -974,19 +1046,26 @@ class HeroAnimator {
         pose.rightArmPitch = lerp(-28f, -88f, k)
         pose.rightArmYaw = lerp(-18f, -6f, k)
         pose.rightElbowPitch = lerp(-62f, -40f, k)
-        pose.shieldPushZ = 0.24f * k
+        pose.shieldPushZ = 0.26f * crouch
         pose.shieldYaw = -16f * k
         pose.shieldRoll = 12f * k
         pose.leftArmPitch += 26f * k
         pose.rightThighPitch -= 32f * k
-        pose.rightKneePitch += 42f * k
-        pose.rightAnklePitch -= 10f * k
+        pose.rightKneePitch += 42f * crouch
+        pose.rightAnklePitch -= 10f * crouch
         pose.leftThighPitch += 22f * k
-        pose.leftAnklePitch -= 26f * k
+        pose.leftAnklePitch -= 26f * crouch
     }
 
     private fun applyWhirlwind(p: Float) {
         val env = sin(p * PI.toFloat())
+        if (p in 0.08f..0.88f) {
+            pose.swingActive = true
+            pose.swingProgress = ((p - 0.08f) / 0.80f).coerceIn(0f, 1f)
+            pose.swingIsSpin = true
+            pose.swingIsHeavy = true
+            pose.swingStrength = 1.0f
+        }
         pose.extraSpinYaw = -p * 360f
         pose.rootY -= 0.10f * env
         pose.spinePitch += 14f * env
@@ -1003,8 +1082,9 @@ class HeroAnimator {
     }
 
     private fun applyCrossbowShot(p: Float) {
-        val recoilEnv = if (p < 0.35f) 1f else (1f - (p - 0.35f) / 0.65f)
-        val kick = if (p in 0.25f..0.48f) sin(((p - 0.25f) / 0.23f) * PI.toFloat()) else 0f
+        // Immediate recoil kick matching bolt spawn & twang at p=0.0, then smooth recovery
+        val recoilEnv = if (p < 0.34f) 1f else (1f - easeInOut((p - 0.34f) / 0.66f))
+        val kick = if (p < 0.24f) sin((p / 0.24f) * PI.toFloat()) else 0f
         pose.rootY -= 0.05f * recoilEnv
         pose.spinePitch += (10f * recoilEnv - 10f * kick)
         pose.spineYaw += 16f * recoilEnv
