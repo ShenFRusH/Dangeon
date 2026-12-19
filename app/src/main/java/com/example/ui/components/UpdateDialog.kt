@@ -259,7 +259,8 @@ fun UpdateDialog(
                     is UpdateUiState.Error -> {
                         val msgRes = when (state.kind) {
                             UpdateErrorKind.InvalidRepo -> R.string.update_err_invalid_repo
-                            UpdateErrorKind.NotFound -> R.string.update_err_not_found
+                            UpdateErrorKind.RepoNotFound -> R.string.update_err_repo_not_found
+                            UpdateErrorKind.NoReleases -> R.string.update_err_no_releases
                             UpdateErrorKind.NoApkAsset -> R.string.update_err_no_apk
                             UpdateErrorKind.RateLimit -> R.string.update_err_rate_limit
                             UpdateErrorKind.Network -> R.string.update_err_network
@@ -392,12 +393,35 @@ private fun ReleaseNotesCard(release: GitHubRelease) {
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = stringResource(R.string.update_found_title, release.tagName),
-                style = MaterialTheme.typography.titleMedium,
-                color = BrassBright,
-                fontWeight = FontWeight.Bold
-            )
+            val versionLabel = "v${release.effectiveVersion}"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.update_found_title, versionLabel),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BrassBright,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (release.isPrerelease) {
+                    Surface(
+                        color = TorchEmber.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, TorchEmber.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_prerelease_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TorchEmber,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
             if (release.apkSizeBytes > 0L) {
                 Text(
                     text = "${release.apkName ?: "APK"} · ${AppUpdateManager.formatBytes(release.apkSizeBytes)}",

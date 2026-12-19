@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.ironvow.krmxqv"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciBuildNumber = providers.gradleProperty("ciBuildNumber").orNull?.toIntOrNull()?.takeIf { it > 0 }
+      ?: providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()?.takeIf { it > 0 }
+    versionCode = if (ciBuildNumber != null) 1 + ciBuildNumber else 1
+    versionName = if (ciBuildNumber != null) "1.0.$ciBuildNumber" else "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

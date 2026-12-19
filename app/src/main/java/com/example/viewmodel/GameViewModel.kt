@@ -206,7 +206,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         viewModelScope.launch {
             val result = AppUpdateManager.checkLatestRelease(slug, BuildConfig.VERSION_NAME)
             if (result is UpdateCheckResult.UpdateAvailable) {
-                _availableUpdateVersion.value = result.release.normalizedVersion
+                _availableUpdateVersion.value = result.release.effectiveVersion
                 if (_updateState.value is UpdateUiState.Idle) {
                     _updateState.value = UpdateUiState.UpdateAvailable(result.release)
                 }
@@ -225,7 +225,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         updateJob = viewModelScope.launch {
             when (val result = AppUpdateManager.checkLatestRelease(normalized, BuildConfig.VERSION_NAME)) {
                 is UpdateCheckResult.UpdateAvailable -> {
-                    _availableUpdateVersion.value = result.release.normalizedVersion
+                    _availableUpdateVersion.value = result.release.effectiveVersion
                     _updateState.value = UpdateUiState.UpdateAvailable(result.release)
                 }
                 is UpdateCheckResult.UpToDate -> {

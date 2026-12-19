@@ -82,5 +82,113 @@ class AppUpdateManagerTest {
         val parsedNoApk = AppUpdateManager.parseReleaseJson(withoutApk)
         assertNotNull(parsedNoApk)
         assertNull(parsedNoApk!!.apkDownloadUrl)
+        assertEquals(false, parsedNoApk.isPrerelease)
+    }
+
+    @Test
+    fun parseLatestReleaseFromListIncludesPrereleasesSkipsDraftsAndHandlesEmpty() {
+        assertNull(AppUpdateManager.parseLatestReleaseFromListJson("[]"))
+        assertNull(AppUpdateManager.parseLatestReleaseFromListJson("not json"))
+
+        val draftOnly = """
+            [
+              {
+                "tag_name": "v9.9.9",
+                "name": "Черновик",
+                "draft": true,
+                "prerelease": false,
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        assertNull(AppUpdateManager.parseLatestReleaseFromListJson(draftOnly))
+
+        val mixed = """
+            [
+              {
+                "tag_name": "v9.9.9",
+                "name": "Draft",
+                "draft": true,
+                "prerelease": false,
+                "assets": []
+              },
+              {
+                "tag_name": "v1.0.12",
+                "name": "Сборка 1.0.12",
+                "draft": false,
+                "prerelease": true,
+                "body": "Автосборка #12",
+                "html_url": "https://github.com/ShenFRusH/Dangeon/releases/tag/v1.0.12",
+                "assets": [
+                  {
+                    "name": "IronVow-v1.0.12.apk",
+                    "browser_download_url": "https://github.com/ShenFRusH/Dangeon/releases/download/v1.0.12/IronVow-v1.0.12.apk",
+                    "size": 21000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "latest-debug",
+                "name": "Последняя тестовая сборка (#5)",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+              },
+              {
+                "tag_name": "v1.0.4",
+                "name": "Релиз 1.0.4",
+                "draft": false,
+                "prerelease": false,
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        val picked = AppUpdateManager.parseLatestReleaseFromListJson(mixed)
+        assertNotNull(picked)
+        assertEquals("v1.0.12", picked!!.tagName)
+        assertEquals("1.0.12", picked.effectiveVersion)
+        assertTrue(picked.isPrerelease)
+        assertEquals("IronVow-v1.0.12.apk", picked.apkName)
+
+        // Legacy latest-debug release extracts build number from title
+        val legacyOnly = """
+            [
+              {
+                "tag_name": "latest-debug",
+                "name": "Последняя тестовая сборка (#7)",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "IronVow-debug.apk",
+                    "browser_download_url": "https://github.com/ShenFRusH/Dangeon/releases/download/latest-debug/IronVow-debug.apk",
+                    "size": 19000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val legacy = AppUpdateManager.parseLatestReleaseFromListJson(legacyOnly)
+        assertNotNull(legacy)
+        assertEquals("1.0.7", legacy!!.effectiveVersion)
+        assertTrue(AppUpdateManager.compareVersions(legacy.effectiveVersion, "1.0") > 0)
+
+        // Version comparison edge cases: build segments, stable vs prerelease, unversioned tags
+        assertTrue(AppUpdateManager.compareVersions("v1.0.12", "1.0") > 0)
+        assertEquals(0, AppUpdateManager.compareVersions("v1.0.12", "1.0.12"))
+        assertTrue(AppUpdateManager.compareVersions("v2.0.0", "2.0.0-beta1") > 0)
+        assertTrue(AppUpdateManager.compareVersions("v2.0.0-beta1", "2.0.0") < 0)
+        assertTrue(AppUpdateManager.compareVersions("latest-debug", "1.0") < 0)
+
+        // Stable wins over prerelease when versions are identical
+        val tie = """
+            [
+              { "tag_name": "v1.0.12", "draft": false, "prerelease": true, "assets": [] },
+              { "tag_name": "1.0.12", "draft": false, "prerelease": false, "assets": [] }
+            ]
+        """.trimIndent()
+        val tieWinner = AppUpdateManager.parseLatestReleaseFromListJson(tie)
+        assertNotNull(tieWinner)
+        assertEquals(false, tieWinner!!.isPrerelease)
     }
 }
