@@ -191,4 +191,68 @@ class AppUpdateManagerTest {
         assertNotNull(tieWinner)
         assertEquals(false, tieWinner!!.isPrerelease)
     }
+
+    @Test
+    fun rollbackCheckpointNeverOverridesNewerLine() {
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("1.1."))
+        assertTrue(BuildConfig.VERSION_CODE >= 1_010_000)
+
+        assertTrue(AppUpdateManager.compareVersions("v1.1.0", "1.0.99") > 0)
+        assertTrue(AppUpdateManager.compareVersions("v1.1.1", "1.1.0") > 0)
+        assertTrue(AppUpdateManager.compareVersions("v1.2.0", "1.1.50") > 0)
+        assertTrue(AppUpdateManager.compareVersions("v1.0-rollback", "1.0.15") < 0)
+        assertTrue(AppUpdateManager.compareVersions("v1.0-rollback", "1.1.0") < 0)
+        assertTrue(AppUpdateManager.compareVersions("v1.1.0", "1.0-rollback") > 0)
+
+        val withRollback = """
+            [
+              {
+                "tag_name": "v1.1.0",
+                "name": "Сборка 1.1.0 (механики и физика)",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "IronVow-v1.1.0.apk",
+                    "browser_download_url": "https://github.com/ShenFRusH/Dangeon/releases/download/v1.1.0/IronVow-v1.1.0.apk",
+                    "size": 24000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0-rollback",
+                "name": "Точка отката v1.0-rollback",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "IronVow-v1.0-rollback.apk",
+                    "browser_download_url": "https://github.com/ShenFRusH/Dangeon/releases/download/v1.0-rollback/IronVow-v1.0-rollback.apk",
+                    "size": 24000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.25",
+                "name": "Сборка 1.0.25",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        val picked = AppUpdateManager.parseLatestReleaseFromListJson(withRollback)
+        assertNotNull(picked)
+        assertEquals("v1.1.0", picked!!.tagName)
+
+        val rollbackAndOldOnly = """
+            [
+              { "tag_name": "v1.0-rollback", "draft": false, "prerelease": false, "assets": [] },
+              { "tag_name": "v1.0.25", "draft": false, "prerelease": true, "assets": [] }
+            ]
+        """.trimIndent()
+        val pickedOld = AppUpdateManager.parseLatestReleaseFromListJson(rollbackAndOldOnly)
+        assertNotNull(pickedOld)
+        assertEquals("v1.0.25", pickedOld!!.tagName)
+    }
 }

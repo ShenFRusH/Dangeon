@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-tags: true
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -57,32 +59,131 @@ jobs:
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Resolve release version
+        id: ver
+        run: |
+          read_prop() {
+            (grep -E "^${1}=" gradle.properties || true) | tail -n 1 | cut -d'=' -f2- | tr -d '\r'
+          }
+          MAJOR="$(read_prop app.versionMajor)"
+          MINOR="$(read_prop app.versionMinor)"
+          STAGE="$(read_prop app.versionStage)"
+          ROLLBACK_TAG="$(read_prop app.rollbackTag)"
+          test -n "$MAJOR" && test -n "$MINOR"
+
+          git fetch --tags --force
+          HEAD_TAG="$(git tag --points-at HEAD "v${MAJOR}.${MINOR}.*" \
+            | sed -nE "s/^(v${MAJOR}\.${MINOR}\.[0-9]+)$/\1/p" \
+            | sort -V | tail -n 1)"
+          if [ -n "$HEAD_TAG" ]; then
+            PATCH="${HEAD_TAG##*.}"
+          else
+            MAX_PATCH="$(git tag -l "v${MAJOR}.${MINOR}.*" \
+              | sed -nE "s/^v${MAJOR}\.${MINOR}\.([0-9]+)$/\1/p" \
+              | sort -n | tail -n 1)"
+            if [ -z "$MAX_PATCH" ]; then
+              PATCH=0
+            else
+              PATCH=$((MAX_PATCH + 1))
+            fi
+          fi
+
+          VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          TAG="v${VERSION}"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "minor=${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "patch=${PATCH}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "stage=${STAGE}" >> "$GITHUB_OUTPUT"
+          echo "rollback_tag=${ROLLBACK_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release ${TAG} (stage=${STAGE:-default}, rollback=${ROLLBACK_TAG:-none})"
+
+      - name: Publish one-time rollback checkpoint (if missing)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ROLLBACK_TAG: ${{ steps.ver.outputs.rollback_tag }}
+          MAJOR: ${{ steps.ver.outputs.major }}
+          MINOR: ${{ steps.ver.outputs.minor }}
+        run: |
+          if [ -z "$ROLLBACK_TAG" ]; then
+            echo "No rollback tag configured; skipping."
+            exit 0
+          fi
+          if gh release view "$ROLLBACK_TAG" >/dev/null 2>&1; then
+            echo "Rollback release ${ROLLBACK_TAG} already exists; keeping it untouched."
+            exit 0
+          fi
+          ROLLBACK_VER="${ROLLBACK_TAG#v}"
+          ROLLBACK_CODE=$((1 + GITHUB_RUN_NUMBER))
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug \
+              -PversionNameOverride="${ROLLBACK_VER}" \
+              -PversionCodeOverride="${ROLLBACK_CODE}" \
+              --no-daemon --stacktrace
+          else
+            gradle :app:assembleDebug \
+              -PversionNameOverride="${ROLLBACK_VER}" \
+              -PversionCodeOverride="${ROLLBACK_CODE}" \
+              --no-daemon --stacktrace
+          fi
+          RB_APK="${RUNNER_TEMP}/IronVow-${ROLLBACK_TAG}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RB_APK"
+          gh release create "$ROLLBACK_TAG" "$RB_APK" \
+            --target "$GITHUB_SHA" \
+            --title "Точка отката ${ROLLBACK_TAG} (до линии ${MAJOR}.${MINOR}.x)" \
+            --notes "Контрольная версия для отката перед переходом на линейку ${MAJOR}.${MINOR}.x. Ветка: ${GITHUB_REF_NAME}, коммит: ${GITHUB_SHA::7}, сборка #${GITHUB_RUN_NUMBER}. Создаётся один раз и не перезаписывается." \
+            --latest=false
+
       - name: Build Debug APK
+        env:
+          PATCH: ${{ steps.ver.outputs.patch }}
         run: |
           if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug -PciBuildNumber="${GITHUB_RUN_NUMBER}" --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug \
+              -PciBuildNumber="${GITHUB_RUN_NUMBER}" \
+              -PciVersionPatch="${PATCH}" \
+              --no-daemon --stacktrace
           else
-            gradle :app:assembleDebug -PciBuildNumber="${GITHUB_RUN_NUMBER}" --no-daemon --stacktrace
+            gradle :app:assembleDebug \
+              -PciBuildNumber="${GITHUB_RUN_NUMBER}" \
+              -PciVersionPatch="${PATCH}" \
+              --no-daemon --stacktrace
           fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IronVow-debug-apk
+          name: IronVow-debug-apk-${{ steps.ver.outputs.tag }}
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
       - name: Publish versioned prerelease APK to Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          STAGE: ${{ steps.ver.outputs.stage }}
+          ROLLBACK_TAG: ${{ steps.ver.outputs.rollback_tag }}
         run: |
-          VERSION="1.0.${GITHUB_RUN_NUMBER}"
-          TAG="v${VERSION}"
           APK_OUT="${RUNNER_TEMP}/IronVow-${TAG}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
-          TITLE="Сборка ${VERSION}"
+          case "$STAGE" in
+            mechanics) STAGE_LABEL="механики и физика" ;;
+            graphics) STAGE_LABEL="графика и рендер" ;;
+            *) STAGE_LABEL="$STAGE" ;;
+          esac
+          if [ -n "$STAGE_LABEL" ]; then
+            TITLE="Сборка ${VERSION} (${STAGE_LABEL})"
+          else
+            TITLE="Сборка ${VERSION}"
+          fi
           NOTES="Автосборка #${GITHUB_RUN_NUMBER} из ветки ${GITHUB_REF_NAME}, коммит ${GITHUB_SHA::7}."
+          if [ -n "$ROLLBACK_TAG" ]; then
+            NOTES="${NOTES} Точка отката предыдущей линейки: ${ROLLBACK_TAG}."
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_OUT" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
