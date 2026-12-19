@@ -80,6 +80,22 @@
     <string name="inventory_equip">Надеть</string>
     <string name="inventory_salvage">Переплавить</string>
     <string name="inventory_unequip">Снять</string>
+    <string name="inventory_drop">Выбросить</string>
+    <string name="inventory_repair">Починить</string>
+    <string name="inventory_repair_all">Починить всё</string>
+    <string name="inventory_intact">Целое</string>
+    <string name="inventory_panel_title">Инвентарь</string>
+    <string name="inventory_stats_title">Характеристики</string>
+    <string name="inventory_stats_details">Подробнее о бойце</string>
+    <string name="inventory_item_level_short">Ур.%1$d</string>
+    <string name="inventory_item_level_label">Уровень %1$d</string>
+    <string name="inventory_rotate_hint">Повернуть</string>
+    <string name="inventory_weapon_locked_hint">Основное оружие нельзя снять — замените его из сумки.</string>
+    <string name="inventory_bag_full_unequip">Сумка полна — освободите ячейку.</string>
+    <string name="inventory_durability_format">Прочность: %1$d / %2$d (%3$d%%)</string>
+    <string name="inventory_durability_eff_format">Прочность: %1$d / %2$d (%3$d%%) · эфф. %4$d%%</string>
+    <string name="inventory_xp_format">%1$d / %2$d XP</string>
+    <string name="inventory_perks_button">Навыки (%1$d)</string>
 
     <string name="levelup_title">Новый уровень %1$d</string>
     <string name="levelup_stat_step">1. Усильте характеристику (+1)</string>

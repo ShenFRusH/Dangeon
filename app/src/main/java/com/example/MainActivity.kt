@@ -158,6 +158,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onRepairItem = viewModel::repairItem,
                 onRepairAll = viewModel::repairAllEquipped,
                 onSalvageItem = viewModel::salvageItem,
+                onDropItem = viewModel::dropItem,
                 onConfirmLevelUp = viewModel::confirmLevelUp,
                 onAnvilRest = viewModel::useAnvilRest,
                 onAnvilSharpen = viewModel::useAnvilSharpen,

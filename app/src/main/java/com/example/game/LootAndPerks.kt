@@ -52,7 +52,8 @@ object LootAndPerks {
             critBonusPct = if (origin == HeroOrigin.RANGER) 6 else 0,
             weight = weight,
             durability = maxDur,
-            maxDurability = maxDur
+            maxDurability = maxDur,
+            itemLevel = 1
         )
     }
 
@@ -72,7 +73,8 @@ object LootAndPerks {
             armorSet = set,
             weight = weight,
             durability = maxDur,
-            maxDurability = maxDur
+            maxDurability = maxDur,
+            itemLevel = 1
         )
     }
 
@@ -295,7 +297,8 @@ object LootAndPerks {
             armorSet = set,
             weight = weight,
             durability = maxDur,
-            maxDurability = maxDur
+            maxDurability = maxDur,
+            itemLevel = floor.coerceAtLeast(1)
         )
     }
 
@@ -368,7 +371,8 @@ object LootAndPerks {
             bonusEnd = bonusEnd,
             weight = weight,
             durability = maxDur,
-            maxDurability = maxDur
+            maxDurability = maxDur,
+            itemLevel = floor.coerceAtLeast(1)
         )
     }
 

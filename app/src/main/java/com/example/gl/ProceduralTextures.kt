@@ -28,6 +28,8 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     val thrustStreak: Int
     val smokePuff: Int
     val checkerGrid: Int
+    val campBackdrop: Int
+    val campBackdropAspect: Float
 
     init {
         stoneFloor = loadPbrDrawable(
@@ -63,6 +65,9 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         thrustStreak = track(GlTextureHelper.upload2D(createThrustStreakBitmap(128), repeat = false, mipmap = false))
         smokePuff = track(GlTextureHelper.upload2D(createSmokePuffBitmap(96), repeat = false, mipmap = false))
         checkerGrid = track(GlTextureHelper.upload2D(createCheckerGridBitmap(256), repeat = true, mipmap = true))
+        val (bgId, bgAspect) = loadBackdropDrawable(context, R.drawable.img_camp_backdrop_1797592978711, maxDim = 512)
+        campBackdrop = bgId
+        campBackdropAspect = bgAspect
     }
 
     fun dispose() {
@@ -95,6 +100,24 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
             raw
         }
         return uploadPbr(scaled, profile, repeat = true, mapSize = mapSize, albedoGain = albedoGain, macroNoise = macroNoise)
+    }
+
+    private fun loadBackdropDrawable(context: Context, resId: Int, maxDim: Int): Pair<Int, Float> {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val raw = BitmapFactory.decodeResource(context.resources, resId, opts)
+            ?: return track(GlTextureHelper.upload2D(GlTextureHelper.createSolidBitmap(16, Color.rgb(18, 16, 15)), repeat = false, mipmap = false)) to 1f
+        val aspect = (raw.width.toFloat() / raw.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
+        val longSide = maxOf(raw.width, raw.height)
+        val scaled = if (longSide > maxDim) {
+            val scale = maxDim.toFloat() / longSide.toFloat()
+            val tw = (raw.width * scale).toInt().coerceAtLeast(16)
+            val th = (raw.height * scale).toInt().coerceAtLeast(16)
+            Bitmap.createScaledBitmap(raw, tw, th, true).also { raw.recycle() }
+        } else {
+            raw
+        }
+        val id = track(GlTextureHelper.upload2D(scaled, repeat = false, mipmap = false))
+        return id to aspect
     }
 
     private fun uploadPbr(

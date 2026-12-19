@@ -4,36 +4,43 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Hardware
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.MilitaryTech
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsMartialArts
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,16 +48,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,1061 +62,630 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.example.R
-import com.example.model.ArmorClass
+import com.example.gl.HeroPreviewController
 import com.example.model.EquipSlot
 import com.example.model.GearItem
 import com.example.model.InventoryState
-import com.example.model.LoadTier
 import com.example.ui.components.CurrencyPill
-import com.example.ui.components.EmptySlotIcon
-import com.example.ui.components.GearItemIcon
-import com.example.ui.components.GothicDivider
-import com.example.ui.components.GothicPanel
-import com.example.ui.components.IronPrimaryButton
-import com.example.ui.components.IronSecondaryButton
+import com.example.ui.components.InventoryItemSlot
+import com.example.ui.components.OrnateMedievalPanel
+import com.example.ui.components.OrnateTitleBanner
+import com.example.ui.components.OrnateXpBar
+import com.example.ui.components.fmtFloat
 import com.example.ui.theme.AntiqueBrass
 import com.example.ui.theme.AshLinen
 import com.example.ui.theme.BrassBright
+import com.example.ui.theme.BrassDim
 import com.example.ui.theme.CharcoalIron
 import com.example.ui.theme.CrimsonBright
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.IronOreBlue
 import com.example.ui.theme.MutedAsh
-import com.example.ui.theme.NegativeRed
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentInk
-import com.example.ui.theme.PositiveGreen
-import com.example.ui.theme.RustedOutline
+import com.example.ui.theme.StaminaOlive
 import com.example.ui.theme.TorchEmber
-import com.example.ui.theme.composeColor
-import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private sealed interface DragSource {
-    data class FromBag(val item: GearItem) : DragSource
-    data class FromSlot(val slot: EquipSlot, val item: GearItem) : DragSource
-}
-
+/**
+ * Dark-medieval RPG inventory screen:
+ * - Top: character title with ornate flanking brass rules, level & tapered XP bar.
+ * - Upper half: left non-magical stats panel, center transparent stage showcasing the live
+ *   interactive 3D hero (rendered by [IsometricGLRenderer]), right equipment slots.
+ * - Lower half: ornate 8-slot inventory grid (4×2) with item level badges in icon corners.
+ */
 @Composable
 fun InventoryOverlay(
     state: InventoryState,
+    heroPreview: HeroPreviewController,
     onEquip: (String) -> Unit,
     onUnequip: (EquipSlot) -> Unit,
     onRepair: (String) -> Unit,
     onRepairAll: () -> Unit,
     onSalvage: (String) -> Unit,
+    onDrop: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    BackHandler(onBack = onClose)
+    var selectedItemId by remember { mutableStateOf<String?>(null) }
+    var detailsOpen by remember { mutableStateOf(false) }
 
-    var selectedBagId by remember { mutableStateOf<String?>(null) }
-    var selectedSlot by remember { mutableStateOf<EquipSlot?>(null) }
-    val selectedBagItem = state.bag.firstOrNull { it.id == selectedBagId }
+    BackHandler(enabled = selectedItemId == null && !detailsOpen, onBack = onClose)
 
-    val slotBounds = remember { mutableStateMapOf<EquipSlot, Rect>() }
-    var bagDropBounds by remember { mutableStateOf<Rect?>(null) }
-    var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
+    // Track root origin/size so stage normalization remains exact even in multi-window mode
+    var rootLeft by remember { mutableFloatStateOf(0f) }
+    var rootTop by remember { mutableFloatStateOf(0f) }
+    var rootW by remember { mutableFloatStateOf(1f) }
+    var rootH by remember { mutableFloatStateOf(1f) }
 
-    var dragSource by remember { mutableStateOf<DragSource?>(null) }
-    var dragPosRoot by remember { mutableStateOf(Offset.Zero) }
+    val equippedList = listOfNotNull(state.helm, state.armor, state.weapon, state.offhand)
+    val selectedEquipped = selectedItemId?.let { id -> equippedList.firstOrNull { it.id == id } }
+    val selectedBag = selectedItemId?.let { id -> state.bag.firstOrNull { it.id == id } }
+    val selectedItem = selectedEquipped ?: selectedBag
+    val selectedIsEquipped = selectedEquipped != null
+    val damagedEquippedCount = equippedList.count { it.isDamaged }
+    val totalPerkStacks = state.perks.values.sum()
 
-    val latestOnEquip by rememberUpdatedState(onEquip)
-    val latestOnUnequip by rememberUpdatedState(onUnequip)
-
-    val hoveredSlot = remember(dragSource, dragPosRoot) {
-        val src = dragSource
-        if (src is DragSource.FromBag) {
-            slotBounds[src.item.slot]?.takeIf { it.contains(dragPosRoot) }?.let { src.item.slot }
-        } else null
-    }
-    val hoveredBagDrop = remember(dragSource, dragPosRoot, bagDropBounds) {
-        val src = dragSource
-        src is DragSource.FromSlot && src.slot != EquipSlot.WEAPON && (bagDropBounds?.contains(dragPosRoot) == true)
-    }
-
-    val damagedEquipped = remember(state.weapon, state.offhand, state.armor, state.helm) {
-        listOfNotNull(state.weapon, state.offhand, state.armor, state.helm).filter { it.isDamaged }
-    }
-    val canAffordAnyRepair = remember(damagedEquipped, state.runGold, state.runIron) {
-        damagedEquipped.any { state.runIron >= it.repairIronCost || state.runGold >= it.repairGoldCost }
-    }
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianVoid.copy(alpha = 0.84f))
-            .clickable(enabled = false, onClick = {})
-            .onGloballyPositioned { overlayOrigin = it.boundsInRoot().topLeft }
-            .safeDrawingPadding()
-            .padding(10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        GothicPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .testTag("inventory_overlay"),
-            borderColor = AntiqueBrass,
-            contentPadding = PaddingValues(12.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.inventory_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = ParchmentInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "${state.origin.title} · Уровень ${state.level}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AntiqueBrass
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    CurrencyPill(gold = state.runGold, iron = state.runIron, compact = true)
-                    IconButton(onClick = onClose, modifier = Modifier.testTag("inventory_close")) {
-                        Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = ParchmentInk)
-                    }
-                }
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                rootLeft = b.left
+                rootTop = b.top
+                rootW = b.width.coerceAtLeast(1f)
+                rootH = b.height.coerceAtLeast(1f)
             }
+            // Subtle top/bottom vignette keeping the center 3D hero stage crystal clear
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to ObsidianVoid.copy(alpha = 0.72f),
+                        0.16f to ObsidianVoid.copy(alpha = 0.16f),
+                        0.50f to Color.Transparent,
+                        0.62f to ObsidianVoid.copy(alpha = 0.36f),
+                        1.00f to ObsidianVoid.copy(alpha = 0.84f)
+                    )
+                )
+            )
+            .testTag("inventory_overlay")
+    ) {
+        val isWide = maxWidth >= 600.dp
+        val isCompactHeight = maxHeight < 460.dp
 
-            Spacer(Modifier.height(4.dp))
-            GothicDivider()
-            Spacer(Modifier.height(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .widthIn(max = 920.dp)
+                .align(Alignment.Center)
+                .padding(horizontal = if (isWide) 18.dp else 10.dp, vertical = if (isCompactHeight) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 10.dp)
+        ) {
+            // --- TOP HEADER: Name + Currency/Close + Level & XP Bar ---
+            InventoryHeader(
+                state = state,
+                compact = isCompactHeight,
+                onClose = onClose
+            )
 
-            Column(
+            // --- UPPER HALF: Stats (left) | Live 3D Hero (center) | Equipment (right) ---
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .weight(if (isCompactHeight) 0.60f else 0.54f),
+                horizontalArrangement = Arrangement.spacedBy(if (isWide) 12.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // === 9-STAT LIVE BREAKDOWN PANEL: base (+gear) ===
-                StatsBreakdownCard(state)
-
-                // === INTERACTIVE PAPER-DOLL EQUIPMENT SLOTS ===
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "ЭКИПИРОВКА (УДЕРЖИВАЙТЕ ДЛЯ ПЕРЕНОСА)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AshLinen
-                    )
-                    if (damagedEquipped.isNotEmpty()) {
-                        val tint = if (canAffordAnyRepair) TorchEmber else MutedAsh
-                        Surface(
-                            color = CharcoalIron,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, tint),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(enabled = canAffordAnyRepair) { onRepairAll() }
-                                .testTag("inventory_repair_all_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Filled.Build, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-                                Text("Починить всё", style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                PaperDollSection(
+                StatsPanel(
                     state = state,
-                    selectedSlot = selectedSlot,
-                    dragSource = dragSource,
-                    hoveredSlot = hoveredSlot,
-                    onSlotBounds = { slot, rect -> slotBounds[slot] = rect },
-                    onTapSlot = { slot ->
-                        selectedSlot = if (selectedSlot == slot) null else slot
-                        selectedBagId = null
-                    },
-                    onDragStart = { slot, item, startPos ->
-                        dragSource = DragSource.FromSlot(slot, item)
-                        dragPosRoot = startPos
-                    },
-                    onDragDelta = { delta -> dragPosRoot += delta },
-                    onDragEnd = {
-                        val src = dragSource
-                        val dropRect = bagDropBounds
-                        if (src is DragSource.FromSlot && src.slot != EquipSlot.WEAPON && dropRect != null && dropRect.contains(dragPosRoot)) {
-                            latestOnUnequip(src.slot)
-                        }
-                        dragSource = null
-                    },
-                    onDragCancel = { dragSource = null }
+                    compact = !isWide || isCompactHeight,
+                    onOpenDetails = { detailsOpen = true },
+                    modifier = Modifier
+                        .weight(if (isWide) 0.32f else 0.40f)
+                        .fillMaxHeight()
                 )
 
-                // Selected EQUIPPED slot detail bar (Unequip / Repair)
-                val activeSlot = selectedSlot
-                if (activeSlot != null) {
-                    val eqItem = when (activeSlot) {
-                        EquipSlot.WEAPON -> state.weapon
-                        EquipSlot.OFFHAND -> state.offhand
-                        EquipSlot.ARMOR -> state.armor
-                        EquipSlot.HELM -> state.helm
-                    }
-                    if (eqItem != null) {
-                        SelectedItemPanel(
-                            item = eqItem,
-                            equipped = null,
-                            isCurrentlyEquipped = true,
-                            runGold = state.runGold,
-                            runIron = state.runIron,
-                            onEquip = {},
-                            onUnequip = { onUnequip(activeSlot); selectedSlot = null },
-                            onRepair = { onRepair(eqItem.id) },
-                            onSalvage = {}
-                        )
-                    }
-                }
-
-                // === BAG DROP ZONE & LIST ===
-                Column(
+                // Transparent center stage over OpenGL 3D hero with drag-to-rotate
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { bagDropBounds = it.boundsInRoot() }
-                        .background(
-                            color = if (hoveredBagDrop) BrassBright.copy(alpha = 0.14f) else Color.Transparent,
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .weight(if (isWide) 0.38f else 0.38f)
+                        .fillMaxHeight()
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInRoot()
+                            heroPreview.updateStageRect(
+                                left = (b.left - rootLeft) / rootW,
+                                top = (b.top - rootTop) / rootH,
+                                right = (b.right - rootLeft) / rootW,
+                                bottom = (b.bottom - rootTop) / rootH
+                            )
+                        }
+                        .pointerInput(heroPreview) {
+                            detectHorizontalDragGestures { _, dragAmount ->
+                                heroPreview.yawDeg += dragAmount * 0.65f
+                            }
+                        }
+                        .testTag("inventory_hero_stage"),
+                    contentAlignment = Alignment.BottomCenter
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            if (hoveredBagDrop) "ОТПУСТИТЕ, ЧТОБЫ СНЯТЬ В СУМКУ" else stringResource(R.string.inventory_bag).uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hoveredBagDrop) BrassBright else AshLinen
+                        Icon(
+                            imageVector = Icons.Filled.Cached,
+                            contentDescription = null,
+                            tint = AshLinen.copy(alpha = 0.62f),
+                            modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            stringResource(R.string.hud_bag_counter, state.bag.size, state.bagCapacity),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AntiqueBrass
+                            text = stringResource(R.string.inventory_rotate_hint),
+                            fontSize = 10.sp,
+                            color = AshLinen.copy(alpha = 0.62f),
+                            maxLines = 1
                         )
                     }
-
-                    if (state.bag.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = CharcoalIron.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, if (hoveredBagDrop) BrassBright else RustedOutline)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.inventory_empty_bag),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedAsh,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    } else {
-                        state.bag.forEach { item ->
-                            val isSel = item.id == selectedBagItem?.id && selectedSlot == null
-                            val itemOriginState = remember(item.id) { mutableStateOf(Offset.Zero) }
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                BagItemCard(
-                                    item = item,
-                                    selected = isSel,
-                                    isDragging = (dragSource as? DragSource.FromBag)?.item?.id == item.id,
-                                    onPositioned = { itemOriginState.value = it.boundsInRoot().topLeft },
-                                    onClick = {
-                                        selectedBagId = if (selectedBagId == item.id && selectedSlot == null) null else item.id
-                                        selectedSlot = null
-                                    },
-                                    onDragStart = { localOffset ->
-                                        selectedBagId = item.id
-                                        selectedSlot = null
-                                        dragSource = DragSource.FromBag(item)
-                                        dragPosRoot = itemOriginState.value + localOffset
-                                    },
-                                    onDragDelta = { delta -> dragPosRoot += delta },
-                                    onDragEnd = {
-                                        val src = dragSource
-                                        if (src is DragSource.FromBag) {
-                                            val target = slotBounds[src.item.slot]
-                                            if (target != null && target.contains(dragPosRoot)) {
-                                                latestOnEquip(src.item.id)
-                                            }
-                                        }
-                                        dragSource = null
-                                    },
-                                    onDragCancel = { dragSource = null }
-                                )
-                                if (isSel) {
-                                    val equipped = when (item.slot) {
-                                        EquipSlot.WEAPON -> state.weapon
-                                        EquipSlot.OFFHAND -> state.offhand
-                                        EquipSlot.ARMOR -> state.armor
-                                        EquipSlot.HELM -> state.helm
-                                    }
-                                    SelectedItemPanel(
-                                        item = item,
-                                        equipped = equipped,
-                                        isCurrentlyEquipped = false,
-                                        runGold = state.runGold,
-                                        runIron = state.runIron,
-                                        onEquip = { onEquip(item.id) },
-                                        onUnequip = {},
-                                        onRepair = { onRepair(item.id) },
-                                        onSalvage = { onSalvage(item.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
 
-                // Active Perks
-                if (state.perks.isNotEmpty()) {
-                    GothicDivider()
-                    Text(stringResource(R.string.inventory_perks).uppercase(), style = MaterialTheme.typography.labelSmall, color = AshLinen)
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        state.perks.forEach { (perk, count) ->
-                            val inactiveWeapon = perk.weaponKind != null && state.weapon.weaponKind != perk.weaponKind
-                            val suffix = if (inactiveWeapon) " (треб.: ${perk.weaponKind!!.label.lowercase()})" else ""
-                            Text(
-                                text = "• ${perk.title}${if (count > 1) " ×$count" else ""} — ${perk.description}$suffix",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (inactiveWeapon) AshLinen else ParchmentInk
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Floating dragged item chip
-        val activeDrag = dragSource
-        if (activeDrag != null) {
-            val draggedItem = when (activeDrag) {
-                is DragSource.FromBag -> activeDrag.item
-                is DragSource.FromSlot -> activeDrag.item
-            }
-            val relX = (dragPosRoot.x - overlayOrigin.x - 86f).roundToInt()
-            val relY = (dragPosRoot.y - overlayOrigin.y - 26f).roundToInt()
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .zIndex(20f)
-                    .offset { IntOffset(relX, relY) },
-                color = ObsidianVoid.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.5.dp, BrassBright),
-                shadowElevation = 8.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GearItemIcon(item = draggedItem, modifier = Modifier.size(22.dp), framed = false)
-                    Text(
-                        text = draggedItem.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = draggedItem.rarity.composeColor(),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatsBreakdownCard(state: InventoryState) {
-    val s = state.stats
-    val b = s.breakdown
-    val armorCls = s.dominantArmorClass
-    val loadFrac = (s.totalWeight / LoadTier.HEAVY_LIMIT_KG).coerceIn(0f, 1f)
-    val loadColor = when (s.loadTier) {
-        LoadTier.LIGHT -> PositiveGreen
-        LoadTier.MEDIUM -> BrassBright
-        LoadTier.HEAVY -> TorchEmber
-        LoadTier.OVERLOAD -> CrimsonBright
-    }
-
-    Surface(
-        color = CharcoalIron.copy(alpha = 0.88f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, RustedOutline)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Armor class banner & active buffs/debuffs
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (armorCls != null) "Класс брони: ${armorCls.label}" else "Без брони (нательное бельё)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (armorCls != null) BrassBright else AshLinen,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = s.loadTier.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = loadColor,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (armorCls != null) {
-                Text(
-                    text = "Бафы: ${armorCls.buffSummary}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PositiveGreen
-                )
-                Text(
-                    text = "Дебаф: ${armorCls.debuffSummary}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NegativeRed
-                )
-            }
-            s.activeSetBonuses.forEach { bonus ->
-                Text(
-                    text = "Сет $bonus",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BrassBright,
-                    fontWeight = FontWeight.SemiBold
+                EquipmentPanel(
+                    state = state,
+                    useTwoColumns = isWide,
+                    onSelectItem = { selectedItemId = it.id },
+                    modifier = Modifier
+                        .weight(if (isWide) 0.30f else 0.22f)
+                        .fillMaxHeight()
                 )
             }
 
-            GothicDivider()
-
-            // 9 required stats formatted as base (+gear) / base (-gear)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    StatBreakdownRow("Здоровье", "${b.baseHp}", b.gearHp)
-                    StatBreakdownRow("Броня", "${b.baseArmor}", b.gearArmor)
-                    StatBreakdownRow("Выносливость", "${b.baseStamina.roundToInt()}", b.gearStamina.roundToInt())
-                    StatBreakdownRow("Подвижность", fmtFloat(b.baseMoveSpeed, 2), b.gearMoveSpeed, 2)
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    StatBreakdownRow("Урон", "${b.baseDamageAvg}", b.gearDamageAvg)
-                    StatBreakdownRow("Скорость удара", fmtFloat(b.baseAttackSpeed, 2), b.gearAttackSpeed, 2)
-                    StatBreakdownRow("Шанс крита", "${b.baseCritChancePct.roundToInt()}%", b.gearCritChancePct.roundToInt(), "%")
-                    StatBreakdownRow("Урон крита", "${b.baseCritDmgPct}%", b.gearCritDmgPct, "%")
-                }
-            }
-
-            // Weight bar (9th stat)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Вес со снаряжением", style = MaterialTheme.typography.labelSmall, color = AshLinen)
-                Text(
-                    "${fmtFloat(s.totalWeight, 1)} / ${LoadTier.HEAVY_LIMIT_KG.toInt()} кг",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = loadColor,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Box(
+            // --- LOWER HALF: 8-Slot Inventory Grid ---
+            BagPanel(
+                state = state,
+                singleRow = isWide && isCompactHeight,
+                damagedEquippedCount = damagedEquippedCount,
+                totalPerkStacks = totalPerkStacks,
+                onSelectItem = { selectedItemId = it.id },
+                onRepairAll = onRepairAll,
+                onOpenDetails = { detailsOpen = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(ObsidianVoid)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(loadFrac)
-                        .height(5.dp)
-                        .background(loadColor)
-                )
-            }
+                    .weight(if (isCompactHeight) 0.40f else 0.46f)
+            )
+        }
+
+        // --- ITEM DETAIL MODAL ---
+        if (selectedItem != null) {
+            ItemDetailModal(
+                item = selectedItem,
+                isEquipped = selectedIsEquipped,
+                state = state,
+                onEquip = onEquip,
+                onUnequip = onUnequip,
+                onRepair = onRepair,
+                onSalvage = onSalvage,
+                onDrop = onDrop,
+                onDismiss = { selectedItemId = null }
+            )
+        } else if (detailsOpen) {
+            CharacterDetailsModal(
+                state = state,
+                onDismiss = { detailsOpen = false }
+            )
         }
     }
 }
 
 @Composable
-private fun StatBreakdownRow(label: String, baseText: String, deltaInt: Int, unit: String = "") {
-    val deltaStr = when {
-        deltaInt > 0 -> "(+$deltaInt$unit)"
-        deltaInt < 0 -> "($deltaInt$unit)"
-        else -> "(0)"
-    }
-    val deltaColor = when {
-        deltaInt > 0 -> PositiveGreen
-        deltaInt < 0 -> NegativeRed
-        else -> MutedAsh
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = AshLinen, maxLines = 1)
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(baseText, style = MaterialTheme.typography.labelSmall, color = ParchmentInk, fontWeight = FontWeight.SemiBold)
-            Text(deltaStr, style = MaterialTheme.typography.labelSmall, color = deltaColor, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun StatBreakdownRow(label: String, baseText: String, deltaFloat: Float, decimals: Int) {
-    val eps = 0.005f
-    val deltaStr = when {
-        deltaFloat > eps -> "(+${fmtFloat(deltaFloat, decimals)})"
-        deltaFloat < -eps -> "(-${fmtFloat(abs(deltaFloat), decimals)})"
-        else -> "(0)"
-    }
-    val deltaColor = when {
-        deltaFloat > eps -> PositiveGreen
-        deltaFloat < -eps -> NegativeRed
-        else -> MutedAsh
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = AshLinen, maxLines = 1)
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(baseText, style = MaterialTheme.typography.labelSmall, color = ParchmentInk, fontWeight = FontWeight.SemiBold)
-            Text(deltaStr, style = MaterialTheme.typography.labelSmall, color = deltaColor, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun PaperDollSection(
+private fun InventoryHeader(
     state: InventoryState,
-    selectedSlot: EquipSlot?,
-    dragSource: DragSource?,
-    hoveredSlot: EquipSlot?,
-    onSlotBounds: (EquipSlot, Rect) -> Unit,
-    onTapSlot: (EquipSlot) -> Unit,
-    onDragStart: (EquipSlot, GearItem, Offset) -> Unit,
-    onDragDelta: (Offset) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
+    compact: Boolean,
+    onClose: () -> Unit
 ) {
-    val activeHighlightSlot = (dragSource as? DragSource.FromBag)?.item?.slot
-    val armorCls = state.stats.dominantArmorClass
-
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PaperDollSlotCard(
-                slot = EquipSlot.HELM,
-                item = state.helm,
-                selected = selectedSlot == EquipSlot.HELM,
-                highlightTarget = activeHighlightSlot == EquipSlot.HELM,
-                hovered = hoveredSlot == EquipSlot.HELM,
-                onBounds = { onSlotBounds(EquipSlot.HELM, it) },
-                onTap = { onTapSlot(EquipSlot.HELM) },
-                onDragStart = { item, pos -> onDragStart(EquipSlot.HELM, item, pos) },
-                onDragDelta = onDragDelta,
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel
-            )
-            PaperDollSlotCard(
-                slot = EquipSlot.WEAPON,
-                item = state.weapon,
-                selected = selectedSlot == EquipSlot.WEAPON,
-                highlightTarget = activeHighlightSlot == EquipSlot.WEAPON,
-                hovered = hoveredSlot == EquipSlot.WEAPON,
-                onBounds = { onSlotBounds(EquipSlot.WEAPON, it) },
-                onTap = { onTapSlot(EquipSlot.WEAPON) },
-                onDragStart = { _, _ -> },
-                onDragDelta = {},
-                onDragEnd = {},
-                onDragCancel = {}
-            )
-        }
-
-        // Center warrior silhouette crest
-        Surface(
-            modifier = Modifier.width(80.dp).height(134.dp),
-            color = ObsidianVoid.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, BrassDimColor)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (armorCls != null) CharcoalIron else Color(0xFF4F3E32))
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when (armorCls) {
-                            ArmorClass.HEAVY -> Icons.Filled.VerifiedUser
-                            ArmorClass.MEDIUM -> Icons.Filled.Shield
-                            ArmorClass.LIGHT -> Icons.Filled.Checkroom
-                            null -> Icons.Filled.Person
-                        },
-                        contentDescription = null,
-                        tint = if (armorCls != null) BrassBright else ParchmentInk,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = armorCls?.label ?: "Бельё",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (armorCls != null) BrassBright else AshLinen,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "${fmtFloat(state.stats.totalWeight, 1)} кг",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MutedAsh,
-                    fontSize = 10.sp
-                )
-            }
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PaperDollSlotCard(
-                slot = EquipSlot.ARMOR,
-                item = state.armor,
-                selected = selectedSlot == EquipSlot.ARMOR,
-                highlightTarget = activeHighlightSlot == EquipSlot.ARMOR,
-                hovered = hoveredSlot == EquipSlot.ARMOR,
-                onBounds = { onSlotBounds(EquipSlot.ARMOR, it) },
-                onTap = { onTapSlot(EquipSlot.ARMOR) },
-                onDragStart = { item, pos -> onDragStart(EquipSlot.ARMOR, item, pos) },
-                onDragDelta = onDragDelta,
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel
-            )
-            PaperDollSlotCard(
-                slot = EquipSlot.OFFHAND,
-                item = state.offhand,
-                selected = selectedSlot == EquipSlot.OFFHAND,
-                highlightTarget = activeHighlightSlot == EquipSlot.OFFHAND,
-                hovered = hoveredSlot == EquipSlot.OFFHAND,
-                onBounds = { onSlotBounds(EquipSlot.OFFHAND, it) },
-                onTap = { onTapSlot(EquipSlot.OFFHAND) },
-                onDragStart = { item, pos -> onDragStart(EquipSlot.OFFHAND, item, pos) },
-                onDragDelta = onDragDelta,
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel
-            )
-        }
-    }
-}
-
-private val BrassDimColor = Color(0xFF7A6132)
-
-@Composable
-private fun PaperDollSlotCard(
-    slot: EquipSlot,
-    item: GearItem?,
-    selected: Boolean,
-    highlightTarget: Boolean,
-    hovered: Boolean,
-    onBounds: (Rect) -> Unit,
-    onTap: () -> Unit,
-    onDragStart: (GearItem, Offset) -> Unit,
-    onDragDelta: (Offset) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
-) {
-    val topLeftState = remember { mutableStateOf(Offset.Zero) }
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
-    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
-    val borderColor = when {
-        hovered -> BrassBright
-        highlightTarget -> PositiveGreen
-        selected -> AntiqueBrass
-        item?.isBroken == true -> CrimsonBright
-        item != null -> item.rarity.composeColor().copy(alpha = 0.65f)
-        else -> RustedOutline
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .onGloballyPositioned {
-                val b = it.boundsInRoot()
-                topLeftState.value = b.topLeft
-                onBounds(b)
-            }
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onTap)
-            .then(
-                if (item != null && slot != EquipSlot.WEAPON) {
-                    Modifier.pointerInput(item.id) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { offset -> latestOnDragStart(item, topLeftState.value + offset) },
-                            onDrag = { change, amount -> change.consume(); latestOnDragDelta(amount) },
-                            onDragEnd = { latestOnDragEnd() },
-                            onDragCancel = { latestOnDragCancel() }
-                        )
-                    }
-                } else Modifier
-            )
-            .testTag("inventory_slot_${slot.name.lowercase()}"),
-        color = if (hovered) BrassBright.copy(alpha = 0.14f) else CharcoalIron.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(if (hovered || highlightTarget || selected) 1.5.dp else 1.dp, borderColor)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (item != null) {
-                GearItemIcon(item = item, modifier = Modifier.size(34.dp), framed = true)
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(ObsidianVoid.copy(alpha = 0.65f))
-                        .padding(5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptySlotIcon(slot = slot, modifier = Modifier.fillMaxSize())
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f).fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(slot.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MutedAsh, fontSize = 9.sp, maxLines = 1)
-                    item?.armorClass?.let { cls ->
-                        Text(cls.shortLabel, style = MaterialTheme.typography.labelSmall, color = BrassBright, fontSize = 9.sp)
-                    }
-                }
-                if (item != null) {
-                    Text(
-                        text = item.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = item.rarity.composeColor(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp
-                    )
-                    DurabilityBar(item)
-                } else {
-                    Text(
-                        text = stringResource(R.string.inventory_empty_slot),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MutedAsh,
-                        fontSize = 10.sp
-                    )
-                    Spacer(Modifier.height(3.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BagItemCard(
-    item: GearItem,
-    selected: Boolean,
-    isDragging: Boolean,
-    onPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit,
-    onClick: () -> Unit,
-    onDragStart: (Offset) -> Unit,
-    onDragDelta: (Offset) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
-) {
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
-    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .onGloballyPositioned(onPositioned)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .pointerInput(item.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { offset -> latestOnDragStart(offset) },
-                    onDrag = { change, amount -> change.consume(); latestOnDragDelta(amount) },
-                    onDragEnd = { latestOnDragEnd() },
-                    onDragCancel = { latestOnDragCancel() }
-                )
-            },
-        color = if (selected) CharcoalIron else CharcoalIron.copy(alpha = if (isDragging) 0.35f else 0.72f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) BrassBright else item.rarity.composeColor().copy(alpha = 0.55f)
-        )
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GearItemIcon(item = item, modifier = Modifier.size(36.dp), framed = true)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.displayName,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = item.rarity.composeColor(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val meta = buildList {
-                        add(item.weaponKind?.label ?: item.slot.label)
-                        item.armorClass?.let { add(it.label) }
-                        if (item.weight > 0f) add("${fmtFloat(item.weight, 1)} кг")
-                    }.joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.labelSmall, color = AshLinen)
-                }
-                Text(
-                    text = itemCompactStats(item),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ParchmentInk,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            DurabilityBar(item)
-        }
-    }
-}
-
-@Composable
-private fun SelectedItemPanel(
-    item: GearItem,
-    equipped: GearItem?,
-    isCurrentlyEquipped: Boolean,
-    runGold: Int,
-    runIron: Int,
-    onEquip: () -> Unit,
-    onUnequip: () -> Unit,
-    onRepair: () -> Unit,
-    onSalvage: () -> Unit
-) {
-    val canAffordRepair = item.isDamaged && (runIron >= item.repairIronCost || runGold >= item.repairGoldCost)
-    val repairCostText = if (runIron >= item.repairIronCost) "${item.repairIronCost} руды" else "${item.repairGoldCost} з."
-    val durColor = durabilityColor(item)
-
-    Surface(
-        color = ObsidianVoid.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, item.rarity.composeColor().copy(alpha = 0.72f))
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GearItemIcon(item = item, modifier = Modifier.size(38.dp), framed = true)
-                Text(
-                    text = item.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = item.rarity.composeColor(),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (item.weight > 0f) {
-                    Text("${fmtFloat(item.weight, 1)} кг", style = MaterialTheme.typography.labelSmall, color = AshLinen)
-                }
-            }
-            item.armorSet?.let { set ->
-                Text("Сет «${set.title}» (${set.armorClass.label}) · 2+: ${set.bonusSummary}", style = MaterialTheme.typography.labelSmall, color = BrassBright)
-            }
-            Text(
-                text = "Прочность: ${item.durability} / ${item.maxDurability} (${item.durabilityPercent}%)" +
-                    if (item.durabilityMult < 0.999f) " · эфф. ${(item.durabilityMult * 100f).roundToInt()}%" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = durColor,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            if (isCurrentlyEquipped) {
-                if (item.totalDamage > 0) Text("Урон: ${item.totalDamage}", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-                if (item.effectiveArmor > 0) Text("Броня: ${item.effectiveArmor}", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-                if (item.effectiveBonusHp > 0) Text("Здоровье: +${item.effectiveBonusHp}", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-                if (item.effectiveBonusStamina > 0) Text("Выносливость: +${item.effectiveBonusStamina}", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-                if (item.effectiveCritBonusPct > 0) Text("Крит: +${item.effectiveCritBonusPct}%", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-            } else {
-                ItemDeltaRow("Урон", item.totalDamage, equipped?.totalDamage ?: 0)
-                ItemDeltaRow("Броня", item.effectiveArmor, equipped?.effectiveArmor ?: 0)
-                ItemDeltaRow("Здоровье", item.effectiveBonusHp, equipped?.effectiveBonusHp ?: 0)
-                ItemDeltaRow("Выносливость", item.effectiveBonusStamina, equipped?.effectiveBonusStamina ?: 0)
-                ItemDeltaRow("Крит %", item.effectiveCritBonusPct, equipped?.effectiveCritBonusPct ?: 0)
-            }
-            val bonuses = buildList {
-                if (item.bonusStr > 0) add("+${item.bonusStr} СИЛ")
-                if (item.bonusAgi > 0) add("+${item.bonusAgi} ЛОВ")
-                if (item.bonusVit > 0) add("+${item.bonusVit} СТО")
-                if (item.bonusEnd > 0) add("+${item.bonusEnd} ВЫД")
-            }
-            if (bonuses.isNotEmpty()) {
-                Text(bonuses.joinToString("  "), style = MaterialTheme.typography.labelSmall, color = BrassBright)
-            }
-
-            Spacer(Modifier.height(6.dp))
-            if (isCurrentlyEquipped) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (item.slot != EquipSlot.WEAPON) {
-                        IronSecondaryButton(
-                            text = "Снять",
-                            onClick = onUnequip,
-                            modifier = Modifier.weight(1f),
-                            tag = "inventory_unequip_button"
-                        )
-                    }
-                    if (item.isDamaged) {
-                        IronPrimaryButton(
-                            text = "Починить ($repairCostText)",
-                            onClick = onRepair,
-                            enabled = canAffordRepair,
-                            modifier = Modifier.weight(1f),
-                            tag = "inventory_repair_button"
-                        )
-                    }
-                }
-            } else {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IronPrimaryButton(
-                        text = stringResource(R.string.inventory_equip),
-                        onClick = onEquip,
-                        modifier = Modifier.weight(1f),
-                        tag = "inventory_equip_button"
-                    )
-                    IronSecondaryButton(
-                        text = "${stringResource(R.string.inventory_salvage)} (+${item.rarity.salvageIron} р.)",
-                        onClick = onSalvage,
-                        modifier = Modifier.weight(1f),
-                        tag = "inventory_salvage_button"
-                    )
-                }
-                if (item.isDamaged) {
-                    Spacer(Modifier.height(4.dp))
-                    IronSecondaryButton(
-                        text = "Починить ($repairCostText)",
-                        onClick = onRepair,
-                        enabled = canAffordRepair,
-                        modifier = Modifier.fillMaxWidth(),
-                        tag = "inventory_repair_button"
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DurabilityBar(item: GearItem) {
-    val color = durabilityColor(item)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(3.dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(ObsidianVoid)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(item.durabilityRatio)
-                .height(3.dp)
-                .background(color)
-        )
-    }
-}
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            CurrencyPill(
+                gold = state.runGold,
+                iron = state.runIron,
+                compact = true,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+            OrnateTitleBanner(
+                title = state.origin.title,
+                textStyle = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                showBaselineFlourish = !compact,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 82.dp)
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .testTag("inventory_close")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = ParchmentInk,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
 
-private fun durabilityColor(item: GearItem): Color = when {
-    item.durabilityRatio >= 0.70f -> PositiveGreen
-    item.durabilityRatio >= 0.35f -> TorchEmber
-    else -> CrimsonBright
-}
-
-@Composable
-private fun ItemDeltaRow(label: String, newVal: Int, oldVal: Int) {
-    if (newVal == 0 && oldVal == 0) return
-    val diff = newVal - oldVal
-    val diffStr = when {
-        diff > 0 -> " (+$diff)"
-        diff < 0 -> " ($diff)"
-        else -> ""
-    }
-    val diffColor = when {
-        diff > 0 -> PositiveGreen
-        diff < 0 -> NegativeRed
-        else -> AshLinen
-    }
-    Row {
-        Text("$label: $newVal", style = MaterialTheme.typography.bodySmall, color = ParchmentInk)
-        if (diffStr.isNotEmpty()) {
-            Text(diffStr, style = MaterialTheme.typography.bodySmall, color = diffColor, fontWeight = FontWeight.Bold)
+        // Level + Tapered XP bar + XP fraction
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "Ур.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AshLinen
+                )
+                Text(
+                    text = "${state.level}",
+                    fontFamily = DisplayFontFamily,
+                    fontSize = if (compact) 16.sp else 19.sp,
+                    lineHeight = if (compact) 16.sp else 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BrassBright
+                )
+            }
+            OrnateXpBar(
+                fraction = state.xp.toFloat() / state.xpToNext.coerceAtLeast(1).toFloat(),
+                height = if (compact) 10.dp else 12.dp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = stringResource(R.string.inventory_xp_format, state.xp, state.xpToNext),
+                style = MaterialTheme.typography.labelSmall,
+                color = ParchmentInk,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
 
-private fun itemCompactStats(item: GearItem): String = buildList {
-    if (item.totalDamage > 0) add("УР ${item.totalDamage}")
-    if (item.effectiveArmor > 0) add("БР ${item.effectiveArmor}")
-    if (item.effectiveBonusHp > 0) add("ОЗ +${item.effectiveBonusHp}")
-    if (item.effectiveBonusStamina > 0) add("С +${item.effectiveBonusStamina}")
-    if (item.effectiveCritBonusPct > 0) add("КР +${item.effectiveCritBonusPct}%")
-}.joinToString(" · ")
+@Composable
+private fun StatsPanel(
+    state: InventoryState,
+    compact: Boolean,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val s = state.stats
+    val labelSize = if (compact) 10.5.sp else 12.sp
+    val valueSize = if (compact) 10.5.sp else 12.sp
+    val iconSize = if (compact) 12.dp else 14.dp
 
-private fun fmtFloat(value: Float, decimals: Int): String =
-    String.format(Locale.US, "%.${decimals}f", value)
+    val detailsLabel = stringResource(R.string.inventory_stats_details)
+    OrnateMedievalPanel(
+        modifier = modifier
+            .clickable(role = Role.Button, onClickLabel = detailsLabel, onClick = onOpenDetails)
+            .testTag("inventory_stats_panel"),
+        topAlpha = 0.78f,
+        bottomAlpha = 0.88f,
+        fillHeight = true,
+        contentPadding = PaddingValues(horizontal = if (compact) 9.dp else 13.dp, vertical = if (compact) 9.dp else 12.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.inventory_stats_title),
+            fontFamily = DisplayFontFamily,
+            fontSize = if (compact) 14.sp else 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = ParchmentInk,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+        StatsHairline()
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
+        ) {
+            Spacer(Modifier.height(1.dp))
+            // Group 1: Vitals
+            StatLine(Icons.Filled.Favorite, CrimsonBright, "Здоровье", "${state.currentHp}/${s.maxHp}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.Bolt, BrassBright, if (compact) "Выносл." else "Выносливость", "${state.currentStamina}/${s.maxStamina.roundToInt()}", labelSize, valueSize, iconSize)
+
+            StatsHairline(Modifier.padding(vertical = 2.dp))
+
+            // Group 2: Primary Martial Attributes (strictly non-magic)
+            StatLine(Icons.Filled.FitnessCenter, ParchmentInk, "Сила", "${s.str}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.DirectionsRun, StaminaOlive, "Ловкость", "${s.agi}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.Shield, IronOreBlue, "Стойкость", "${s.vit}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.HourglassBottom, TorchEmber, "Выдержка", "${s.end}", labelSize, valueSize, iconSize)
+
+            StatsHairline(Modifier.padding(vertical = 2.dp))
+
+            // Group 3: Combat
+            StatLine(Icons.Filled.SportsMartialArts, CrimsonBright, "Урон", "${s.damageMin}–${s.damageMax}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.Security, IronOreBlue, "Броня", "${s.armor}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.Speed, AshLinen, "Скорость", "${fmtFloat(s.moveSpeed, 1)}", labelSize, valueSize, iconSize)
+            StatLine(Icons.Filled.GpsFixed, BrassBright, "Крит", "${s.critChancePct.roundToInt()}%", labelSize, valueSize, iconSize)
+        }
+    }
+}
+
+@Composable
+private fun StatLine(
+    icon: ImageVector,
+    tint: Color,
+    label: String,
+    value: String,
+    labelSize: androidx.compose.ui.unit.TextUnit,
+    valueSize: androidx.compose.ui.unit.TextUnit,
+    iconSize: androidx.compose.ui.unit.Dp
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+        Text(
+            text = label,
+            fontSize = labelSize,
+            lineHeight = labelSize * 1.2f,
+            color = AshLinen,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            fontSize = valueSize,
+            lineHeight = valueSize * 1.2f,
+            fontWeight = FontWeight.SemiBold,
+            color = ParchmentInk,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun StatsHairline(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(0.8.dp)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, BrassDim.copy(alpha = 0.65f), Color.Transparent)
+                )
+            )
+    )
+}
+
+@Composable
+private fun EquipmentPanel(
+    state: InventoryState,
+    useTwoColumns: Boolean,
+    onSelectItem: (GearItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OrnateMedievalPanel(
+        modifier = modifier.testTag("inventory_equipment_panel"),
+        topAlpha = 0.78f,
+        bottomAlpha = 0.88f,
+        fillHeight = true,
+        contentPadding = PaddingValues(if (useTwoColumns) 12.dp else 8.dp)
+    ) {
+        if (useTwoColumns) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EquipSlotCell(state.helm, EquipSlot.HELM, onSelectItem, Modifier.weight(1f).aspectRatio(1f))
+                    EquipSlotCell(state.armor, EquipSlot.ARMOR, onSelectItem, Modifier.weight(1f).aspectRatio(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EquipSlotCell(state.weapon, EquipSlot.WEAPON, onSelectItem, Modifier.weight(1f).aspectRatio(1f))
+                    EquipSlotCell(state.offhand, EquipSlot.OFFHAND, onSelectItem, Modifier.weight(1f).aspectRatio(1f))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                EquipSlotCell(state.helm, EquipSlot.HELM, onSelectItem, Modifier.weight(1f, fill = false).aspectRatio(1f))
+                EquipSlotCell(state.armor, EquipSlot.ARMOR, onSelectItem, Modifier.weight(1f, fill = false).aspectRatio(1f))
+                EquipSlotCell(state.weapon, EquipSlot.WEAPON, onSelectItem, Modifier.weight(1f, fill = false).aspectRatio(1f))
+                EquipSlotCell(state.offhand, EquipSlot.OFFHAND, onSelectItem, Modifier.weight(1f, fill = false).aspectRatio(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EquipSlotCell(
+    item: GearItem?,
+    slot: EquipSlot,
+    onSelectItem: (GearItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    InventoryItemSlot(
+        item = item,
+        emptySlot = slot,
+        onClick = item?.let { { onSelectItem(it) } },
+        tag = "inventory_slot_${slot.name.lowercase()}",
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun BagPanel(
+    state: InventoryState,
+    singleRow: Boolean,
+    damagedEquippedCount: Int,
+    totalPerkStacks: Int,
+    onSelectItem: (GearItem) -> Unit,
+    onRepairAll: () -> Unit,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val slotCount = maxOf(state.bagCapacity, state.bag.size).coerceAtLeast(8)
+    val columns = if (singleRow && slotCount <= 8) 8 else 4
+    val rows = (slotCount + columns - 1) / columns
+    val showUtilityRow = damagedEquippedCount > 0 || totalPerkStacks > 0
+
+    OrnateMedievalPanel(
+        modifier = modifier.testTag("inventory_bag_panel"),
+        topAlpha = 0.86f,
+        bottomAlpha = 0.94f,
+        fillHeight = true,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            OrnateTitleBanner(
+                title = stringResource(R.string.inventory_panel_title),
+                textStyle = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 42.dp)
+            )
+            Text(
+                text = stringResource(R.string.hud_bag_counter, state.bag.size, state.bagCapacity),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.bag.size >= state.bagCapacity) TorchEmber else AshLinen,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        val gridScrollMod = if (rows > 2) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .then(gridScrollMod),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+        ) {
+            for (r in 0 until rows) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (rows <= 2) Modifier.weight(1f, fill = false) else Modifier),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (c in 0 until columns) {
+                        val idx = r * columns + c
+                        if (idx < slotCount) {
+                            val item = state.bag.getOrNull(idx)
+                            InventoryItemSlot(
+                                item = item,
+                                onClick = item?.let { { onSelectItem(it) } },
+                                tag = "inventory_bag_slot_$idx",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(if (singleRow) 1f else 1.02f)
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showUtilityRow) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (damagedEquippedCount > 0) {
+                    UtilityChip(
+                        icon = Icons.Filled.Build,
+                        label = stringResource(R.string.inventory_repair_all),
+                        tint = TorchEmber,
+                        tag = "inventory_repair_all",
+                        onClick = onRepairAll
+                    )
+                }
+                if (totalPerkStacks > 0) {
+                    UtilityChip(
+                        icon = Icons.Filled.MilitaryTech,
+                        label = stringResource(R.string.inventory_perks_button, totalPerkStacks),
+                        tint = BrassBright,
+                        tag = "inventory_perks_chip",
+                        onClick = onOpenDetails
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UtilityChip(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = CharcoalIron.copy(alpha = 0.86f),
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.62f)),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = ParchmentInk,
+                maxLines = 1
+            )
+        }
+    }
+}

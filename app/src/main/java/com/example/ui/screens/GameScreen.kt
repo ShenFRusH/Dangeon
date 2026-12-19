@@ -44,6 +44,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.DungeonSimulation
+import com.example.gl.HeroPreviewController
 import com.example.gl.IsometricGameView
 import com.example.model.FloatingTextKind
 import com.example.model.GameOverlay
@@ -116,6 +121,7 @@ fun GameScreen(
     onRepairItem: (String) -> Unit,
     onRepairAll: () -> Unit,
     onSalvageItem: (String) -> Unit,
+    onDropItem: (String) -> Unit,
     onConfirmLevelUp: (StatAttribute, PerkId?) -> Unit,
     onAnvilRest: () -> Unit,
     onAnvilSharpen: () -> Unit,
@@ -138,11 +144,21 @@ fun GameScreen(
         val heightPx = constraints.maxHeight.toFloat()
         val isCompactPortrait = maxWidth < 520.dp
         val isNarrowPhone = maxWidth < 400.dp
+        val isInventoryOpen = overlay is GameOverlay.Inventory
+        val heroPreview = remember { HeroPreviewController() }
+        SideEffect { heroPreview.active = isInventoryOpen }
+        LaunchedEffect(isInventoryOpen) {
+            if (isInventoryOpen) heroPreview.resetYaw()
+        }
+        DisposableEffect(Unit) {
+            onDispose { heroPreview.active = false }
+        }
 
         // Full-bleed real-time 3D OpenGL ES surface
         IsometricGameView(
             simulation = simulation,
             onHudSnapshot = onHudSnapshot,
+            heroPreview = heroPreview,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -161,7 +177,7 @@ fun GameScreen(
         )
 
         // Crimson damage flash vignette
-        if (hud.damageFlashAlpha > 0.01f) {
+        if (!isInventoryOpen && hud.damageFlashAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -177,7 +193,7 @@ fun GameScreen(
         }
 
         // World-space projected enemy HP bars
-        hud.enemyBars.forEach { bar ->
+        if (!isInventoryOpen) hud.enemyBars.forEach { bar ->
             val bw = if (bar.isElite) 56.dp else 40.dp
             val x = (bar.screenX * widthPx).roundToInt()
             val y = (bar.screenY * heightPx).roundToInt()
@@ -196,7 +212,7 @@ fun GameScreen(
         }
 
         // World-space projected floating damage & pickup numbers
-        hud.floatingTexts.forEach { ft ->
+        if (!isInventoryOpen) hud.floatingTexts.forEach { ft ->
             val color = when (ft.kind) {
                 FloatingTextKind.DAMAGE -> ParchmentInk
                 FloatingTextKind.CRIT -> BrassBright
@@ -220,7 +236,7 @@ fun GameScreen(
         }
 
         // HUD Overlay Layer
-        if (overlay !is GameOverlay.Summary) {
+        if (overlay !is GameOverlay.Summary && !isInventoryOpen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -606,11 +622,13 @@ fun GameScreen(
             )
             is GameOverlay.Inventory -> InventoryOverlay(
                 state = overlay.state,
+                heroPreview = heroPreview,
                 onEquip = onEquipItem,
                 onUnequip = onUnequipSlot,
                 onRepair = onRepairItem,
                 onRepairAll = onRepairAll,
                 onSalvage = onSalvageItem,
+                onDrop = onDropItem,
                 onClose = onCloseOverlay
             )
             is GameOverlay.LevelUp -> LevelUpOverlay(

@@ -36,13 +36,43 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import com.example.model.WeaponKind
+import kotlin.math.tan
 import kotlin.random.Random
+
+/** Lock-free bridge passing the inventory showcase stage rectangle & drag yaw into the GL thread. */
+class HeroPreviewController {
+    @Volatile var active: Boolean = false
+    @Volatile var yawDeg: Float = DEFAULT_YAW_DEG
+    @Volatile var centerNormX: Float = 0.56f
+    @Volatile var centerNormY: Float = 0.34f
+    @Volatile var widthNorm: Float = 0.38f
+    @Volatile var heightNorm: Float = 0.42f
+
+    fun updateStageRect(left: Float, top: Float, right: Float, bottom: Float) {
+        val w = (right - left).coerceIn(0.14f, 1.0f)
+        val h = (bottom - top).coerceIn(0.18f, 1.0f)
+        centerNormX = ((left + right) * 0.5f).coerceIn(0.10f, 0.90f)
+        centerNormY = ((top + bottom) * 0.5f).coerceIn(0.10f, 0.90f)
+        widthNorm = w
+        heightNorm = h
+    }
+
+    fun resetYaw() {
+        yawDeg = DEFAULT_YAW_DEG
+    }
+
+    companion object {
+        const val DEFAULT_YAW_DEG = 16f
+    }
+}
 
 class IsometricGLRenderer(
     private val context: Context,
     private val simulation: DungeonSimulation,
     private val onHudSnapshot: (HudSnapshot) -> Unit,
-    @Volatile var greyboxMode: Boolean = false
+    @Volatile var greyboxMode: Boolean = false,
+    private val heroPreview: HeroPreviewController = HeroPreviewController()
 ) : GLSurfaceView.Renderer {
 
     private lateinit var lit: LitProgram
@@ -102,6 +132,11 @@ class IsometricGLRenderer(
     private var fpsFrameCount = 0
     private var fpsWindowStartMs = 0L
     private var currentFps = 60
+
+    private val previewPose = HeroPose()
+    private val previewOrtho = FloatArray(16)
+    private var previewTime = 0f
+    private var wasHeroPreview = false
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -165,6 +200,21 @@ class IsometricGLRenderer(
         var pendingSnapshot: HudSnapshot? = null
 
         synchronized(simulation.lock) {
+            if (heroPreview.active) {
+                renderHeroPreviewFrame(dt)
+                wasHeroPreview = true
+                lastAppliedFov = -1f
+                if (now - lastHudEmitMs >= 120L) {
+                    lastHudEmitMs = now
+                    pendingSnapshot = simulation.buildHudSnapshot { _, _, _ -> null }.copy(fps = currentFps)
+                }
+                return@synchronized
+            } else if (wasHeroPreview) {
+                wasHeroPreview = false
+                lastAppliedFov = -1f
+                GLES20.glViewport(0, 0, viewWidth, viewHeight)
+            }
+
             val floor = simulation.floor
             val hero = simulation.hero
             val biome = floor.biome
@@ -666,6 +716,219 @@ class IsometricGLRenderer(
         }
 
         pendingSnapshot?.let(onHudSnapshot)
+    }
+
+    /**
+     * Renders the live articulated hero on a carved stone pedestal over the dimmed fortress backdrop,
+     * positioned inside the inventory overlay's transparent center stage using an asymmetric frustum
+     * shift (so wide weapons and shields are never clipped at a sub-viewport edge).
+     * Must be called while holding [simulation.lock].
+     */
+    private fun renderHeroPreviewFrame(dt: Float) {
+        previewTime += dt.coerceIn(0f, 0.05f)
+        val t = previewTime
+        val hero = simulation.hero
+        val wpn = simulation.equippedWeapon.weaponKind ?: WeaponKind.SWORD
+        val hasShield = simulation.equippedOffhand != null
+
+        // Subtle regal idle breathing pose angled slightly so chest armor, weapon, and shield all read clearly
+        previewPose.resetToIdle()
+        val breath = sin(t * 1.85f)
+        val sway = sin(t * 0.72f)
+        previewPose.breathScale = 1f + breath * 0.022f
+        previewPose.rootY = -0.015f + breath * 0.008f
+        previewPose.pelvisYaw = 10f + sway * 1.5f
+        previewPose.spineYaw = -8f - sway * 1.3f
+        previewPose.spinePitch = 2.0f - breath * 1.1f
+        previewPose.headYaw = -2f + sway * 1.4f
+        previewPose.headPitch = -1.5f + breath * 0.8f
+        previewPose.cloakUpperPitch = 11f + sin(t * 1.4f) * 2.1f
+        previewPose.cloakLowerPitch = 8f + sin(t * 1.7f - 0.65f) * 2.3f
+
+        when (wpn) {
+            WeaponKind.HALBERD -> {
+                previewPose.leftArmPitch = -22f; previewPose.leftArmRoll = -20f; previewPose.leftElbowPitch = -48f
+                previewPose.weaponPitch = -18f
+            }
+            WeaponKind.AXE -> {
+                previewPose.leftArmPitch = -12f; previewPose.leftArmRoll = -22f; previewPose.leftElbowPitch = -40f
+                previewPose.weaponPitch = -6f
+            }
+            WeaponKind.MACE -> {
+                previewPose.leftArmPitch = -14f; previewPose.leftArmRoll = -20f; previewPose.leftElbowPitch = -42f
+            }
+            WeaponKind.SABER -> {
+                previewPose.leftArmPitch = -10f; previewPose.leftArmRoll = -20f; previewPose.leftElbowPitch = -32f
+                previewPose.weaponPitch = 12f
+            }
+            WeaponKind.SWORD -> {
+                previewPose.leftArmPitch = -10f; previewPose.leftArmRoll = -20f; previewPose.leftElbowPitch = -34f
+                previewPose.weaponPitch = 8f
+            }
+        }
+        if (hasShield) {
+            previewPose.rightArmPitch = -18f + breath * 1.1f
+            previewPose.rightArmRoll = 22f
+            previewPose.rightArmYaw = -26f
+            previewPose.rightElbowPitch = -46f
+        } else {
+            previewPose.rightArmPitch = -6f + breath * 1.4f
+            previewPose.rightArmRoll = 14f
+            previewPose.rightArmYaw = -4f
+            previewPose.rightElbowPitch = -22f
+        }
+
+        val origX = hero.x
+        val origZ = hero.z
+        val origYaw = hero.yaw
+        val origFlash = hero.hitFlash
+        try {
+            hero.x = 0f
+            hero.z = 0f
+            hero.yaw = heroPreview.yawDeg * (PI.toFloat() / 180f)
+            hero.hitFlash = 0f
+
+            // Tight orthographic shadow map centered on the hero for crisp armor/pedestal shadows
+            if (shadowMap.isAvailable) {
+                shadowMap.updateLightMatrix(0f, 0.72f, 0f, halfExtent = 1.65f)
+                shadowMap.begin()
+                lit.activeShadowProgram = shadowMap.program
+                activeVp = shadowMap.lightSpaceMatrix
+                try {
+                    drawCylinder(0f, -0.045f, 0f, 0.94f, 0.09f, textures.stoneFloor, 1f, 1f, 1f, 0f)
+                    drawCylinder(0f, -0.125f, 0f, 1.14f, 0.07f, textures.stoneWall, 1f, 1f, 1f, 0f)
+                    heroRenderer.draw(lit, activeVp, textures, simulation, previewPose)
+                } finally {
+                    lit.activeShadowProgram = null
+                    activeVp = vpMatrix
+                    shadowMap.end(viewWidth, viewHeight)
+                }
+            } else {
+                GLES20.glViewport(0, 0, viewWidth, viewHeight)
+            }
+
+            GLES20.glClearColor(0.055f, 0.048f, 0.044f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+            val screenAspect = viewWidth.toFloat() / viewHeight.toFloat()
+            val targetNdcX = heroPreview.centerNormX * 2f - 1f
+            val targetNdcY = 1f - heroPreview.centerNormY * 2f
+
+            // 1. Full-screen atmospheric medieval fortress backdrop + warm silhouette halo behind hero
+            GLES20.glUseProgram(unlit.programId)
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthMask(false)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glUniform1i(unlit.uTex, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+            Matrix.orthoM(previewOrtho, 0, -1f, 1f, -1f, 1f, -1f, 1f)
+            val texAspect = textures.campBackdropAspect
+            val quadW: Float
+            val quadH: Float
+            if (screenAspect > texAspect) {
+                quadW = 2f
+                quadH = 2f * (screenAspect / texAspect)
+            } else {
+                quadH = 2f
+                quadW = 2f * (texAspect / screenAspect)
+            }
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, 0f, -quadH * 0.5f, 0f)
+            Matrix.scaleM(modelMatrix, 0, quadW, quadH, 1f)
+            Matrix.multiplyMM(mvpMatrix, 0, previewOrtho, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+            GLES20.glUniform4f(unlit.uColor, 0.62f, 0.60f, 0.65f, 1.0f)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.campBackdrop)
+            verticalQuad.drawUnlit(unlit)
+
+            // Warm subtle torchlight rim behind the hero stage so dark steel pops cleanly
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            val haloH = (heroPreview.heightNorm * 2.15f).coerceIn(0.6f, 1.8f)
+            val haloW = (haloH / screenAspect).coerceIn(0.55f, 1.7f)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, targetNdcX, targetNdcY - haloH * 0.48f, 0f)
+            Matrix.scaleM(modelMatrix, 0, haloW, haloH, 1f)
+            Matrix.multiplyMM(mvpMatrix, 0, previewOrtho, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+            val pulse = 0.24f + sin(t * 2.8f) * 0.025f
+            GLES20.glUniform4f(unlit.uColor, 0.96f, 0.72f, 0.40f, pulse)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.radialGlow)
+            verticalQuad.drawUnlit(unlit)
+
+            // 2. 3D Portrait Camera shifted to center on the transparent stage rect without edge clipping
+            val fovy = 30f
+            val tanHalfFov = tan(fovy * 0.5 * (PI / 180.0)).toFloat()
+            val dHeight = 2.04f / (2f * tanHalfFov * (heroPreview.heightNorm * 0.90f))
+            val dWidth = 1.24f / (2f * tanHalfFov * screenAspect * (heroPreview.widthNorm * 1.18f))
+            val camDist = maxOf(dHeight, dWidth).coerceIn(2.6f, 16.5f)
+            val camEyeY = 1.00f
+            val lookY = 0.78f
+
+            Matrix.perspectiveM(projMatrix, 0, fovy, screenAspect, 0.4f, 40f)
+            projMatrix[8] = -targetNdcX
+            projMatrix[9] = -targetNdcY
+            Matrix.setLookAtM(viewMatrix, 0, 0f, camEyeY, camDist, 0f, lookY, 0f, 0f, 1f, 0f)
+            Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+            activeVp = vpMatrix
+
+            // 3. Three-point medieval studio PBR lighting (warm torch key + cool moonlight rim + soft fill)
+            val flicker = 0.98f + sin(t * 4.7f) * 0.02f + sin(t * 11.1f) * 0.01f
+            lightPos[0] = -2.0f; lightPos[1] = 2.35f; lightPos[2] = 2.6f
+            lightCol[0] = 1.88f * flicker; lightCol[1] = 1.40f * flicker; lightCol[2] = 0.94f * flicker
+            lightRad[0] = 10.5f
+
+            lightPos[3] = 2.2f; lightPos[4] = 2.25f; lightPos[5] = -2.1f
+            lightCol[3] = 0.74f; lightCol[4] = 0.98f; lightCol[5] = 1.52f
+            lightRad[1] = 10.5f
+
+            lightPos[6] = 2.1f; lightPos[7] = 1.15f; lightPos[8] = 2.2f
+            lightCol[6] = 0.66f; lightCol[7] = 0.56f; lightCol[8] = 0.48f
+            lightRad[2] = 9.5f
+
+            lightPos[9] = -0.35f; lightPos[10] = 0.35f; lightPos[11] = 1.85f
+            lightCol[9] = 0.52f; lightCol[10] = 0.31f; lightCol[11] = 0.16f
+            lightRad[3] = 6.2f
+
+            lightRad[4] = 0f
+
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            beginLitPass(
+                camEyeX = 0f, camEyeY = camEyeY, camEyeZ = camDist,
+                heroX = 0f, heroZ = 0f,
+                ambR = 0.46f, ambG = 0.44f, ambB = 0.45f,
+                fogR = 0.055f, fogG = 0.048f, fogB = 0.044f,
+                fogStart = 45f, fogEnd = 90f,
+                shadowStrength = if (shadowMap.isAvailable) 0.58f else 0f
+            )
+
+            // Two-tier carved stone pedestal with tarnished brass rim
+            drawCylinder(0f, -0.045f, 0f, 0.94f, 0.09f, textures.stoneFloor, 0.76f, 0.72f, 0.68f, 0.12f)
+            drawCylinder(0f, -0.088f, 0f, 0.98f, 0.018f, textures.iron, 0.68f, 0.52f, 0.26f, 0.58f)
+            drawCylinder(0f, -0.125f, 0f, 1.16f, 0.07f, textures.stoneWall, 0.50f, 0.47f, 0.44f, 0.06f)
+
+            // Live articulated warrior in currently equipped armor, helm, weapon, and shield
+            heroRenderer.draw(lit, vpMatrix, textures, simulation, previewPose)
+
+            // Soft boot contact shadow on the pedestal top
+            GLES20.glUseProgram(unlit.programId)
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            GLES20.glDepthMask(false)
+            GLES20.glUniform1i(unlit.uTex, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            drawGroundSprite(0f, 0.008f, 0f, 0.88f, 0.88f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.46f)
+
+            GLES20.glDepthMask(true)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        } finally {
+            hero.x = origX
+            hero.z = origZ
+            hero.yaw = origYaw
+            hero.hitFlash = origFlash
+        }
     }
 
     private fun renderGreyboxFrame(camEyeX: Float, camEyeY: Float, camEyeZ: Float, heroPose: HeroPose, dt: Float) {
@@ -1188,12 +1451,13 @@ fun IsometricGameView(
     simulation: DungeonSimulation,
     onHudSnapshot: (HudSnapshot) -> Unit,
     modifier: Modifier = Modifier,
-    greyboxMode: Boolean = false
+    greyboxMode: Boolean = false,
+    heroPreview: HeroPreviewController = remember { HeroPreviewController() }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderer = remember {
-        IsometricGLRenderer(context.applicationContext, simulation, onHudSnapshot, greyboxMode)
+        IsometricGLRenderer(context.applicationContext, simulation, onHudSnapshot, greyboxMode, heroPreview)
     }
     val glView = remember {
         GLSurfaceView(context).apply {

@@ -285,7 +285,8 @@ data class GearItem(
     val armorSet: ArmorSetId? = null,
     val weight: Float = 0f,
     val durability: Int = 100,
-    val maxDurability: Int = 100
+    val maxDurability: Int = 100,
+    val itemLevel: Int = 1
 ) {
     val durabilityRatio: Float
         get() = if (maxDurability <= 0) 1f else (durability.toFloat() / maxDurability).coerceIn(0f, 1f)
@@ -679,7 +680,7 @@ data class HudSnapshot(
     val kills: Int = 0,
     val enemiesRemaining: Int = 0,
     val bagCount: Int = 0,
-    val bagCapacity: Int = 16,
+    val bagCapacity: Int = 8,
     val dashCooldownFrac: Float = 0f,
     val skillCooldownFrac: Float = 0f,
     val cryCooldownFrac: Float = 0f,
@@ -737,10 +738,15 @@ data class InventoryState(
     val armor: GearItem?,
     val helm: GearItem?,
     val bag: List<GearItem>,
-    val bagCapacity: Int = 16,
+    val bagCapacity: Int = 8,
     val perks: Map<PerkId, Int>,
     val runGold: Int,
-    val runIron: Int
+    val runIron: Int,
+    val xp: Int = 0,
+    val xpToNext: Int = 50,
+    val currentHp: Int = stats.maxHp,
+    val currentStamina: Int = stats.maxStamina.roundToInt(),
+    val floorNumber: Int = 1
 )
 
 data class RunSummaryData(

@@ -532,7 +532,12 @@ class DungeonSimulation(
             bagCapacity = BAG_CAPACITY,
             perks = perks.groupingBy { it }.eachCount(),
             runGold = runGold,
-            runIron = runIron
+            runIron = runIron,
+            xp = xp,
+            xpToNext = xpToNext,
+            currentHp = hero.hp.roundToInt().coerceIn(0, stats.maxHp),
+            currentStamina = hero.stamina.roundToInt().coerceIn(0, stats.maxStamina.roundToInt()),
+            floorNumber = floor.floorNumber
         )
     }
 
@@ -659,6 +664,44 @@ class DungeonSimulation(
             runGold += gold
             runIron += iron
             listener?.onAudio(AudioEvent.COIN)
+        }
+        getInventoryState()
+    }
+
+    fun dropItem(itemId: String): InventoryState = synchronized(lock) {
+        val idx = bag.indexOfFirst { it.id == itemId }
+        val removed: GearItem? = if (idx >= 0) {
+            bag.removeAt(idx)
+        } else when {
+            equippedOffhand?.id == itemId -> equippedOffhand.also { equippedOffhand = null }
+            equippedArmor?.id == itemId -> equippedArmor.also { equippedArmor = null }
+            equippedHelm?.id == itemId -> equippedHelm.also { equippedHelm = null }
+            else -> null
+        }
+        if (removed != null) {
+            lowDurWarnedIds.remove(removed.id)
+            val dirX = sin(hero.yaw)
+            val dirZ = cos(hero.yaw)
+            val probeX = hero.x + dirX * 0.42f
+            val probeZ = hero.z + dirZ * 0.42f
+            val (dx, dz) = if (canStand(probeX, probeZ, 0.20f)) {
+                probeX to probeZ
+            } else {
+                findDropSpotNear(hero.x, hero.z, dirX, dirZ, lootDrops.size, minDist = 0.0f)
+            }
+            lootDrops.add(
+                LootDropSim(
+                    id = nextId++,
+                    kind = LootKind.GEAR,
+                    x = dx,
+                    z = dz,
+                    y = 0.16f,
+                    vy = 1.6f,
+                    item = removed
+                )
+            )
+            if (idx < 0) applyStatsChangePreserveRatios()
+            listener?.onAudio(AudioEvent.LOOT_GEAR)
         }
         getInventoryState()
     }
