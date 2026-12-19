@@ -146,4 +146,37 @@
     <string name="dev_menu_sandbox_note">На полигоне нет врагов и лута — изменения заработают в полном забеге.</string>
     <string name="dev_menu_dec_cd">Уменьшить %1$s</string>
     <string name="dev_menu_inc_cd">Увеличить %1$s</string>
+
+    <!-- In-App GitHub Updater -->
+    <string name="camp_update_button">Обновить</string>
+    <string name="camp_update_available_badge">Доступна v%1$s</string>
+    <string name="update_title">Обновление игры</string>
+    <string name="update_current_version">Текущая версия: %1$s</string>
+    <string name="update_repo_label">Репозиторий GitHub (владелец/репозиторий)</string>
+    <string name="update_repo_placeholder">ShenFRusH/Dangeon</string>
+    <string name="update_repo_hint">APK из раздела Releases должен быть подписан тем же ключом, чтобы сохранения не пропали.</string>
+    <string name="update_check_button">Проверить</string>
+    <string name="update_checking">Проверка обновлений на GitHub…</string>
+    <string name="update_up_to_date">Установлена последняя версия (%1$s).</string>
+    <string name="update_found_title">Найдена новая версия: %1$s</string>
+    <string name="update_download_button">Скачать и обновить</string>
+    <string name="update_later_button">Позже</string>
+    <string name="update_close_button">Закрыть</string>
+    <string name="update_retry_button">Повторить</string>
+    <string name="update_cancel_button">Отменить</string>
+    <string name="update_downloading">Загрузка обновления…</string>
+    <string name="update_permission_title">Нужно разрешение системы</string>
+    <string name="update_permission_body">Разрешите «Железному Обету» установку неизвестных приложений, чтобы запустить обновление. После возврата установка продолжится.</string>
+    <string name="update_open_settings_button">Открыть настройки</string>
+    <string name="update_ready_title">Обновление скачано</string>
+    <string name="update_ready_body">Нажмите «Установить», чтобы открыть системный установщик Android поверх текущей версии.</string>
+    <string name="update_install_button">Установить</string>
+    <string name="update_err_invalid_repo">Укажите адрес в формате владелец/репозиторий.</string>
+    <string name="update_err_not_found">Репозиторий или опубликованный релиз не найден.</string>
+    <string name="update_err_no_apk">В последнем релизе нет прикреплённого APK-файла.</string>
+    <string name="update_err_network">Не удалось связаться с GitHub. Проверьте интернет.</string>
+    <string name="update_err_download">Не удалось скачать APK. Попробуйте ещё раз.</string>
+    <string name="update_err_rate_limit">Превышен лимит запросов GitHub. Попробуйте позже.</string>
+    <string name="update_err_installer">Не удалось открыть системный установщик Android.</string>
+    <string name="update_no_notes">Описание изменений не указано.</string>
 </resources>

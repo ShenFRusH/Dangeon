@@ -8,6 +8,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.audio.SoundSynth
 import com.example.data.ActiveRunEntity
 import com.example.data.AppDatabase
@@ -33,7 +34,13 @@ import com.example.model.PerkId
 import com.example.model.RunSummaryData
 import com.example.model.ScreenRoute
 import com.example.model.StatAttribute
+import com.example.update.AppUpdateManager
+import com.example.update.GitHubRelease
+import com.example.update.UpdateCheckResult
+import com.example.update.UpdateErrorKind
+import com.example.update.UpdateUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 class GameViewModel(application: Application) : AndroidViewModel(application), DungeonSimulation.Listener {
     private val repository = GameRepository(AppDatabase.getInstance(application).gameDao())
@@ -80,6 +88,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     private val _devMenuOpen = MutableStateFlow(false)
     val devMenuOpen: StateFlow<Boolean> = _devMenuOpen.asStateFlow()
+
+    private val _updateDialogOpen = MutableStateFlow(false)
+    val updateDialogOpen: StateFlow<Boolean> = _updateDialogOpen.asStateFlow()
+
+    private val _updateRepoSlug = MutableStateFlow(AppUpdateManager.loadRepoSlug(application))
+    val updateRepoSlug: StateFlow<String> = _updateRepoSlug.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private val _availableUpdateVersion = MutableStateFlow<String?>(null)
+    val availableUpdateVersion: StateFlow<String?> = _availableUpdateVersion.asStateFlow()
+
+    private var updateJob: Job? = null
+    private var silentCheckStarted = false
 
     val profile: StateFlow<PlayerProfileEntity> = repository.profile.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerProfileEntity()
@@ -149,6 +172,144 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
         _route.value = ScreenRoute.CAMP
+        maybeSilentUpdateCheck()
+    }
+
+    fun openUpdateDialog() {
+        _updateDialogOpen.value = true
+        val current = _updateState.value
+        if (current is UpdateUiState.Idle && _updateRepoSlug.value.isNotBlank()) {
+            checkForUpdates(_updateRepoSlug.value)
+        }
+    }
+
+    fun closeUpdateDialog() {
+        _updateDialogOpen.value = false
+    }
+
+    fun saveAndCheckUpdates(rawRepo: String) {
+        val normalized = AppUpdateManager.normalizeRepoSlug(rawRepo)
+        if (normalized == null) {
+            _updateState.value = UpdateUiState.Error(UpdateErrorKind.InvalidRepo)
+            return
+        }
+        AppUpdateManager.saveRepoSlug(getApplication(), normalized)
+        _updateRepoSlug.value = normalized
+        checkForUpdates(normalized)
+    }
+
+    private fun maybeSilentUpdateCheck() {
+        if (silentCheckStarted) return
+        val slug = _updateRepoSlug.value
+        if (slug.isBlank()) return
+        silentCheckStarted = true
+        viewModelScope.launch {
+            val result = AppUpdateManager.checkLatestRelease(slug, BuildConfig.VERSION_NAME)
+            if (result is UpdateCheckResult.UpdateAvailable) {
+                _availableUpdateVersion.value = result.release.normalizedVersion
+                if (_updateState.value is UpdateUiState.Idle) {
+                    _updateState.value = UpdateUiState.UpdateAvailable(result.release)
+                }
+            }
+        }
+    }
+
+    fun checkForUpdates(rawRepo: String = _updateRepoSlug.value) {
+        val normalized = AppUpdateManager.normalizeRepoSlug(rawRepo)
+        if (normalized == null) {
+            _updateState.value = UpdateUiState.Error(UpdateErrorKind.InvalidRepo)
+            return
+        }
+        updateJob?.cancel()
+        _updateState.value = UpdateUiState.Checking
+        updateJob = viewModelScope.launch {
+            when (val result = AppUpdateManager.checkLatestRelease(normalized, BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _availableUpdateVersion.value = result.release.normalizedVersion
+                    _updateState.value = UpdateUiState.UpdateAvailable(result.release)
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _availableUpdateVersion.value = null
+                    _updateState.value = UpdateUiState.UpToDate(result.currentVersion)
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateState.value = UpdateUiState.Error(result.kind)
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: GitHubRelease) {
+        updateJob?.cancel()
+        _updateState.value = UpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
+        updateJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val result = AppUpdateManager.downloadApk(app, release) { read, total ->
+                _updateState.value = UpdateUiState.Downloading(release, read, total)
+            }
+            result.onSuccess { file ->
+                if (AppUpdateManager.canInstallPackages(app)) {
+                    _updateState.value = UpdateUiState.ReadyToInstall(release, file.absolutePath)
+                    launchInstaller(file, release)
+                } else {
+                    _updateState.value = UpdateUiState.NeedsInstallPermission(release, file.absolutePath)
+                }
+            }.onFailure {
+                _updateState.value = UpdateUiState.Error(UpdateErrorKind.Download, release)
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        val current = _updateState.value
+        updateJob?.cancel()
+        updateJob = null
+        if (current is UpdateUiState.Downloading) {
+            _updateState.value = UpdateUiState.UpdateAvailable(current.release)
+        }
+    }
+
+    fun onReturnedFromInstallPermission() {
+        val current = _updateState.value as? UpdateUiState.NeedsInstallPermission ?: return
+        val app = getApplication<Application>()
+        if (AppUpdateManager.canInstallPackages(app)) {
+            val file = File(current.apkPath)
+            if (file.exists()) {
+                _updateState.value = UpdateUiState.ReadyToInstall(current.release, current.apkPath)
+                launchInstaller(file, current.release)
+            } else {
+                _updateState.value = UpdateUiState.UpdateAvailable(current.release)
+            }
+        }
+    }
+
+    fun launchPendingInstall() {
+        val current = _updateState.value
+        val (release, path) = when (current) {
+            is UpdateUiState.ReadyToInstall -> current.release to current.apkPath
+            is UpdateUiState.NeedsInstallPermission -> current.release to current.apkPath
+            else -> return
+        }
+        val app = getApplication<Application>()
+        val file = File(path)
+        if (!file.exists()) {
+            _updateState.value = UpdateUiState.UpdateAvailable(release)
+            return
+        }
+        if (!AppUpdateManager.canInstallPackages(app)) {
+            _updateState.value = UpdateUiState.NeedsInstallPermission(release, path)
+            return
+        }
+        launchInstaller(file, release)
+    }
+
+    private fun launchInstaller(apkFile: File, release: GitHubRelease) {
+        val app = getApplication<Application>()
+        try {
+            app.startActivity(AppUpdateManager.buildInstallApkIntent(app, apkFile))
+        } catch (_: Exception) {
+            _updateState.value = UpdateUiState.Error(UpdateErrorKind.Installer, release)
+        }
     }
 
     fun openDevMenu() {
@@ -410,6 +571,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     override fun onCleared() {
         super.onCleared()
+        updateJob?.cancel()
         soundSynth.release()
     }
 }

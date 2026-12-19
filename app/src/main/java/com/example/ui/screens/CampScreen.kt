@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Hardware
 import androidx.compose.material.icons.filled.HistoryEdu
@@ -85,7 +86,9 @@ fun CampScreen(
     onOpenChronicle: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSandbox: () -> Unit,
-    onOpenDevMenu: () -> Unit
+    onOpenDevMenu: () -> Unit,
+    availableUpdateVersion: String? = null,
+    onOpenUpdate: () -> Unit = {}
 ) {
     val selectedOrigin = profile.originEnum()
     var showOverwriteDialog by remember { mutableStateOf(false) }
@@ -299,6 +302,20 @@ fun CampScreen(
                     icon = Icons.Filled.Tune,
                     modifier = Modifier.fillMaxWidth(),
                     tag = "camp_dev_menu_button"
+                )
+                Spacer(Modifier.height(8.dp))
+                val updateLabel = if (availableUpdateVersion != null) {
+                    "${stringResource(R.string.camp_update_button)} · ${stringResource(R.string.camp_update_available_badge, availableUpdateVersion)}"
+                } else {
+                    stringResource(R.string.camp_update_button)
+                }
+                IronSecondaryButton(
+                    text = updateLabel,
+                    onClick = onOpenUpdate,
+                    icon = Icons.Filled.Download,
+                    borderColor = if (availableUpdateVersion != null) BrassBright else AntiqueBrass.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "camp_update_button"
                 )
                 Spacer(Modifier.height(12.dp))
             }

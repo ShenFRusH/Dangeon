@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.ScreenRoute
 import com.example.ui.components.DevTuningOverlay
+import com.example.ui.components.UpdateDialog
 import com.example.ui.screens.CampScreen
 import com.example.ui.screens.ChronicleScreen
 import com.example.ui.screens.ForgeScreen
@@ -64,6 +65,10 @@ private fun IronVowApp(viewModel: GameViewModel) {
     val anvilNotice by viewModel.anvilNotice.collectAsStateWithLifecycle()
     val devTuning by viewModel.devTuning.collectAsStateWithLifecycle()
     val devMenuOpen by viewModel.devMenuOpen.collectAsStateWithLifecycle()
+    val updateDialogOpen by viewModel.updateDialogOpen.collectAsStateWithLifecycle()
+    val updateRepoSlug by viewModel.updateRepoSlug.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val availableUpdateVersion by viewModel.availableUpdateVersion.collectAsStateWithLifecycle()
 
     // Keep screen awake during active 3D descent
     val view = LocalView.current
@@ -107,7 +112,9 @@ private fun IronVowApp(viewModel: GameViewModel) {
                     onOpenChronicle = { viewModel.navigateTo(ScreenRoute.CHRONICLE) },
                     onOpenSettings = { viewModel.navigateTo(ScreenRoute.SETTINGS) },
                     onOpenSandbox = viewModel::openSandbox,
-                    onOpenDevMenu = viewModel::openDevMenu
+                    onOpenDevMenu = viewModel::openDevMenu,
+                    availableUpdateVersion = availableUpdateVersion,
+                    onOpenUpdate = viewModel::openUpdateDialog
                 )
             ScreenRoute.FORGE -> ForgeScreen(
                 profile = profile,
@@ -172,5 +179,18 @@ private fun IronVowApp(viewModel: GameViewModel) {
             onResetAll = viewModel::resetAllDevTuning,
             onDismiss = viewModel::closeDevMenu
         )
+
+        if (updateDialogOpen) {
+            UpdateDialog(
+                repoSlug = updateRepoSlug,
+                state = updateState,
+                onCheck = viewModel::saveAndCheckUpdates,
+                onDownload = viewModel::startUpdateDownload,
+                onCancelDownload = viewModel::cancelUpdateDownload,
+                onReturnedFromPermission = viewModel::onReturnedFromInstallPermission,
+                onInstallNow = viewModel::launchPendingInstall,
+                onDismiss = viewModel::closeUpdateDialog
+            )
+        }
     }
 }
