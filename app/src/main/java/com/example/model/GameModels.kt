@@ -452,6 +452,14 @@ enum class Biome(
     val wallTintR: Float, val wallTintG: Float, val wallTintB: Float,
     val torchR: Float, val torchG: Float, val torchB: Float
 ) {
+    CEMETERY_DUSK(
+        title = "Кладбище замка",
+        ambientR = 0.16f, ambientG = 0.18f, ambientB = 0.24f,
+        fogR = 0.052f, fogG = 0.060f, fogB = 0.072f,
+        floorTintR = 0.62f, floorTintG = 0.58f, floorTintB = 0.50f,
+        wallTintR = 0.72f, wallTintG = 0.70f, wallTintB = 0.68f,
+        torchR = 1.0f, torchG = 0.62f, torchB = 0.28f
+    ),
     CASEMATE(
         title = "Сырые казематы",
         ambientR = 0.14f, ambientG = 0.16f, ambientB = 0.21f,
@@ -479,6 +487,7 @@ enum class Biome(
 
     companion object {
         fun forFloor(floor: Int): Biome = when {
+            floor == 1 -> CEMETERY_DUSK
             floor <= 2 -> CASEMATE
             floor <= 4 -> ARMORY
             else -> CITADEL
@@ -505,6 +514,8 @@ enum class EnemyKind(
 ) {
     LOOTER("Мародёр", 44, 9, 2, 2.55f, 1.35f, 0.50f, 1.20f, 0.36f, 0.95f, 18),
     HOUND("Боевой пёс", 34, 8, 1, 3.65f, 1.20f, 0.40f, 1.05f, 0.32f, 0.78f, 16, inflictsBleed = true),
+    GRAVEDIGGER("Смотритель кладбища", 58, 12, 3, 2.35f, 1.45f, 0.65f, 1.30f, 0.38f, 1.05f, 26),
+    ARMORED_GUARD("Страж в латах", 140, 16, 10, 2.05f, 1.85f, 0.75f, 1.50f, 0.44f, 1.15f, 60, isElite = true),
     CROSSBOWMAN("Арбалетчик", 36, 12, 2, 2.05f, 6.8f, 0.95f, 2.30f, 0.35f, 0.96f, 24, isRanged = true),
     ZEALOT("Фанатик", 56, 12, 3, 3.05f, 1.50f, 0.55f, 1.15f, 0.36f, 1.02f, 28, inflictsBleed = true),
     SPEARMAN("Копейщик", 76, 14, 8, 2.25f, 2.25f, 0.70f, 1.40f, 0.40f, 1.05f, 34),
@@ -574,6 +585,7 @@ data class EnemyBarItem(
 sealed interface InteractPrompt {
     data class PickupGear(val dropId: Int, val item: GearItem) : InteractPrompt
     data class TakeRackWeapon(val obstacleId: Int, val item: GearItem) : InteractPrompt
+    data class OpenChest(val obstacleId: Int) : InteractPrompt
     data class DescendStairs(val nextFloor: Int, val lockedByBoss: Boolean) : InteractPrompt
     data object UseAnvil : InteractPrompt
 }

@@ -5,9 +5,13 @@ import com.example.model.DevTuningConfig
 import com.example.model.EnemyKind
 import com.example.model.EquipSlot
 import com.example.model.GearItem
+import com.example.model.ItemRarity
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 object DungeonGenerator {
@@ -74,6 +78,9 @@ object DungeonGenerator {
         seed: Long,
         tuning: DevTuningConfig = DevTuningConfig.DEFAULT
     ): DungeonFloor {
+        if (floorNumber == 1) {
+            return generateCemeteryFloor(seed, tuning)
+        }
         val rng = Random(seed + floorNumber * 104729L)
         val biome = Biome.forFloor(floorNumber)
         val isBossFloor = floorNumber % 3 == 0
@@ -905,6 +912,364 @@ object DungeonGenerator {
             generationId = seed xor (floorNumber.toLong() shl 32),
             obstacles = obstacles,
             windows = windows
+        )
+    }
+
+    fun generateCemeteryFloor(
+        seed: Long,
+        tuning: DevTuningConfig = DevTuningConfig.DEFAULT
+    ): DungeonFloor {
+        val rng = Random(seed + 104729L)
+        val biome = Biome.CEMETERY_DUSK
+        val w = MAP_W
+        val h = MAP_H
+        val tiles = ByteArray(w * h)
+        val explored = ByteArray(w * h)
+
+        fun setTile(tx: Int, tz: Int, value: Byte) {
+            if (tx in 0 until w && tz in 0 until h) {
+                tiles[tz * w + tx] = value
+            }
+        }
+        fun getTile(tx: Int, tz: Int): Byte {
+            if (tx in 0 until w && tz in 0 until h) return tiles[tz * w + tx]
+            return TILE_VOID
+        }
+
+        // 1. Fill cemetery courtyard: interior floor, perimeter walls (perimeter fence)
+        for (z in 0 until h) {
+            for (x in 0 until w) {
+                if (x in 2 until w - 2 && z in 2 until h - 2) {
+                    setTile(x, z, TILE_FLOOR)
+                } else if (x in 1 until w - 1 && z in 1 until h - 1) {
+                    setTile(x, z, TILE_WALL)
+                } else {
+                    setTile(x, z, TILE_VOID)
+                }
+            }
+        }
+
+        val obstacles = mutableListOf<ObstacleSim>()
+        val enemies = mutableListOf<EnemySim>()
+        val props = mutableListOf<PropSim>()
+        val braziers = mutableListOf<BrazierLight>()
+        var nextObstacleId = 1
+        var nextEnemyId = 1
+        var nextPropId = 1
+
+        // 2. Perimeter brick columns and wrought-iron railing sections
+        for (x in 2 until w - 2 step 3) {
+            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_PILLAR, x + 0.5f, 1.5f, 0.40f, 0.40f, 2.1f))
+            if (x + 1 < w - 2) {
+                obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_IRON, x + 1.5f, 1.5f, 0.55f, 0.15f, 1.6f))
+            }
+            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_PILLAR, x + 0.5f, (h - 2) + 0.5f, 0.40f, 0.40f, 2.1f))
+            if (x + 1 < w - 2) {
+                obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_IRON, x + 1.5f, (h - 2) + 0.5f, 0.55f, 0.15f, 1.6f))
+            }
+        }
+        for (z in 2 until h - 2 step 3) {
+            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_PILLAR, 1.5f, z + 0.5f, 0.40f, 0.40f, 2.1f))
+            if (z + 1 < h - 2) {
+                obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_IRON, 1.5f, z + 1.5f, 0.15f, 0.55f, 1.6f))
+            }
+            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_PILLAR, (w - 2) + 0.5f, z + 0.5f, 0.40f, 0.40f, 2.1f))
+            if (z + 1 < h - 2) {
+                obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_IRON, (w - 2) + 0.5f, z + 1.5f, 0.15f, 0.55f, 1.6f))
+            }
+        }
+
+        // 3. Start area (South-West corner entrance)
+        val startX = 6
+        val startZ = 6
+        val startRoom = DungeonRoom(startX, startZ, 6, 6, RoomRole.START)
+
+        // 4. Secret storehouse (домик-хранилище): 5x5 building
+        val storeX = if (rng.nextBoolean()) rng.nextInt(26, 33) else rng.nextInt(5, 12)
+        val storeZ = if (storeX < 20) rng.nextInt(26, 33) else rng.nextInt(6, 14)
+        for (bz in 0 until 5) {
+            for (bx in 0 until 5) {
+                val isBorder = bx == 0 || bz == 0 || bx == 4 || bz == 4
+                setTile(storeX + bx, storeZ + bz, if (isBorder) TILE_WALL else TILE_FLOOR)
+            }
+        }
+        val doorTx = storeX + 2
+        val doorTz = if (storeZ + 4 < h - 4) storeZ + 4 else storeZ
+        setTile(doorTx, doorTz, TILE_FLOOR)
+        // Storehouse wooden door with 50 HP (zero collision when broken)
+        val storeDoor = ObstacleSim(
+            id = nextObstacleId++,
+            kind = ObstacleKind.DOOR_STOREHOUSE,
+            x = doorTx + 0.5f,
+            z = doorTz + 0.5f,
+            halfW = 0.5f,
+            halfD = 0.5f,
+            height = 2.0f,
+            hp = 50f
+        )
+        obstacles.add(storeDoor)
+
+        // 2 chests inside storehouse with GUARANTEED level-2 items!
+        val chest1 = ObstacleSim(
+            id = nextObstacleId++,
+            kind = ObstacleKind.CHEST,
+            x = storeX + 1.5f,
+            z = storeZ + 2.0f,
+            halfW = 0.42f,
+            halfD = 0.35f,
+            height = 0.65f,
+            hp = 15f
+        ).apply {
+            storedGear = LootAndPerks.generateLoot(floor = 2, qualityBonus = 0.40f, rng = rng, minRarity = ItemRarity.FORGED, tuning = tuning)
+            storedGold = rng.nextInt(40, 75)
+            storedIron = rng.nextInt(4, 8)
+            storedBandages = 1
+        }
+        val chest2 = ObstacleSim(
+            id = nextObstacleId++,
+            kind = ObstacleKind.CHEST,
+            x = storeX + 3.5f,
+            z = storeZ + 2.0f,
+            halfW = 0.42f,
+            halfD = 0.35f,
+            height = 0.65f,
+            hp = 15f
+        ).apply {
+            storedGear = LootAndPerks.generateLoot(floor = 2, qualityBonus = 0.45f, rng = rng, minRarity = ItemRarity.FORGED, tuning = tuning)
+            storedGold = rng.nextInt(45, 80)
+            storedIron = rng.nextInt(4, 9)
+            storedBandages = 1
+        }
+        obstacles.add(chest1)
+        obstacles.add(chest2)
+
+        // 5. Underground descent crypt (спуск в подземелье) with stairs & 70 HP double gates!
+        var cryptX = rng.nextInt(26, 33)
+        var cryptZ = rng.nextInt(26, 33)
+        if (hypot((cryptX - storeX).toFloat(), (cryptZ - storeZ).toFloat()) < 10f) {
+            cryptX = 30
+            cryptZ = 30
+        }
+        for (bz in 0 until 5) {
+            for (bx in 0 until 5) {
+                val isBorder = bx == 0 || bz == 0 || bx == 4 || bz == 4
+                setTile(cryptX + bx, cryptZ + bz, if (isBorder) TILE_WALL else TILE_FLOOR)
+            }
+        }
+        val stairsTx = cryptX + 2
+        val stairsTz = cryptZ + 2
+        setTile(stairsTx, stairsTz, TILE_STAIRS)
+
+        // Gate into crypt at bx=2, bz=0 (facing courtyard)
+        val cryptGateTx = cryptX + 2
+        val cryptGateTz = cryptZ
+        setTile(cryptGateTx, cryptGateTz, TILE_FLOOR)
+        val cryptGate = ObstacleSim(
+            id = nextObstacleId++,
+            kind = ObstacleKind.GATE_STAIRS,
+            x = cryptGateTx + 0.5f,
+            z = cryptGateTz + 0.5f,
+            halfW = 0.65f,
+            halfD = 0.5f,
+            height = 2.2f,
+            hp = 70f
+        )
+        obstacles.add(cryptGate)
+
+        // 6. Internal iron fence partitions creating corridors between plots
+        val fenceSegments = listOf(
+            Triple(12, 8, 8),    // x=12, z=8..15 vertical fence
+            Triple(18, 22, 9),   // x=18, z=22..30 vertical fence
+            Triple(24, 14, 8),   // x=24, z=14..21 vertical fence
+            Triple(14, 18, 7),   // z=18, x=14..20 horizontal fence
+            Triple(22, 28, 6)    // z=28, x=22..27 horizontal fence
+        )
+        for ((fx, fz, flen) in fenceSegments) {
+            for (i in 0 until flen) {
+                if (i == flen / 2) continue // open doorway in middle of fence
+                val curX = fx
+                val tz = fz + i
+                if (curX in 3 until w - 3 && tz in 3 until h - 3) {
+                    if (getTile(curX, tz) == TILE_FLOOR &&
+                        hypot((curX - startX).toFloat(), (tz - startZ).toFloat()) > 4f &&
+                        hypot((curX - doorTx).toFloat(), (tz - doorTz).toFloat()) > 3f &&
+                        hypot((curX - cryptGateTx).toFloat(), (tz - cryptGateTz).toFloat()) > 3f
+                    ) {
+                        if (i % 3 == 0) {
+                            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_PILLAR, curX + 0.5f, tz + 0.5f, 0.35f, 0.35f, 1.8f))
+                        } else {
+                            obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.FENCE_IRON, curX + 0.5f, tz + 0.5f, 0.45f, 0.15f, 1.5f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Graves: 6 varieties distributed in natural clusters
+        val graveKinds = listOf(
+            ObstacleKind.GRAVE_CROSS,
+            ObstacleKind.GRAVE_SLAB,
+            ObstacleKind.GRAVE_OBELISK,
+            ObstacleKind.GRAVE_MOUND,
+            ObstacleKind.GRAVE_SARCOPHAGUS,
+            ObstacleKind.GRAVE_HEADSTONE
+        )
+        val graveClusters = listOf(
+            Pair(7, 16),
+            Pair(16, 8),
+            Pair(16, 26),
+            Pair(26, 18),
+            Pair(22, 8),
+            Pair(34, 20),
+            Pair(10, 28)
+        )
+        for ((cx, cz) in graveClusters) {
+            val clusterSize = rng.nextInt(4, 7)
+            repeat(clusterSize) {
+                val gx = cx + rng.nextInt(-3, 4)
+                val gz = cz + rng.nextInt(-3, 4)
+                if (gx in 4 until w - 4 && gz in 4 until h - 4) {
+                    if (getTile(gx, gz) == TILE_FLOOR &&
+                        hypot((gx - startX).toFloat(), (gz - startZ).toFloat()) > 3.5f &&
+                        hypot((gx - doorTx).toFloat(), (gz - doorTz).toFloat()) > 3f &&
+                        hypot((gx - cryptGateTx).toFloat(), (gz - cryptGateTz).toFloat()) > 3f &&
+                        obstacles.none { abs(it.x - (gx + 0.5f)) < 0.9f && abs(it.z - (gz + 0.5f)) < 0.9f }
+                    ) {
+                        val kind = graveKinds.random(rng)
+                        val (hw, hd, hh) = when (kind) {
+                            ObstacleKind.GRAVE_CROSS -> Triple(0.32f, 0.32f, 1.1f)
+                            ObstacleKind.GRAVE_SLAB -> Triple(0.42f, 0.65f, 0.35f)
+                            ObstacleKind.GRAVE_OBELISK -> Triple(0.32f, 0.32f, 1.6f)
+                            ObstacleKind.GRAVE_MOUND -> Triple(0.40f, 0.60f, 0.4f)
+                            ObstacleKind.GRAVE_SARCOPHAGUS -> Triple(0.48f, 0.75f, 0.65f)
+                            ObstacleKind.GRAVE_HEADSTONE -> Triple(0.38f, 0.25f, 0.9f)
+                            else -> Triple(0.35f, 0.35f, 0.8f)
+                        }
+                        val rot = if (rng.nextBoolean()) 0f else (PI.toFloat() * 0.5f)
+                        obstacles.add(ObstacleSim(nextObstacleId++, kind, gx + 0.5f, gz + 0.5f, hw, hd, hh, rotY = rot))
+                    }
+                }
+            }
+        }
+
+        // 8. Dead autumn trees (scattered across open areas)
+        val treeSpots = listOf(
+            Pair(9, 12), Pair(13, 24), Pair(20, 15), Pair(27, 24),
+            Pair(33, 14), Pair(35, 27), Pair(18, 33), Pair(6, 22), Pair(28, 6)
+        )
+        for ((tx, tz) in treeSpots) {
+            if (tx in 3 until w - 3 && tz in 3 until h - 3 && getTile(tx, tz) == TILE_FLOOR) {
+                if (obstacles.none { abs(it.x - (tx + 0.5f)) < 1.2f && abs(it.z - (tz + 0.5f)) < 1.2f }) {
+                    obstacles.add(ObstacleSim(nextObstacleId++, ObstacleKind.TREE_DEAD, tx + 0.5f, tz + 0.5f, 0.45f, 0.45f, 3.2f))
+                }
+            }
+        }
+
+        // 9. Field chests: 2-3 standard chests (floor = 1 loot) hidden near quiet cemetery corners
+        val fieldChestSpots = listOf(Pair(4, 25), Pair(34, 8), Pair(22, 34))
+        for ((cx, cz) in fieldChestSpots) {
+            if (getTile(cx, cz) == TILE_FLOOR && obstacles.none { abs(it.x - (cx + 0.5f)) < 1.0f && abs(it.z - (cz + 0.5f)) < 1.0f }) {
+                obstacles.add(ObstacleSim(
+                    id = nextObstacleId++,
+                    kind = ObstacleKind.CHEST,
+                    x = cx + 0.5f,
+                    z = cz + 0.5f,
+                    halfW = 0.42f,
+                    halfD = 0.35f,
+                    height = 0.65f,
+                    hp = 15f
+                ).apply {
+                    storedGear = LootAndPerks.generateLoot(floor = 1, qualityBonus = 0.20f, rng = rng, tuning = tuning)
+                    storedGold = rng.nextInt(20, 45)
+                    storedIron = rng.nextInt(2, 5)
+                })
+            }
+        }
+
+        // 10. Breakable crates and barrels
+        val crateSpots = listOf(
+            Pair(storeX - 1, storeZ + 4), Pair(storeX + 5, storeZ + 4),
+            Pair(cryptX - 1, cryptZ), Pair(startX + 3, startZ + 1),
+            Pair(20, 20), Pair(15, 12)
+        )
+        for ((px, pz) in crateSpots) {
+            if (px in 3 until w - 3 && pz in 3 until h - 3 && getTile(px, pz) == TILE_FLOOR) {
+                val kind = if (rng.nextBoolean()) PropKind.CRATE else PropKind.BARREL
+                props.add(PropSim(nextPropId++, kind, px + 0.5f, pz + 0.5f, rotY = rng.nextFloat() * 360f).apply {
+                    if (rng.nextFloat() < 0.35f) {
+                        lootKind = LootKind.GOLD
+                        lootAmount = rng.nextInt(5, 16)
+                    }
+                })
+            }
+        }
+
+        // 11. Braziers / torches
+        braziers.add(BrazierLight(startX + 0.5f, startZ + 0.5f, phase = 0f))
+        braziers.add(BrazierLight(doorTx + 0.5f, (doorTz + 1.2f).coerceAtMost(h - 3f), phase = 1.2f))
+        braziers.add(BrazierLight(cryptGateTx + 0.5f, (cryptGateTz - 1.2f).coerceAtLeast(3f), phase = 2.4f))
+        braziers.add(BrazierLight(20.5f, 20.5f, phase = 3.6f))
+        braziers.add(BrazierLight(12.5f, 26.5f, phase = 4.8f))
+
+        // 12. Enemies on location:
+        // A. Hound packs (3 packs of 2-3 dogs each):
+        val packCenters = listOf(
+            Pair(14.0f, 14.0f),
+            Pair(25.0f, 12.0f),
+            Pair(14.0f, 28.0f)
+        )
+        val packCounts = listOf(2, 3, 2)
+        for (i in packCenters.indices) {
+            val (px, pz) = packCenters[i]
+            val count = packCounts[i]
+            for (p in 0 until count) {
+                val angle = p * (2 * PI.toFloat() / count)
+                val ex = px + cos(angle) * 1.1f
+                val ez = pz + sin(angle) * 1.1f
+                enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.HOUND, ex, ez, floor = 1, rng = rng, tuning = tuning))
+            }
+        }
+
+        // B. Cemetery caretakers (GRAVEDIGGER) - spawned individually (по одному):
+        val caretakerSpots = listOf(
+            Pair(18.5f, 18.5f),
+            Pair(8.5f, 24.5f),
+            Pair(28.5f, 20.5f),
+            Pair(22.5f, 32.5f)
+        )
+        for ((cx, cz) in caretakerSpots) {
+            enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.GRAVEDIGGER, cx, cz, floor = 1, rng = rng, tuning = tuning))
+        }
+
+        // C. EXACTLY 1 armored guard (ARMORED_GUARD) guarding the approach to the crypt descent:
+        val guardX = cryptGateTx + 0.5f
+        val guardZ = (cryptGateTz - 2.5f).coerceAtLeast(4f)
+        enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.ARMORED_GUARD, guardX, guardZ, floor = 1, rng = rng, tuning = tuning))
+
+        val storeRoom = DungeonRoom(storeX, storeZ, 5, 5, RoomRole.TREASURE)
+        val cryptRoom = DungeonRoom(cryptX, cryptZ, 5, 5, RoomRole.STAIRS)
+        val rooms = listOf(startRoom, storeRoom, cryptRoom)
+
+        return DungeonFloor(
+            floorNumber = 1,
+            biome = biome,
+            width = w,
+            height = h,
+            tiles = tiles,
+            explored = explored,
+            rooms = rooms,
+            spawnX = startRoom.cx,
+            spawnZ = startRoom.cz,
+            stairsX = stairsTx + 0.5f,
+            stairsZ = stairsTz + 0.5f,
+            isBossFloor = false,
+            braziers = braziers,
+            anvil = null, // Strictly NO anvil on level 1
+            props = props,
+            enemies = enemies,
+            generationId = seed xor (1L shl 32),
+            obstacles = obstacles,
+            windows = emptyList() // Outdoor cemetery has open sky
         )
     }
 

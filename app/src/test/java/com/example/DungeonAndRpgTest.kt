@@ -15,8 +15,14 @@ import com.example.game.TILE_WALL
 import com.example.model.AudioEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.model.Biome
+import com.example.model.EnemyKind
+import com.example.game.ObstacleKind
+import com.example.game.ObstacleSim
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -683,6 +689,13 @@ class DungeonAndRpgTest {
 
         // Start a fresh run so pending delayedVfx from the variant loop are cleared
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val fField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        val genFloor = DungeonGenerator.generate(2, 42L)
+        val anvilField = com.example.game.DungeonFloor::class.java.getDeclaredField("anvil").apply { isAccessible = true }
+        if (genFloor.anvil == null) {
+            anvilField.set(genFloor, com.example.game.AnvilProp(genFloor.spawnX, genFloor.spawnZ + 2f))
+        }
+        fField.set(sim, genFloor)
         sim.floor.enemies.clear()
 
         // 2. Find an interior walkable tile adjacent to a stone wall and verify delayed hit sync
@@ -724,7 +737,7 @@ class DungeonAndRpgTest {
 
         // 3. Anvil collision emits ANVIL + sparks
         val anvil = f.anvil
-        assertTrue("Floor 1 must contain an anvil", anvil != null)
+        assertTrue("Floor must contain an anvil", anvil != null)
         if (anvil != null) {
             stepFramesRecording(30) // drain remaining frames
             sim.hero.x = anvil.x - 0.95f
@@ -1012,7 +1025,7 @@ class DungeonAndRpgTest {
     @Test
     fun dungeonObstaclesNeverBlockSpawnToStairsPath() {
         for (seed in 1L..8L) {
-            val floor = DungeonGenerator.generate(floorNumber = 1 + (seed % 3).toInt(), seed = seed * 1337L)
+            val floor = DungeonGenerator.generate(floorNumber = 2 + (seed % 3).toInt(), seed = seed * 1337L)
             assertTrue("Expected obstacles (rubble/furniture) on seed $seed", floor.obstacles.isNotEmpty())
             val w = floor.width
             val h = floor.height
@@ -1286,7 +1299,7 @@ class DungeonAndRpgTest {
     @Test
     fun spawnZoneRemainsSafeOutsideEnemyAggro() {
         for (seed in 1L..12L) {
-            val floor = DungeonGenerator.generate(floorNumber = 1, seed = seed)
+            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
             val startRoom = floor.rooms.first { it.role == com.example.game.RoomRole.START }
             for (e in floor.enemies) {
                 val inStart = e.x >= startRoom.x && e.x <= startRoom.x + startRoom.w &&
@@ -1697,5 +1710,74 @@ class DungeonAndRpgTest {
             assertTrue("$left outer normal should point -X, got $lNx", lNx < 0f)
             assertTrue("$right outer normal should point +X, got $rNx", rNx > 0f)
         }
+    }
+
+    @Test
+    fun cemeteryLevel1FloorPropertiesAndEnemies() {
+        val floor = DungeonGenerator.generate(1, seed = 777L)
+        assertEquals("Floor 1 must use CEMETERY_DUSK biome", Biome.CEMETERY_DUSK, floor.biome)
+        assertNull("Floor 1 must NOT contain an anvil", floor.anvil)
+
+        // Storehouse wooden door with 50 HP
+        val storeDoor = floor.obstacles.firstOrNull { it.kind == ObstacleKind.DOOR_STOREHOUSE }
+        assertNotNull("Must contain DOOR_STOREHOUSE", storeDoor)
+        assertEquals("Storehouse door must have 50 HP", 50f, storeDoor!!.hp)
+
+        // Descent wooden gates with 70 HP
+        val cryptGate = floor.obstacles.firstOrNull { it.kind == ObstacleKind.GATE_STAIRS }
+        assertNotNull("Must contain GATE_STAIRS", cryptGate)
+        assertEquals("Crypt gates must have 70 HP", 70f, cryptGate!!.hp)
+
+        // 2 storehouse chests guaranteed next level (floor 2) items
+        val storehouseChests = floor.obstacles.filter { it.kind == ObstacleKind.CHEST && it.storedGear?.itemLevel == 2 }
+        assertEquals("Must contain exactly 2 chests with level 2 items in secret storehouse", 2, storehouseChests.size)
+
+        // 6 grave varieties
+        val allGraveKinds = listOf(
+            ObstacleKind.GRAVE_CROSS,
+            ObstacleKind.GRAVE_SLAB,
+            ObstacleKind.GRAVE_OBELISK,
+            ObstacleKind.GRAVE_MOUND,
+            ObstacleKind.GRAVE_SARCOPHAGUS,
+            ObstacleKind.GRAVE_HEADSTONE
+        )
+        val presentGraveKinds = floor.obstacles.map { it.kind }.filter { it in allGraveKinds }.toSet()
+        assertTrue("Must generate diverse grave variants (at least 4 types)", presentGraveKinds.size >= 4)
+
+        // Enemies: Hounds, Gravediggers, exactly 1 Armored Guard
+        val hounds = floor.enemies.filter { it.kind == EnemyKind.HOUND }
+        val gravediggers = floor.enemies.filter { it.kind == EnemyKind.GRAVEDIGGER }
+        val armoredGuards = floor.enemies.filter { it.kind == EnemyKind.ARMORED_GUARD }
+
+        assertTrue("Must have pack of hounds", hounds.size in 5..9)
+        assertTrue("Must have solitary gravediggers", gravediggers.size in 3..6)
+        assertEquals("Must have EXACTLY 1 armored guard in plate", 1, armoredGuards.size)
+    }
+
+    @Test
+    fun brokenDoorsAndGatesHaveZeroCollision() {
+        val door = ObstacleSim(1, ObstacleKind.DOOR_STOREHOUSE, 10f, 10f, 0.5f, 0.5f, 2.0f, hp = 50f)
+        assertTrue("Alive door must have collision", door.overlapsCircle(10f, 10f, 0.2f))
+        assertTrue("Alive door AABB must overlap", door.overlapsAabb(10f, 10f, 0.2f))
+
+        // When destroyed, collision MUST be zero so player is never blocked
+        door.alive = false
+        door.hp = 0f
+        assertEquals("Broken door overlapsCircle must be false", false, door.overlapsCircle(10f, 10f, 0.2f))
+        assertEquals("Broken door overlapsAabb must be false", false, door.overlapsAabb(10f, 10f, 0.2f))
+
+        val gate = ObstacleSim(2, ObstacleKind.GATE_STAIRS, 20f, 20f, 0.65f, 0.5f, 2.2f, hp = 70f)
+        assertTrue("Alive gate must collide", gate.overlapsCircle(20f, 20f, 0.2f))
+        gate.alive = false
+        assertEquals("Broken gate overlapsCircle must be false", false, gate.overlapsCircle(20f, 20f, 0.2f))
+        assertEquals("Broken gate overlapsAabb must be false", false, gate.overlapsAabb(20f, 20f, 0.2f))
+    }
+
+    @Test
+    fun minimapIsHiddenOnFloor1() {
+        val sim = DungeonSimulation(InputState())
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val hud = sim.buildHudSnapshot { _, _, _ -> null }
+        assertNull("Minimap snapshot must be null on floor 1", hud.minimap)
     }
 }

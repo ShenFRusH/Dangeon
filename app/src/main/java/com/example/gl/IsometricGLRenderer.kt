@@ -1247,6 +1247,111 @@ class IsometricGLRenderer(
                 partBox(0f, 0.62f, 0f, lw * 0.66f, 0.04f, 0.09f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
                 partBox(-lw * 0.14f, 0.62f, 0f, 0.09f, 0.04f, ld * 0.58f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
             }
+            ObstacleKind.DOOR_STOREHOUSE -> {
+                // Stone doorway frame
+                partBox(-lw * 0.52f, 1.05f, 0f, 0.14f, 2.10f, ld * 0.90f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
+                partBox(lw * 0.52f, 1.05f, 0f, 0.14f, 2.10f, ld * 0.90f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
+                partBox(0f, 2.10f, 0f, lw + 0.28f, 0.16f, ld * 0.94f, textures.stoneWall, 0.64f, 0.62f, 0.60f, 0.10f)
+                // Heavy oak plank door leaf (50 HP)
+                partBox(0f, 1.0f, 0f, lw * 0.94f, 1.95f, 0.12f, textures.wood, 0.52f, 0.36f, 0.24f, 0.05f)
+                // Wrought-iron strap hinges
+                partBox(-lw * 0.10f, 1.55f, 0.07f, lw * 0.75f, 0.08f, 0.03f, textures.iron, 0.32f, 0.30f, 0.28f, 0.45f)
+                partBox(-lw * 0.10f, 0.45f, 0.07f, lw * 0.75f, 0.08f, 0.03f, textures.iron, 0.32f, 0.30f, 0.28f, 0.45f)
+                // Wooden diagonal cross-brace
+                partBox(0f, 1.0f, -0.07f, lw * 0.85f, 0.10f, 0.04f, textures.wood, 0.46f, 0.32f, 0.20f, 0.04f, 0f, 0f, 40f)
+                // Iron ring latch
+                partBox(lw * 0.28f, 1.0f, 0.08f, 0.08f, 0.12f, 0.04f, textures.iron, 0.70f, 0.65f, 0.55f, 0.60f)
+            }
+            ObstacleKind.GATE_STAIRS -> {
+                // Stone crypt portal frame
+                partBox(-lw * 0.54f, 1.15f, 0f, 0.18f, 2.30f, ld, textures.stoneWall, 0.58f, 0.56f, 0.54f, 0.08f)
+                partBox(lw * 0.54f, 1.15f, 0f, 0.18f, 2.30f, ld, textures.stoneWall, 0.58f, 0.56f, 0.54f, 0.08f)
+                partBox(0f, 2.25f, 0f, lw + 0.36f, 0.20f, ld * 1.05f, textures.stoneWall, 0.62f, 0.60f, 0.58f, 0.10f)
+                // Double wooden gate leaves (70 HP)
+                partBox(-lw * 0.24f, 1.05f, 0f, lw * 0.46f, 2.05f, 0.12f, textures.wood, 0.48f, 0.34f, 0.22f, 0.05f)
+                partBox(lw * 0.24f, 1.05f, 0f, lw * 0.46f, 2.05f, 0.12f, textures.wood, 0.48f, 0.34f, 0.22f, 0.05f)
+                // Central locking crossbar & studded iron banding
+                partBox(0f, 1.05f, 0.08f, lw * 0.62f, 0.10f, 0.04f, textures.iron, 0.42f, 0.40f, 0.38f, 0.52f)
+                partBox(0f, 1.70f, 0.07f, lw * 0.90f, 0.07f, 0.03f, textures.iron, 0.36f, 0.34f, 0.32f, 0.48f)
+                partBox(0f, 0.40f, 0.07f, lw * 0.90f, 0.07f, 0.03f, textures.iron, 0.36f, 0.34f, 0.32f, 0.48f)
+            }
+            ObstacleKind.CHEST -> {
+                // Heavy oak chest body & curved lid
+                partBox(0f, 0.24f, 0f, lw * 0.90f, 0.44f, ld * 0.88f, textures.wood, 0.60f, 0.42f, 0.28f, 0.06f)
+                partBox(0f, 0.50f, 0f, lw * 0.94f, 0.12f, ld * 0.92f, textures.wood, 0.64f, 0.45f, 0.30f, 0.08f)
+                // Wrought-iron corner fittings & lid band
+                partBox(-lw * 0.42f, 0.24f, 0f, 0.04f, 0.46f, ld * 0.90f, textures.iron, 0.44f, 0.42f, 0.40f, 0.55f)
+                partBox(lw * 0.42f, 0.24f, 0f, 0.04f, 0.46f, ld * 0.90f, textures.iron, 0.44f, 0.42f, 0.40f, 0.55f)
+                partBox(0f, 0.51f, 0f, 0.08f, 0.13f, ld * 0.94f, textures.iron, 0.48f, 0.46f, 0.44f, 0.58f)
+                // Brass lock hasp
+                partBox(0f, 0.36f, ld * 0.45f, 0.12f, 0.16f, 0.03f, textures.iron, 0.84f, 0.68f, 0.30f, 0.70f)
+            }
+            ObstacleKind.TREE_DEAD -> {
+                // Base root flare, crooked trunk, and bare autumn branches
+                partBox(0f, 0.18f, 0f, lw * 0.90f, 0.36f, ld * 0.90f, textures.wood, 0.36f, 0.28f, 0.22f, 0.04f)
+                partBox(0f, 0.90f, 0f, lw * 0.50f, 1.40f, ld * 0.50f, textures.wood, 0.40f, 0.30f, 0.24f, 0.04f)
+                partBox(0.08f, 1.80f, -0.04f, lw * 0.38f, 1.20f, ld * 0.38f, textures.wood, 0.38f, 0.28f, 0.22f, 0.04f, 0f, 6f, -8f)
+                partBox(-0.35f, 2.50f, 0.15f, 0.14f, 1.10f, 0.14f, textures.wood, 0.34f, 0.26f, 0.20f, 0.03f, 0f, 28f, 38f)
+                partBox(0.42f, 2.65f, -0.18f, 0.13f, 1.20f, 0.13f, textures.wood, 0.34f, 0.26f, 0.20f, 0.03f, 0f, -32f, -42f)
+                partBox(0.12f, 3.10f, 0.22f, 0.09f, 0.95f, 0.09f, textures.wood, 0.32f, 0.24f, 0.18f, 0.03f, 0f, 44f, -18f)
+            }
+            ObstacleKind.FENCE_PILLAR -> {
+                // Brick/stone perimeter column with stepped capital and pyramidal cap
+                partBox(0f, 0.14f, 0f, lw, 0.28f, ld, textures.stoneFloor, 0.54f, 0.50f, 0.46f, 0.05f)
+                partBox(0f, 0.95f, 0f, lw * 0.78f, 1.62f, ld * 0.78f, textures.stoneWall, 0.62f, 0.58f, 0.54f, 0.08f)
+                partBox(0f, 1.80f, 0f, lw * 0.88f, 0.12f, ld * 0.88f, textures.stoneWall, 0.66f, 0.62f, 0.58f, 0.10f)
+                partBox(0f, 1.94f, 0f, lw * 0.62f, 0.16f, ld * 0.62f, textures.stoneWall, 0.70f, 0.66f, 0.62f, 0.12f)
+            }
+            ObstacleKind.FENCE_IRON -> {
+                // Wrought-iron railing with stone curb and gothic spear pickets
+                partBox(0f, 0.08f, 0f, lw, 0.16f, ld * 0.40f, textures.stoneWall, 0.52f, 0.50f, 0.48f, 0.05f)
+                partBox(0f, 0.28f, 0f, lw, 0.04f, 0.04f, textures.iron, 0.36f, 0.34f, 0.32f, 0.45f)
+                partBox(0f, 1.45f, 0f, lw, 0.04f, 0.04f, textures.iron, 0.36f, 0.34f, 0.32f, 0.45f)
+                for (i in -2..2) {
+                    val ox = i * (lw * 0.20f)
+                    partBox(ox, 0.88f, 0f, 0.035f, 1.25f, 0.035f, textures.iron, 0.32f, 0.30f, 0.28f, 0.48f)
+                    partBox(ox, 1.56f, 0f, 0.065f, 0.14f, 0.025f, textures.iron, 0.52f, 0.50f, 0.48f, 0.65f)
+                }
+            }
+            ObstacleKind.GRAVE_CROSS -> {
+                // Stone mound base with weathered stone cross
+                partBox(0f, 0.10f, 0f, 0.52f, 0.20f, 0.52f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
+                partBox(0f, 0.68f, 0f, 0.12f, 1.16f, 0.10f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
+                partBox(0f, 0.88f, 0f, 0.54f, 0.12f, 0.10f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
+            }
+            ObstacleKind.GRAVE_SLAB -> {
+                // Flat mossy ground slab with carved border rim & pillow block
+                partBox(0f, 0.08f, 0f, lw, 0.16f, ld, textures.stoneFloor, 0.52f, 0.54f, 0.50f, 0.04f)
+                partBox(0f, 0.17f, 0f, lw * 0.94f, 0.04f, ld * 0.94f, textures.stoneWall, 0.64f, 0.62f, 0.58f, 0.08f)
+                partBox(0f, 0.22f, -ld * 0.36f, lw * 0.72f, 0.08f, ld * 0.20f, textures.stoneWall, 0.68f, 0.66f, 0.62f, 0.10f)
+            }
+            ObstacleKind.GRAVE_OBELISK -> {
+                // Stepped gothic monument obelisk
+                partBox(0f, 0.10f, 0f, lw, 0.20f, ld, textures.stoneFloor, 0.48f, 0.46f, 0.44f, 0.04f)
+                partBox(0f, 0.26f, 0f, lw * 0.80f, 0.14f, ld * 0.80f, textures.stoneWall, 0.56f, 0.54f, 0.52f, 0.06f)
+                partBox(0f, 0.75f, 0f, lw * 0.58f, 0.85f, ld * 0.58f, textures.stoneWall, 0.64f, 0.62f, 0.60f, 0.08f)
+                partBox(0f, 1.30f, 0f, lw * 0.42f, 0.70f, ld * 0.42f, textures.stoneWall, 0.68f, 0.66f, 0.64f, 0.10f)
+                partBox(0f, 1.72f, 0f, lw * 0.26f, 0.22f, ld * 0.26f, textures.stoneWall, 0.74f, 0.72f, 0.70f, 0.14f)
+            }
+            ObstacleKind.GRAVE_MOUND -> {
+                // Fresh earthen/grassy mound with border stones
+                partBox(0f, 0.12f, 0f, lw, 0.24f, ld, textures.carpet, 0.38f, 0.34f, 0.24f, 0.02f)
+                partBox(0f, 0.26f, 0f, lw * 0.70f, 0.18f, ld * 0.80f, textures.carpet, 0.32f, 0.28f, 0.20f, 0.02f)
+                partBox(-lw * 0.48f, 0.08f, 0f, 0.12f, 0.14f, ld * 0.90f, textures.stoneFloor, 0.46f, 0.44f, 0.42f, 0.04f)
+                partBox(lw * 0.48f, 0.08f, 0f, 0.12f, 0.14f, ld * 0.90f, textures.stoneFloor, 0.46f, 0.44f, 0.42f, 0.04f)
+            }
+            ObstacleKind.GRAVE_SARCOPHAGUS -> {
+                // Stone carved sarcophagus with effigy relief
+                partBox(0f, 0.26f, 0f, lw * 0.88f, 0.52f, ld * 0.88f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
+                partBox(0f, 0.58f, 0f, lw * 0.96f, 0.14f, ld * 0.96f, textures.stoneWall, 0.68f, 0.66f, 0.64f, 0.10f)
+                partBox(0f, 0.68f, 0f, lw * 0.45f, 0.08f, ld * 0.70f, textures.stoneWall, 0.72f, 0.70f, 0.68f, 0.12f)
+            }
+            ObstacleKind.GRAVE_HEADSTONE -> {
+                // Classical rounded arched tomb headstone
+                partBox(0f, 0.08f, 0f, lw, 0.16f, ld * 1.15f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
+                partBox(0f, 0.52f, 0f, lw * 0.85f, 0.75f, ld * 0.65f, textures.stoneWall, 0.62f, 0.60f, 0.58f, 0.08f)
+                partBox(0f, 0.94f, 0f, lw * 0.65f, 0.16f, ld * 0.65f, textures.stoneWall, 0.66f, 0.64f, 0.62f, 0.10f)
+            }
         }
     }
 

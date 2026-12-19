@@ -860,10 +860,25 @@ class DungeonSimulation(
                     input.clearAll()
                     openAnvilState = getAnvilState()
                 }
+                is InteractPrompt.OpenChest -> {
+                    val chest = floor.obstacles.firstOrNull { it.id == prompt.obstacleId && it.alive }
+                    if (chest != null) {
+                        val audio = mutableListOf<AudioEvent>()
+                        damageObstacle(chest, 999f, 0.5f, audio)
+                        audio.forEach { listener?.onAudio(it) }
+                        listener?.onAudio(AudioEvent.LOOT_GEAR)
+                        listener?.onHaptic(true)
+                    }
+                }
                 is InteractPrompt.DescendStairs -> {
                     if (prompt.lockedByBoss) {
                         toastMessage = "Сначала повергните стража этажа"
                         toastTimer = 2.0f
+                    } else if (floor.floorNumber == 1) {
+                        toastMessage = "Спуск в катакомбы найден! Локация 1 зачищена."
+                        toastTimer = 3.5f
+                        listener?.onAudio(AudioEvent.STAIRS)
+                        listener?.onHaptic(true)
                     } else {
                         val ironBonus = ((3 + floor.floorNumber) * stats.lootMult * tuning.ironFactor).roundToInt().coerceAtLeast(0)
                         runIron += ironBonus
@@ -1434,6 +1449,15 @@ class DungeonSimulation(
 
             // Reveal fog of war
             revealFog(hero.x, hero.z, cfg.fogRevealRadius)
+
+            // Auto-descent on floor 1 when stepping onto downward stairs
+            if (floor.floorNumber == 1 && hypot(floor.stairsX - hero.x, floor.stairsZ - hero.z) <= 0.85f) {
+                if (toastMessage != "Спуск в катакомбы найден! Локация 1 зачищена.") {
+                    toastMessage = "Спуск в катакомбы найден! Локация 1 зачищена."
+                    toastTimer = 3.5f
+                    audioQueue.add(AudioEvent.STAIRS)
+                }
+            }
 
             // Update enemies & check player damage
             val killerName = updateEnemies(dt, audioQueue)
@@ -2404,6 +2428,21 @@ class DungeonSimulation(
                         e.telegraphRadius = e.kind.attackRange + 0.45f
                         e.telegraphArcDeg = 140f
                     }
+                }
+            }
+            e.kind == EnemyKind.GRAVEDIGGER -> {
+                // Cemetery caretaker shovel strikes
+                if (rng.nextFloat() < 0.60f) {
+                    e.attackShape = EnemyAttackShape.LINE
+                    e.telegraphIsLine = true
+                    e.telegraphIsOverhead = true
+                    e.telegraphLength = e.kind.attackRange + 0.50f
+                    e.telegraphRadius = 0.52f
+                } else {
+                    e.attackShape = EnemyAttackShape.CONE
+                    e.telegraphIsCone = true
+                    e.telegraphRadius = e.kind.attackRange + 0.35f
+                    e.telegraphArcDeg = 120f
                 }
             }
             else -> {
@@ -3638,6 +3677,13 @@ class DungeonSimulation(
         if (nearRack != null && hypot(nearRack.x - hero.x, nearRack.z - hero.z) <= 1.70f) {
             return InteractPrompt.TakeRackWeapon(nearRack.id, nearRack.storedWeapon!!)
         }
+        // Priority 1.8: Treasure Chest
+        val nearChest = floor.obstacles
+            .filter { it.alive && it.kind == ObstacleKind.CHEST }
+            .minByOrNull { hypot(it.x - hero.x, it.z - hero.z) }
+        if (nearChest != null && hypot(nearChest.x - hero.x, nearChest.z - hero.z) <= 1.65f) {
+            return InteractPrompt.OpenChest(nearChest.id)
+        }
         // Priority 2: Field Anvil
         floor.anvil?.let { anvil ->
             if (hypot(anvil.x - hero.x, anvil.z - hero.z) <= 1.75f) {
@@ -3755,7 +3801,7 @@ class DungeonSimulation(
             interactPrompt = computeInteractPromptInternal(),
             floatingTexts = projectedTexts,
             enemyBars = bars,
-            minimap = MinimapSnapshot(
+            minimap = if (floor.floorNumber == 1) null else MinimapSnapshot(
                 width = floor.width,
                 height = floor.height,
                 explored = floor.explored.copyOf(),

@@ -169,6 +169,8 @@ class EnemyRenderer(
             EnemyKind.LOOTER -> Quint(heroTex.gambeson, 0.36f, 0.27f, 0.20f, 0.12f)
             EnemyKind.CROSSBOWMAN -> Quint(heroTex.leather, 0.26f, 0.34f, 0.24f, 0.20f)
             EnemyKind.ZEALOT -> Quint(heroTex.woolCloak, 0.48f, 0.14f, 0.14f, 0.08f)
+            EnemyKind.GRAVEDIGGER -> Quint(heroTex.gambeson, 0.32f, 0.28f, 0.24f, 0.10f)
+            EnemyKind.ARMORED_GUARD -> Quint(heroTex.plateSteel, 0.68f, 0.70f, 0.74f, 0.75f)
             EnemyKind.SPEARMAN -> Quint(heroTex.chainmail, 0.62f, 0.64f, 0.68f, 0.48f)
             EnemyKind.EXECUTIONER -> Quint(heroTex.plateSteel, 0.30f, 0.26f, 0.28f, 0.56f)
             EnemyKind.BOSS_WARDEN -> Quint(heroTex.plateSteel, 0.56f, 0.52f, 0.48f, 0.72f)
@@ -176,9 +178,9 @@ class EnemyRenderer(
             EnemyKind.HOUND -> Quint(heroTex.leather, 0.30f, 0.22f, 0.18f, 0.10f)
         }
         val legTex = if (e.kind.isBoss || e.kind.isElite) heroTex.plateSteel else heroTex.trousers
-        val lr = if (e.kind.isBoss) 0.44f else 0.26f
-        val lg = if (e.kind.isBoss) 0.42f else 0.22f
-        val lb = if (e.kind.isBoss) 0.40f else 0.20f
+        val lr = if (e.kind.isBoss || e.kind == EnemyKind.ARMORED_GUARD) 0.48f else 0.26f
+        val lg = if (e.kind.isBoss || e.kind == EnemyKind.ARMORED_GUARD) 0.50f else 0.22f
+        val lb = if (e.kind.isBoss || e.kind == EnemyKind.ARMORED_GUARD) 0.52f else 0.20f
 
         // Root / Pelvis
         push()
@@ -186,12 +188,12 @@ class EnemyRenderer(
         rotY(spineYaw * 0.3f)
         rotX(staggerPitch * 0.3f)
 
-        emit(lit, vpMatrix, heroMeshes.pelvis, heroTex.trousers, 0.24f, 0.21f, 0.19f, 0.08f, flash)
+        emit(lit, vpMatrix, heroMeshes.pelvis, if (e.kind == EnemyKind.ARMORED_GUARD) heroTex.plateSteel else heroTex.trousers, 0.24f, 0.21f, 0.19f, 0.08f, flash)
         if (e.kind == EnemyKind.ZEALOT || e.kind == EnemyKind.BOSS_INQUISITOR) {
             emit(lit, vpMatrix, enemyMeshes.robeSkirt, heroTex.woolCloak, tr * 0.90f, tg * 0.85f, tb * 0.85f, 0.06f, flash)
         } else if (e.kind == EnemyKind.EXECUTIONER) {
             emit(lit, vpMatrix, enemyMeshes.apron, heroTex.leather, 0.26f, 0.14f, 0.12f, 0.18f, flash)
-        } else if (e.kind == EnemyKind.SPEARMAN || e.kind == EnemyKind.BOSS_WARDEN) {
+        } else if (e.kind == EnemyKind.SPEARMAN || e.kind == EnemyKind.BOSS_WARDEN || e.kind == EnemyKind.ARMORED_GUARD) {
             emit(lit, vpMatrix, heroMeshes.skirt, heroTex.chainmail, 0.56f, 0.58f, 0.62f, 0.44f, flash)
         }
         emitScaled(lit, vpMatrix, heroMeshes.belt, heroTex.leather, 0f, 0.10f, 0f, 1.0f, 1.0f, 1.0f, 0.28f, 0.19f, 0.13f, 0.20f, flash)
@@ -259,12 +261,13 @@ class EnemyRenderer(
         emit(lit, vpMatrix, heroMeshes.forearm, bracerTex, if (e.kind.isBoss || e.kind.isElite) tr else 0.32f, if (e.kind.isBoss || e.kind.isElite) tg else 0.22f, if (e.kind.isBoss || e.kind.isElite) tb else 0.16f, if (e.kind.isBoss || e.kind.isElite) tSpec else 0.22f, flash)
         translate(0f, -0.29f, 0f)
         emit(lit, vpMatrix, heroMeshes.gauntlet, bracerTex, 0.28f, 0.24f, 0.22f, 0.32f, flash)
-        if (e.kind == EnemyKind.SPEARMAN) {
+        if (e.kind == EnemyKind.SPEARMAN || e.kind == EnemyKind.ARMORED_GUARD) {
             push()
             translate(-0.07f, 0.08f, 0.04f)
             rotX(90f)
-            emit(lit, vpMatrix, heroMeshes.shieldBuckler.body, heroTex.shieldWood, 0.42f, 0.32f, 0.22f, 0.16f, flash)
-            emit(lit, vpMatrix, heroMeshes.shieldBuckler.trim, heroTex.plateSteel, 0.56f, 0.58f, 0.62f, 0.65f, flash)
+            val woodCol = if (e.kind == EnemyKind.ARMORED_GUARD) 0.32f else 0.42f
+            emit(lit, vpMatrix, heroMeshes.shieldBuckler.body, heroTex.shieldWood, woodCol, woodCol * 0.8f, woodCol * 0.6f, 0.16f, flash)
+            emit(lit, vpMatrix, heroMeshes.shieldBuckler.trim, heroTex.plateSteel, 0.70f, 0.72f, 0.76f, 0.75f, flash)
             pop()
         }
         pop()
@@ -320,6 +323,12 @@ class EnemyRenderer(
             EnemyKind.ZEALOT -> {
                 emit(lit, vpMatrix, enemyMeshes.hoodPointed, heroTex.woolCloak, 0.44f, 0.10f, 0.10f, 0.06f, flash)
             }
+            EnemyKind.GRAVEDIGGER -> {
+                emitScaled(lit, vpMatrix, heroMeshes.hairCap, heroTex.leather, 0f, -0.005f, -0.008f, 1.10f, 1.10f, 1.12f, 0.24f, 0.20f, 0.16f, 0.08f, flash)
+            }
+            EnemyKind.ARMORED_GUARD -> {
+                emit(lit, vpMatrix, heroMeshes.helmKettle, heroTex.plateSteel, 0.72f, 0.74f, 0.78f, 0.78f, flash)
+            }
             EnemyKind.SPEARMAN -> {
                 emit(lit, vpMatrix, heroMeshes.helmKettle, heroTex.plateSteel, 0.62f, 0.64f, 0.68f, 0.68f, flash)
             }
@@ -367,6 +376,22 @@ class EnemyRenderer(
                 push(); translate(0f, 0f, 0.78f)
                 emit(lit, vpMatrix, enemyMeshes.morningstar, heroTex.plateSteel, 0.52f, 0.48f, 0.46f, 0.74f, flash)
                 pop()
+            }
+            EnemyKind.GRAVEDIGGER -> {
+                // Grave-digger's spade / shovel
+                emitScaled(lit, vpMatrix, heroMeshes.cube, textures.wood, 0f, 0f, 0.42f, 0.046f, 0.046f, 1.35f, 0.42f, 0.28f, 0.18f, 0.12f, flash)
+                push(); translate(0f, 0f, 1.12f); rotX(90f)
+                emitScaled(lit, vpMatrix, heroMeshes.cube, heroTex.plateSteel, 0f, 0.08f, 0f, 0.22f, 0.024f, 0.26f, 0.55f, 0.56f, 0.60f, 0.65f, flash)
+                pop()
+                emitScaled(lit, vpMatrix, heroMeshes.cube, textures.wood, 0f, 0f, -0.22f, 0.12f, 0.038f, 0.038f, 0.38f, 0.26f, 0.16f, 0.10f, flash)
+            }
+            EnemyKind.ARMORED_GUARD -> {
+                // Castle guard garrison broadsword
+                emitScaled(lit, vpMatrix, heroMeshes.cube, heroTex.bladeSteel, 0f, 0f, 0.52f, 0.065f, 0.026f, 0.95f, 0.88f, 0.90f, 0.94f, 0.82f, flash)
+                push(); translate(0f, 0f, 0.06f)
+                emitScaled(lit, vpMatrix, heroMeshes.cube, textures.iron, 0f, 0f, 0f, 0.26f, 0.05f, 0.04f, 0.62f, 0.60f, 0.58f, 0.58f, flash)
+                pop()
+                emitScaled(lit, vpMatrix, heroMeshes.cube, textures.iron, 0f, 0f, -0.16f, 0.06f, 0.06f, 0.06f, 0.65f, 0.62f, 0.60f, 0.60f, flash)
             }
             EnemyKind.SPEARMAN -> {
                 emitScaled(lit, vpMatrix, heroMeshes.cube, textures.wood, 0f, 0f, 0.46f, 0.046f, 0.046f, 1.56f, 0.44f, 0.30f, 0.18f, 0.14f, flash)

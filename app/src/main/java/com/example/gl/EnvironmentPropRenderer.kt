@@ -252,6 +252,29 @@ internal class EnvironmentPropRenderer(
                 plank(lw * 0.24f, 0.075f, ld * 0.18f, 0.10f, 0.095f, 0.13f, textures.iron, 0.62f, 0.58f, 0.52f, 0.52f, 24f, 78f, 0f)
                 plank(-lw * 0.08f, 0.12f, ld * 0.12f, 0.24f, 0.02f, 0.18f, heroTextures.linen, 0.78f, 0.70f, 0.54f, 0.02f, -15f, 8f, -6f)
             }
+            ObstacleKind.DOOR_STOREHOUSE -> {
+                // Shattered wooden door planks, broken timber crossbars, and twisted strap hinge pieces
+                plank(-lw * 0.18f, 0.075f, -ld * 0.04f, lw * 0.60f, 0.042f, 0.16f, textures.wood, 0.50f, 0.35f, 0.22f, 0.05f, 18f, 5f, -8f)
+                plank(lw * 0.16f, 0.090f, ld * 0.05f, lw * 0.54f, 0.040f, 0.15f, textures.wood, 0.46f, 0.32f, 0.20f, 0.05f, -25f, -6f, 10f)
+                plank(0f, 0.115f, 0f, lw * 0.44f, 0.038f, 0.12f, textures.wood, 0.54f, 0.38f, 0.24f, 0.05f, 36f, 10f, 6f)
+                plank(-lw * 0.12f, 0.110f, ld * 0.08f, lw * 0.40f, 0.024f, 0.042f, textures.iron, 0.38f, 0.36f, 0.34f, 0.45f, 20f, 8f, -12f)
+                plank(lw * 0.14f, 0.120f, -ld * 0.06f, lw * 0.36f, 0.024f, 0.040f, textures.iron, 0.38f, 0.36f, 0.34f, 0.45f, -30f, -8f, 10f)
+            }
+            ObstacleKind.GATE_STAIRS -> {
+                // Heavy splintered double gate timbers and forged iron banding fragments
+                plank(-lw * 0.20f, 0.085f, -ld * 0.05f, lw * 0.65f, 0.046f, 0.18f, textures.wood, 0.46f, 0.32f, 0.20f, 0.05f, 16f, 6f, -10f)
+                plank(lw * 0.18f, 0.095f, ld * 0.06f, lw * 0.60f, 0.044f, 0.16f, textures.wood, 0.42f, 0.29f, 0.18f, 0.05f, -22f, -7f, 12f)
+                plank(0f, 0.125f, 0f, lw * 0.48f, 0.042f, 0.14f, textures.wood, 0.50f, 0.35f, 0.22f, 0.05f, 40f, 12f, 8f)
+                plank(0f, 0.135f, ld * 0.04f, lw * 0.52f, 0.026f, 0.045f, textures.iron, 0.40f, 0.38f, 0.36f, 0.50f, 12f, 6f, -8f)
+                plank(-lw * 0.15f, 0.120f, -ld * 0.08f, lw * 0.38f, 0.024f, 0.042f, textures.iron, 0.42f, 0.40f, 0.38f, 0.52f, -34f, -10f, 14f)
+            }
+            ObstacleKind.CHEST -> {
+                // Smashed chest lid, split planks, and popped iron corner hasps
+                plank(-lw * 0.14f, 0.075f, -ld * 0.06f, lw * 0.58f, 0.040f, 0.16f, textures.wood, 0.56f, 0.38f, 0.24f, 0.06f, 20f, 6f, -8f)
+                plank(lw * 0.15f, 0.085f, ld * 0.04f, lw * 0.52f, 0.038f, 0.15f, textures.wood, 0.52f, 0.36f, 0.22f, 0.06f, -26f, -7f, 11f)
+                plank(0f, 0.105f, 0f, lw * 0.40f, 0.034f, 0.12f, textures.wood, 0.60f, 0.42f, 0.26f, 0.06f, 38f, 10f, 7f)
+                plank(0.04f, 0.115f, ld * 0.12f, 0.14f, 0.022f, 0.055f, textures.iron, 0.78f, 0.64f, 0.28f, 0.65f, 15f, 0f, 0f)
+            }
             else -> Unit
         }
     }

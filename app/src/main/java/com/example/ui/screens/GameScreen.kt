@@ -467,6 +467,11 @@ fun GameScreen(
                             prompt.item.rarity.composeColor(),
                             Icons.Filled.SportsMartialArts
                         )
+                        is InteractPrompt.OpenChest -> Triple(
+                            stringResource(R.string.hud_open_chest_prompt),
+                            BrassBright,
+                            Icons.Filled.Inventory2
+                        )
                         is InteractPrompt.UseAnvil -> Triple(
                             stringResource(R.string.hud_anvil_prompt),
                             TorchEmber,

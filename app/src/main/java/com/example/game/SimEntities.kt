@@ -94,7 +94,19 @@ enum class ObstacleKind(val material: ObstacleMaterial) {
     CABINET(ObstacleMaterial.WOOD),
     WEAPON_RACK(ObstacleMaterial.METAL),
     TABLE(ObstacleMaterial.WOOD),
-    TOMB(ObstacleMaterial.STONE)
+    TOMB(ObstacleMaterial.STONE),
+    DOOR_STOREHOUSE(ObstacleMaterial.WOOD),
+    GATE_STAIRS(ObstacleMaterial.WOOD),
+    CHEST(ObstacleMaterial.WOOD),
+    TREE_DEAD(ObstacleMaterial.WOOD),
+    FENCE_PILLAR(ObstacleMaterial.STONE),
+    FENCE_IRON(ObstacleMaterial.METAL),
+    GRAVE_CROSS(ObstacleMaterial.STONE),
+    GRAVE_SLAB(ObstacleMaterial.STONE),
+    GRAVE_OBELISK(ObstacleMaterial.STONE),
+    GRAVE_MOUND(ObstacleMaterial.STONE),
+    GRAVE_SARCOPHAGUS(ObstacleMaterial.STONE),
+    GRAVE_HEADSTONE(ObstacleMaterial.STONE)
 }
 
 class ObstacleSim(
@@ -108,7 +120,7 @@ class ObstacleSim(
     val rotY: Float = 0f,
     var storedWeapon: GearItem? = null,
     val isDestructible: Boolean = isDestructibleKind(kind),
-    var hp: Float = if (isDestructibleKind(kind)) 20f else 9999f,
+    var hp: Float = defaultHpForKind(kind),
     var alive: Boolean = true,
     var breakAnim: Float = 0f, // 0 = intact, counts 0 -> 1 while collapsing/shattering
     var hitShake: Float = 0f,
@@ -127,6 +139,10 @@ class ObstacleSim(
         }
 
     fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
+        // Broken doors, gates, and chests leave visual debris but have ZERO collision so the player cannot be blocked
+        if (!alive && (kind == ObstacleKind.DOOR_STOREHOUSE || kind == ObstacleKind.GATE_STAIRS || kind == ObstacleKind.CHEST)) {
+            return false
+        }
         val scale = when {
             alive -> 1f
             isDestructible -> 0.72f
@@ -142,6 +158,9 @@ class ObstacleSim(
     }
 
     fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
+        if (!alive && (kind == ObstacleKind.DOOR_STOREHOUSE || kind == ObstacleKind.GATE_STAIRS || kind == ObstacleKind.CHEST)) {
+            return false
+        }
         val scale = when {
             alive -> 1f
             isDestructible -> 0.72f
@@ -155,7 +174,18 @@ class ObstacleSim(
             kind == ObstacleKind.SHELF ||
                 kind == ObstacleKind.CABINET ||
                 kind == ObstacleKind.TABLE ||
-                kind == ObstacleKind.WEAPON_RACK
+                kind == ObstacleKind.WEAPON_RACK ||
+                kind == ObstacleKind.DOOR_STOREHOUSE ||
+                kind == ObstacleKind.GATE_STAIRS ||
+                kind == ObstacleKind.CHEST
+
+        fun defaultHpForKind(kind: ObstacleKind): Float = when (kind) {
+            ObstacleKind.DOOR_STOREHOUSE -> 50f
+            ObstacleKind.GATE_STAIRS -> 70f
+            ObstacleKind.CHEST -> 15f
+            ObstacleKind.SHELF, ObstacleKind.CABINET, ObstacleKind.TABLE, ObstacleKind.WEAPON_RACK -> 20f
+            else -> 9999f
+        }
     }
 }
 

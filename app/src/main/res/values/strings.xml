@@ -67,6 +67,7 @@
     <string name="hud_anvil_prompt">Полевая наковальня</string>
     <string name="hud_pickup_prompt">Подобрать: %1$s</string>
     <string name="hud_rack_weapon_prompt">Снять со стойки: %1$s</string>
+    <string name="hud_open_chest_prompt">Открыть сундук</string>
     <string name="hud_bag_full">Сумка полна — переплавьте лишнее</string>
     <string name="hud_bag_counter">%1$d / %2$d</string>
 
