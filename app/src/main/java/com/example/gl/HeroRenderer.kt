@@ -648,41 +648,64 @@ class HeroRenderer(
 
         when (kind) {
             WeaponKind.SWORD -> {
-                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0f, -0.21f, 0.078f, 0.078f, 0.078f, trimR, trimG, trimB, 0.78f * wear, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.10f, 0.040f, 0.044f, 0.21f, 0.36f, 0.24f, 0.16f, 0.16f, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.02f, 0.28f, 0.052f, 0.048f, trimR, trimG, trimB, 0.78f * wear, flash)
+                // Wheel pommel + peen block, wire-wrapped riser grip, flared crossguard + central ecusson collar
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0f, -0.23f, 0.086f, 0.044f, 0.086f, trimR, trimG, trimB, 0.80f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, -0.28f, 0.032f, 0.032f, 0.026f, trimR, trimG, trimB, 0.78f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.105f, 0.040f, 0.044f, 0.21f, 0.36f, 0.24f, 0.16f, 0.14f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, -0.105f, 0.046f, 0.050f, 0.022f, trimR, trimG, trimB, 0.76f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.015f, 0.30f, 0.048f, 0.044f, trimR, trimG, trimB, 0.82f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0.16f, 0f, 0.025f, 0.036f, 0.036f, 0.046f, trimR, trimG, trimB, 0.82f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, -0.16f, 0f, 0.025f, 0.036f, 0.036f, 0.046f, trimR, trimG, trimB, 0.82f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.045f, 0.088f, 0.056f, 0.058f, trimR, trimG, trimB, 0.80f * wear, flash)
                 push()
-                translate(0f, 0f, 0.03f)
+                translate(0f, 0f, 0.04f)
                 emit(lit, vpMatrix, meshes.swordBlade, heroTex.bladeSteel, bladeR, bladeG, bladeB, bladeSpec, flash)
                 pop()
             }
             WeaponKind.AXE -> {
-                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.36f, 0.058f, 0.058f, 1.32f, 0.46f, 0.30f, 0.18f, 0.14f, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.84f, 0.090f, 0.090f, 0.15f, trimR, trimG, trimB, 0.70f * wear, flash)
+                // Ash haft with iron butt cap, twin leather grip wraps, socket collar & langet straps
+                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.36f, 0.056f, 0.056f, 1.32f, 0.48f, 0.32f, 0.20f, 0.12f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, -0.29f, 0.068f, 0.068f, 0.06f, trimR, trimG, trimB, 0.72f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.02f, 0.064f, 0.064f, 0.20f, 0.32f, 0.22f, 0.15f, 0.12f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.84f, 0.088f, 0.092f, 0.18f, trimR, trimG, trimB, 0.76f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0.032f, 0.65f, 0.032f, 0.016f, 0.30f, trimR, trimG, trimB, 0.72f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, -0.032f, 0.65f, 0.032f, 0.016f, 0.30f, trimR, trimG, trimB, 0.72f * wear, flash)
                 push()
                 translate(0f, 0f, 0.84f)
-                emit(lit, vpMatrix, meshes.axeBlade, heroTex.bladeSteel, bladeR * 0.95f, bladeG * 0.95f, bladeB * 0.97f, bladeSpec, flash)
+                emit(lit, vpMatrix, meshes.axeBlade, heroTex.bladeSteel, bladeR * 0.96f, bladeG * 0.96f, bladeB * 0.98f, bladeSpec, flash)
                 pop()
             }
             WeaponKind.MACE -> {
-                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.28f, 0.052f, 0.052f, 0.98f, 0.40f, 0.27f, 0.17f, 0.18f, flash)
+                // Iron-banded haft, leather grip, heavy pommel knop, flanged collar & Gothic mace head
+                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.28f, 0.050f, 0.050f, 0.98f, 0.40f, 0.28f, 0.18f, 0.14f, flash)
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0f, -0.22f, 0.072f, 0.072f, 0.072f, trimR, trimG, trimB, 0.78f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.04f, 0.058f, 0.058f, 0.24f, 0.32f, 0.20f, 0.14f, 0.12f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.48f, 0.064f, 0.064f, 0.045f, trimR, trimG, trimB, 0.78f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.63f, 0.078f, 0.078f, 0.06f, trimR, trimG, trimB, 0.80f * wear, flash)
                 push()
                 translate(0f, 0f, 0.78f)
                 rotX(90f)
-                emit(lit, vpMatrix, meshes.maceHead, heroTex.plateSteel, bladeR * 0.92f, bladeG * 0.92f, bladeB * 0.94f, bladeSpec * 0.95f, flash)
+                emit(lit, vpMatrix, meshes.maceHead, heroTex.plateSteel, bladeR * 0.92f, bladeG * 0.92f, bladeB * 0.95f, bladeSpec * 0.95f, flash)
                 pop()
             }
             WeaponKind.SABER -> {
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.09f, 0.038f, 0.042f, 0.20f, 0.34f, 0.22f, 0.15f, 0.14f, flash)
-                // Knuckle bow guards the leading (+X -> forward -Y) cutting-edge side of the hand
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0.055f, 0f, 0.00f, 0.13f, 0.040f, 0.15f, trimR, trimG, trimB, 0.76f * wear, flash)
+                // Pommel cap, wrapped grip, swept rear quillon + knuckle bow protecting the leading (+X -> forward -Y) edge side
+                emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0f, -0.20f, 0.064f, 0.056f, 0.064f, trimR, trimG, trimB, 0.80f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.09f, 0.038f, 0.042f, 0.21f, 0.34f, 0.22f, 0.15f, 0.14f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0.062f, 0f, -0.03f, 0.14f, 0.036f, 0.17f, trimR, trimG, trimB, 0.80f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, -0.055f, 0f, 0.02f, 0.12f, 0.038f, 0.040f, trimR, trimG, trimB, 0.80f * wear, flash)
                 push()
-                translate(0f, 0f, 0.02f)
+                translate(0f, 0f, 0.025f)
                 emit(lit, vpMatrix, meshes.saberBlade, heroTex.bladeSteel, bladeR, bladeG, bladeB, bladeSpec, flash)
                 pop()
             }
             WeaponKind.HALBERD -> {
-                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.56f, 0.055f, 0.055f, 1.76f, 0.46f, 0.30f, 0.18f, 0.15f, flash)
+                // Long ash pole with iron shoe, grip ring, long socket langets & multi-bladed head
+                emitScaled(lit, vpMatrix, meshes.cube, textures.wood, 0f, 0f, 0.56f, 0.054f, 0.054f, 1.78f, 0.46f, 0.30f, 0.18f, 0.12f, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, -0.32f, 0.064f, 0.064f, 0.08f, trimR, trimG, trimB, 0.72f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 1.32f, 0.078f, 0.082f, 0.18f, trimR, trimG, trimB, 0.78f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0.030f, 1.06f, 0.028f, 0.016f, 0.44f, trimR, trimG, trimB, 0.74f * wear, flash)
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, -0.030f, 1.06f, 0.028f, 0.016f, 0.44f, trimR, trimG, trimB, 0.74f * wear, flash)
                 push()
                 translate(0f, 0f, 1.38f)
                 emit(lit, vpMatrix, meshes.halberdHead, heroTex.bladeSteel, bladeR * 0.98f, bladeG * 0.98f, bladeB, bladeSpec, flash)

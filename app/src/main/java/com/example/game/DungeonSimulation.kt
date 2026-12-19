@@ -39,6 +39,9 @@ class DungeonSimulation(
 ) {
     interface Listener {
         fun onAudio(event: AudioEvent)
+        fun onAudioScaled(event: AudioEvent, gainScale: Float) {
+            onAudio(event)
+        }
         fun onHaptic(heavy: Boolean)
         fun onLevelUp(offer: LevelUpOffer)
         fun onOpenAnvil(state: AnvilState)
@@ -111,9 +114,12 @@ class DungeonSimulation(
     var equippedHelm: GearItem? = null; private set
     private val bag = mutableListOf<GearItem>()
     private val audioQueueBuffer = ArrayList<AudioEvent>(8)
+    private val scaledAudioQueueBuffer = ArrayList<Pair<AudioEvent, Float>>(8)
     private val deadEnemiesBuffer = ArrayList<EnemySim>(8)
     private val summonsBuffer = ArrayList<EnemySim>(4)
     private val meleeHitsBuffer = ArrayList<EnemySim>(8)
+    private var torchCrackleTimer = 0.7f
+    private var ambientEmberTimer = 0.12f
     private var weaponWearCounter = 0
     private var armorWearCounter = 0
     private var lowDurWarnedIds = HashSet<String>()
@@ -822,6 +828,7 @@ class DungeonSimulation(
         var deathSummary: RunSummaryData? = null
         val audioQueue = audioQueueBuffer
         audioQueue.clear()
+        scaledAudioQueueBuffer.clear()
         var hapticLight = false
         var hapticHeavy = false
 
@@ -914,6 +921,7 @@ class DungeonSimulation(
                     hero.dashDustTimer = 0.055f
                     spawnDustPuff(hero.x - hero.dashDirX * 0.18f, 0.10f, hero.z - hero.dashDirZ * 0.18f, 6, 0.22f, 1.35f, 0.56f, 0.54f, 0.50f, 0.34f, 0.26f)
                     audioQueue.add(AudioEvent.DASH)
+                    emitArmorJingles(1.1f)
                     hapticLight = true
                 }
                 val prevX = hero.x
@@ -1046,6 +1054,7 @@ class DungeonSimulation(
                 hero.dashDustTimer = 0.055f
                 spawnDustPuff(hero.x - hero.dashDirX * 0.20f, 0.12f, hero.z - hero.dashDirZ * 0.20f, 6, 0.22f, 1.45f, 0.56f, 0.50f, 0.42f, 0.32f, 0.28f)
                 audioQueue.add(AudioEvent.DASH)
+                emitArmorJingles(1.1f)
                 hapticLight = true
             }
 
@@ -1363,6 +1372,7 @@ class DungeonSimulation(
             hero.currentSpeed = if (dt > 0.0001f) hypot(hero.x - prevX, hero.z - prevZ) / dt else 0f
             if (hero.currentSpeed > 0.35f) hero.walkCycle += dt * hero.currentSpeed * 2.5f
             updateHeroLocomotionVfx(dt, audioQueue)
+            updateTorchAmbience(dt)
 
             // Reveal fog of war
             revealFog(hero.x, hero.z, cfg.fogRevealRadius)
@@ -1419,6 +1429,10 @@ class DungeonSimulation(
 
         val l = listener ?: return
         for (a in audioQueue) l.onAudio(a)
+        for (i in scaledAudioQueueBuffer.indices) {
+            val pair = scaledAudioQueueBuffer[i]
+            l.onAudioScaled(pair.first, pair.second)
+        }
         if (hapticHeavy) l.onHaptic(true) else if (hapticLight) l.onHaptic(false)
         pendingOffer?.let { l.onLevelUp(it) }
         deathSummary?.let { l.onRunEnded(it) }
@@ -1758,6 +1772,8 @@ class DungeonSimulation(
 
         var hitStone = false
         var stoneX = 0f; var stoneZ = 0f; var stoneNx = 0f; var stoneNz = 0f
+        var hitWood = false
+        var woodX = 0f; var woodZ = 0f; var woodNx = 0f; var woodNz = 0f
         var hitBrazier = false
         var brX = 0f; var brZ = 0f; var brNx = 0f; var brNz = 0f
         var hitAnvil = false
@@ -1784,6 +1800,36 @@ class DungeonSimulation(
                         stoneZ = pz - dz * 0.08f
                         stoneNx = -dx
                         stoneNz = -dz
+                    }
+                }
+                if (floor.obstacles.isNotEmpty()) {
+                    for (oi in floor.obstacles.indices) {
+                        val o = floor.obstacles[oi]
+                        if (o.overlapsCircle(px, pz, 0.14f)) {
+                            when (o.kind.material) {
+                                ObstacleMaterial.STONE -> if (!hitStone) {
+                                    hitStone = true
+                                    stoneX = px - dx * 0.08f
+                                    stoneZ = pz - dz * 0.08f
+                                    stoneNx = -dx
+                                    stoneNz = -dz
+                                }
+                                ObstacleMaterial.WOOD -> if (!hitWood) {
+                                    hitWood = true
+                                    woodX = px - dx * 0.06f
+                                    woodZ = pz - dz * 0.06f
+                                    woodNx = -dx
+                                    woodNz = -dz
+                                }
+                                ObstacleMaterial.METAL -> if (!hitBrazier) {
+                                    hitBrazier = true
+                                    brX = px
+                                    brZ = pz
+                                    brNx = -dx
+                                    brNz = -dz
+                                }
+                            }
+                        }
                     }
                 }
                 if (!hitAnvil) {
@@ -1823,6 +1869,12 @@ class DungeonSimulation(
             spawnSmokePuff(brX, 0.78f, brZ, brNx, brNz, 3)
             audioQueue.add(AudioEvent.HIT_METAL_ENV)
             shakeIntensity = maxOf(shakeIntensity, 0.055f)
+        }
+        if (hitWood) {
+            spawnSplinters(woodX, height.coerceIn(0.45f, 1.25f), woodZ, 6)
+            spawnDustPuff(woodX, height.coerceIn(0.35f, 1.15f), woodZ, 3, 0.16f, 0.9f, 0.56f, 0.46f, 0.34f, 0.28f, 0.24f)
+            audioQueue.add(AudioEvent.HIT_WOOD_ENV)
+            shakeIntensity = maxOf(shakeIntensity, 0.045f)
         }
         if (hitStone) {
             spawnSparks(stoneX, height.coerceIn(0.45f, 1.35f), stoneZ, stoneNx, stoneNz, 6, 4.8f)
@@ -2478,7 +2530,8 @@ class DungeonSimulation(
             p.z += p.vz * dt
             val anvilHit = floor.anvil?.let { hypot(p.x - it.x, p.z - it.z) <= 0.44f } == true
             val brazierHit = floor.braziers.any { hypot(p.x - it.x, p.z - it.z) <= 0.34f }
-            if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt()) || anvilHit || brazierHit) {
+            val hitObstacle = floor.obstacles.firstOrNull { it.overlapsCircle(p.x, p.z, 0.12f) && it.height >= 0.55f }
+            if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt()) || anvilHit || brazierHit || hitObstacle != null) {
                 val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
                 val nx = -p.vx / len
                 val nz = -p.vz / len
@@ -2491,6 +2544,25 @@ class DungeonSimulation(
                         spawnSparks(p.x, 0.68f, p.z, nx, nz, 6, 4.8f)
                         spawnSmokePuff(p.x, 0.78f, p.z, nx, nz, 3)
                         audioQueue.add(AudioEvent.HIT_METAL_ENV)
+                    }
+                    hitObstacle != null -> {
+                        when (hitObstacle.kind.material) {
+                            ObstacleMaterial.STONE -> {
+                                spawnDustPuff(p.x, 0.74f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
+                                spawnStoneChips(p.x, 0.74f, p.z, nx, nz, 4)
+                                spawnSparks(p.x, 0.74f, p.z, nx, nz, 3, 4.4f)
+                                audioQueue.add(AudioEvent.HIT_STONE)
+                            }
+                            ObstacleMaterial.WOOD -> {
+                                spawnSplinters(p.x, 0.78f, p.z, 5)
+                                spawnDustPuff(p.x, 0.78f, p.z, 2, 0.12f, 0.8f, 0.54f, 0.44f, 0.34f, 0.26f, 0.20f)
+                                audioQueue.add(AudioEvent.HIT_WOOD_ENV)
+                            }
+                            ObstacleMaterial.METAL -> {
+                                spawnSparks(p.x, 0.78f, p.z, nx, nz, 7, 5.0f)
+                                audioQueue.add(AudioEvent.HIT_METAL_ENV)
+                            }
+                        }
                     }
                     !floor.isWalkable(p.x.toInt(), p.z.toInt()) -> {
                         spawnDustPuff(p.x, 0.80f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
@@ -2563,7 +2635,7 @@ class DungeonSimulation(
                         LootKind.IRON -> {
                             runIron += d.amount
                             spawnText(hero.x, 1.45f, hero.z, "+${d.amount} руды", FloatingTextKind.STATUS, 0.92f)
-                            audioQueue.add(AudioEvent.COIN)
+                            audioQueue.add(AudioEvent.PICKUP_IRON)
                         }
                         LootKind.BANDAGE -> {
                             if (hero.flaskCharges < stats.maxFlasks) {
@@ -2574,7 +2646,7 @@ class DungeonSimulation(
                                 hero.hp = (hero.hp + heal).coerceAtMost(stats.maxHp.toFloat())
                                 spawnText(hero.x, 1.45f, hero.z, "+$heal ОЗ", FloatingTextKind.HEAL, 0.95f)
                             }
-                            audioQueue.add(AudioEvent.FLASK)
+                            audioQueue.add(AudioEvent.PICKUP_SUPPLY)
                         }
                         LootKind.GEAR -> Unit
                     }
@@ -2599,15 +2671,20 @@ class DungeonSimulation(
                 p.y += p.vy * dt
                 p.z += p.vz * dt
                 p.vy -= p.gravity * dt
-                val minY = when (p.kind) {
-                    ParticleKind.DUST, ParticleKind.SMOKE, ParticleKind.MIST -> 0.06f
-                    else -> 0.03f
-                }
-                if (p.y < minY) {
-                    p.y = minY
-                    p.vx *= 0.45f
-                    p.vz *= 0.45f
-                    p.vy = if (p.kind == ParticleKind.SPARK || p.kind == ParticleKind.SPLINTER || p.kind == ParticleKind.STONE) -p.vy * 0.28f else 0f
+                if (p.kind == ParticleKind.EMBER) {
+                    p.x += sin(elapsedTime * 4.5f + p.z * 3.1f) * 0.35f * dt
+                    p.z += cos(elapsedTime * 3.9f + p.x * 2.7f) * 0.35f * dt
+                } else {
+                    val minY = when (p.kind) {
+                        ParticleKind.DUST, ParticleKind.SMOKE, ParticleKind.MIST -> 0.06f
+                        else -> 0.03f
+                    }
+                    if (p.y < minY) {
+                        p.y = minY
+                        p.vx *= 0.45f
+                        p.vz *= 0.45f
+                        p.vy = if (p.kind == ParticleKind.SPARK || p.kind == ParticleKind.SPLINTER || p.kind == ParticleKind.STONE) -p.vy * 0.28f else 0f
+                    }
                 }
             }
         }
@@ -2676,10 +2753,97 @@ class DungeonSimulation(
                     ArmorClass.HEAVY -> AudioEvent.STEP_HEAVY
                 }
                 audioQueue.add(stepEv)
+                emitArmorJingles(1.0f)
             }
         }
         hero.lastStepCos = c
         hero.lastStepSin = sin(hero.walkCycle)
+    }
+
+    private fun emitArmorJingles(intensity: Float) {
+        var lightGain = 0f
+        var chainGain = 0f
+        var plateGain = 0f
+        equippedArmor?.armorClass?.let { cls ->
+            when (cls) {
+                ArmorClass.LIGHT -> lightGain += 0.58f
+                ArmorClass.MEDIUM -> chainGain += 0.68f
+                ArmorClass.HEAVY -> plateGain += 0.78f
+            }
+        }
+        equippedHelm?.armorClass?.let { cls ->
+            when (cls) {
+                ArmorClass.LIGHT -> lightGain += 0.20f
+                ArmorClass.MEDIUM -> chainGain += 0.24f
+                ArmorClass.HEAVY -> plateGain += 0.30f
+            }
+        }
+        if (equippedOffhand != null) {
+            lightGain += 0.16f
+            if (equippedOffhand?.id?.contains("kite", ignoreCase = true) == true ||
+                equippedOffhand?.id?.contains("heater", ignoreCase = true) == true ||
+                equippedOffhand?.id?.contains("tower", ignoreCase = true) == true
+            ) {
+                plateGain += 0.22f
+            }
+        }
+        if (lightGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_LIGHT to (lightGain * intensity).coerceIn(0.15f, 1.0f))
+        if (chainGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_CHAIN to (chainGain * intensity).coerceIn(0.15f, 1.0f))
+        if (plateGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_PLATE to (plateGain * intensity).coerceIn(0.15f, 1.0f))
+    }
+
+    private fun updateTorchAmbience(dt: Float) {
+        val braziers = floor.braziers
+        if (braziers.isEmpty()) return
+
+        var nearestDist = Float.MAX_VALUE
+        for (i in braziers.indices) {
+            val b = braziers[i]
+            val d = hypot(b.x - hero.x, b.z - hero.z)
+            if (d < nearestDist) nearestDist = d
+        }
+
+        if (nearestDist < 9.5f) {
+            torchCrackleTimer -= dt
+            if (torchCrackleTimer <= 0f) {
+                torchCrackleTimer = 0.55f + rng.nextFloat() * 1.15f
+                val falloff = (1f - nearestDist / 9.5f).coerceIn(0.14f, 1f)
+                val gain = (falloff * kotlin.math.sqrt(falloff)).coerceIn(0.12f, 0.92f)
+                scaledAudioQueueBuffer.add(AudioEvent.TORCH_CRACKLE to gain)
+            }
+        }
+
+        ambientEmberTimer -= dt
+        if (ambientEmberTimer <= 0f && particles.size < 140) {
+            ambientEmberTimer = 0.11f + rng.nextFloat() * 0.09f
+            for (i in braziers.indices) {
+                val b = braziers[i]
+                if (hypot(b.x - hero.x, b.z - hero.z) < 12.5f && rng.nextFloat() < 0.36f) {
+                    val maxLife = 0.9f + rng.nextFloat() * 0.95f
+                    particles.add(
+                        ParticleSim(
+                            x = b.x + (rng.nextFloat() - 0.5f) * 0.24f,
+                            y = 0.72f + rng.nextFloat() * 0.16f,
+                            z = b.z + (rng.nextFloat() - 0.5f) * 0.24f,
+                            vx = (rng.nextFloat() - 0.5f) * 0.32f,
+                            vy = 0.65f + rng.nextFloat() * 0.65f,
+                            vz = (rng.nextFloat() - 0.5f) * 0.32f,
+                            life = maxLife,
+                            maxLife = maxLife,
+                            size = 0.032f + rng.nextFloat() * 0.022f,
+                            r = 1.0f,
+                            g = 0.52f + rng.nextFloat() * 0.34f,
+                            b = 0.14f + rng.nextFloat() * 0.14f,
+                            gravity = -0.18f,
+                            kind = ParticleKind.EMBER,
+                            alpha = 0.92f,
+                            drag = 0.45f,
+                            growRate = -0.35f
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun updateWorldTexts(dt: Float) {
@@ -2730,10 +2894,16 @@ class DungeonSimulation(
     }
 
     private fun canStand(x: Float, z: Float, r: Float): Boolean {
-        return floor.isWalkable((x - r).toInt(), (z - r).toInt()) &&
-            floor.isWalkable((x + r).toInt(), (z - r).toInt()) &&
-            floor.isWalkable((x - r).toInt(), (z + r).toInt()) &&
-            floor.isWalkable((x + r).toInt(), (z + r).toInt())
+        if (!floor.isWalkable((x - r).toInt(), (z - r).toInt()) ||
+            !floor.isWalkable((x + r).toInt(), (z - r).toInt()) ||
+            !floor.isWalkable((x - r).toInt(), (z + r).toInt()) ||
+            !floor.isWalkable((x + r).toInt(), (z + r).toInt())
+        ) return false
+        val obs = floor.obstacles
+        for (i in obs.indices) {
+            if (obs[i].overlapsAabb(x, z, r)) return false
+        }
+        return true
     }
 
     private fun revealFog(cx: Float, cz: Float, radius: Float) {

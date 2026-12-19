@@ -93,12 +93,17 @@ class LitProgram {
 
                 // Subtle warm-cool hemisphere ambient fill + directional moonlight from upper-left
                 float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-                vec3 hemiTint = mix(vec3(0.86, 0.78, 0.72), vec3(0.92, 0.96, 1.06), hemi);
-                vec3 dirL = normalize(vec3(-0.35, 0.85, -0.4));
-                float dirDiff = max(dot(N, dirL), 0.0) * 0.34;
-                vec3 lighting = uAmbient * hemiTint * (0.76 + dirDiff * 1.38);
+                vec3 hemiTint = mix(vec3(0.84, 0.72, 0.64), vec3(0.88, 0.94, 1.08), hemi);
+                vec3 dirL = normalize(vec3(-0.38, 0.86, -0.34));
+                float dirDiff = max(dot(N, dirL), 0.0) * 0.36;
+                // Gentle cool fill opposite the warm torch side to keep dark masonry readable
+                vec3 fillL = normalize(vec3(0.55, 0.42, 0.72));
+                float fillDiff = max(dot(N, fillL), 0.0) * 0.14;
+                vec3 lighting = uAmbient * hemiTint * (0.74 + dirDiff * 1.42) + vec3(0.035, 0.045, 0.068) * fillDiff;
 
                 // Point lights: 0 = hero lantern/torch, 1..4 = nearest dungeon braziers
+                float specExp = mix(13.0, 28.0, clamp((uSpecStrength - 0.18) * 1.8, 0.0, 1.0));
+                vec3 warmBounce = vec3(0.0);
                 for (int i = 0; i < 5; i++) {
                     float rad = uLightRadius[i];
                     if (rad > 0.01) {
@@ -106,33 +111,43 @@ class LitProgram {
                         float dist = length(toL);
                         if (dist < rad) {
                             vec3 L = toL / max(dist, 0.001);
-                            float att = 1.0 - (dist / rad);
-                            att = att * att * (1.25 - 0.25 * (dist / rad));
+                            float normD = dist / rad;
+                            float att = 1.0 - normD;
+                            // Physically inspired smooth falloff: bright near flame, long soft tail
+                            att = att * att * (1.35 - 0.35 * normD) / (1.0 + normD * normD * 0.85);
                             float ndl = max(dot(N, L), 0.0);
                             // Soft wrap lighting for rich isometric readability
-                            float wrap = (ndl + 0.28) / 1.28;
-                            lighting += uLightColor[i] * wrap * att;
+                            float wrap = (ndl + 0.24) / 1.24;
+                            vec3 lCol = uLightColor[i];
+                            lighting += lCol * wrap * att;
+                            // Subtle warm stone floor bounce on downward/side-facing surfaces near torches
+                            float bounceMask = clamp(1.0 - N.y * 0.65, 0.25, 1.0) * clamp(1.2 - vWorldPos.y * 0.45, 0.15, 1.0);
+                            warmBounce += lCol * att * bounceMask * 0.09;
                             if (uSpecStrength > 0.01) {
                                 vec3 H = normalize(L + V);
-                                float spec = pow(max(dot(N, H), 0.0), 18.0);
-                                lighting += uLightColor[i] * spec * uSpecStrength * att;
+                                float spec = pow(max(dot(N, H), 0.0), specExp);
+                                lighting += lCol * spec * uSpecStrength * att * 1.25;
                             }
                         }
                     }
                 }
+                lighting += warmBounce;
 
                 // Subtle height grounding darkening near floor corners
-                float ao = clamp(0.78 + vWorldPos.y * 0.16, 0.78, 1.05);
+                float ao = clamp(0.75 + vWorldPos.y * 0.19, 0.75, 1.06);
                 vec3 color = albedo * lighting * ao;
 
                 // Subtle Fresnel rim highlight (gentle on skin/cloth, crisp on forged steel)
-                float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.1);
-                if (uSpecStrength > 0.12) {
-                    color += vec3(0.46, 0.38, 0.30) * rim * uSpecStrength;
+                float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 3.0);
+                if (uSpecStrength > 0.14) {
+                    color += vec3(0.50, 0.40, 0.31) * rim * uSpecStrength * 0.92;
                 } else {
-                    float rimMask = clamp(0.05 + uSpecStrength * 0.65, 0.05, 0.12);
-                    color += mix(vec3(0.26, 0.22, 0.20), vec3(0.32, 0.34, 0.38), hemi) * rim * rimMask;
+                    float rimMask = clamp(0.05 + uSpecStrength * 0.60, 0.05, 0.11);
+                    color += mix(vec3(0.28, 0.22, 0.18), vec3(0.30, 0.35, 0.42), hemi) * rim * rimMask;
                 }
+
+                // Soft filmic tone mapping (keeps torch cores warm without harsh clipping)
+                color = (color * (1.0 + color * 0.22)) / (color + vec3(0.74)) * 1.24;
 
                 // Restrained hit flash (subtle warm impact glint)
                 color = mix(color, vec3(0.84, 0.76, 0.68), clamp(uHitFlash * 0.52, 0.0, 0.52));

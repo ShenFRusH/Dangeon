@@ -61,7 +61,7 @@ class SoundSynth(context: Context) {
             if (released) return@Thread
             try {
                 // Remove legacy cache directories to keep storage clean.
-                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2")) {
+                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2", "iron_vow_sfx_v3")) {
                     val legacyDir = File(appCacheDir, oldName)
                     if (legacyDir.exists()) legacyDir.deleteRecursively()
                 }
@@ -90,13 +90,13 @@ class SoundSynth(context: Context) {
         }
     }
 
-    fun play(event: AudioEvent, pitchJitter: Float = 0.06f) {
-        if (released || !enabled || volume <= 0.01f) return
+    fun play(event: AudioEvent, pitchJitter: Float = 0.06f, gainScale: Float = 1f) {
+        if (released || !enabled || volume <= 0.01f || gainScale <= 0.01f) return
         val id = soundIds[event] ?: return
         if (id == 0 || loadedIds[id] != true) return
         val jitter = if (pitchJitter > 0f) (Random.nextFloat() * 2f - 1f) * pitchJitter else 0f
         val rate = (1f + jitter).coerceIn(0.65f, 1.45f)
-        val gain = (volume * eventGain(event)).coerceIn(0f, 1f)
+        val gain = (volume * eventGain(event) * gainScale).coerceIn(0f, 1f)
         if (gain <= 0.005f) return
         try {
             soundPool.play(id, gain, gain, eventPriority(event), 0, rate)
@@ -117,35 +117,44 @@ class SoundSynth(context: Context) {
     }
 
     private fun eventGain(event: AudioEvent): Float = when (event) {
-        AudioEvent.STEP_BARE -> 0.40f
-        AudioEvent.STEP_LIGHT -> 0.45f
-        AudioEvent.STEP_MEDIUM -> 0.50f
-        AudioEvent.STEP_HEAVY -> 0.56f
-        AudioEvent.STAMINA_EMPTY -> 0.42f
-        AudioEvent.DASH -> 0.52f
-        AudioEvent.SWING_SWORD, AudioEvent.SWING_THRUST, AudioEvent.SWING_SABER -> 0.60f
-        AudioEvent.SLASH -> 0.60f
-        AudioEvent.SWING_AXE, AudioEvent.SWING_MACE, AudioEvent.SWING_HALBERD -> 0.72f
-        AudioEvent.FLASK, AudioEvent.FLASK_OPEN, AudioEvent.FLASK_GULP -> 0.72f
-        AudioEvent.FLASK_EXHALE -> 0.58f
-        AudioEvent.COIN -> 0.62f
-        AudioEvent.LOOT_GEAR -> 0.68f
-        AudioEvent.HIT_ARMOR -> 0.78f
-        AudioEvent.HIT_FLESH, AudioEvent.HIT_SWORD, AudioEvent.HIT_SABER -> 0.86f
-        AudioEvent.HIT_AXE, AudioEvent.HIT_MACE, AudioEvent.HIT_HALBERD -> 0.94f
-        AudioEvent.CRATE_BREAK, AudioEvent.BARREL_BREAK -> 0.90f
+        AudioEvent.STEP_BARE -> 0.44f
+        AudioEvent.STEP_LIGHT -> 0.50f
+        AudioEvent.STEP_MEDIUM -> 0.58f
+        AudioEvent.STEP_HEAVY -> 0.66f
+        AudioEvent.ARMOR_JINGLE_LIGHT -> 0.30f
+        AudioEvent.ARMOR_JINGLE_CHAIN -> 0.40f
+        AudioEvent.ARMOR_JINGLE_PLATE -> 0.48f
+        AudioEvent.TORCH_CRACKLE -> 0.34f
+        AudioEvent.STAMINA_EMPTY -> 0.46f
+        AudioEvent.DASH -> 0.58f
+        AudioEvent.SWING_SWORD, AudioEvent.SWING_THRUST, AudioEvent.SWING_SABER -> 0.64f
+        AudioEvent.SLASH -> 0.64f
+        AudioEvent.SWING_AXE, AudioEvent.SWING_MACE, AudioEvent.SWING_HALBERD -> 0.78f
+        AudioEvent.FLASK, AudioEvent.FLASK_OPEN, AudioEvent.FLASK_GULP -> 0.70f
+        AudioEvent.FLASK_EXHALE -> 0.54f
+        AudioEvent.COIN -> 0.58f
+        AudioEvent.PICKUP_IRON -> 0.64f
+        AudioEvent.PICKUP_SUPPLY -> 0.60f
+        AudioEvent.LOOT_GEAR -> 0.70f
+        AudioEvent.HIT_ARMOR -> 0.84f
+        AudioEvent.HIT_FLESH, AudioEvent.HIT_SWORD, AudioEvent.HIT_SABER -> 0.92f
+        AudioEvent.HIT_AXE, AudioEvent.HIT_MACE, AudioEvent.HIT_HALBERD -> 0.98f
+        AudioEvent.CRATE_BREAK, AudioEvent.BARREL_BREAK -> 0.92f
         AudioEvent.HIT_CRIT, AudioEvent.SHIELD_BASH, AudioEvent.BOSS_SLAM -> 1.0f
-        AudioEvent.PLAYER_HURT, AudioEvent.ENEMY_DIE -> 0.88f
-        AudioEvent.WHIRLWIND, AudioEvent.CROSSBOW, AudioEvent.WAR_CRY -> 0.84f
-        AudioEvent.ANVIL -> 0.80f
-        AudioEvent.HIT_METAL_ENV -> 0.78f
-        AudioEvent.HIT_STONE -> 0.76f
-        AudioEvent.STAIRS -> 0.76f
-        AudioEvent.LEVEL_UP -> 0.78f
+        AudioEvent.PLAYER_HURT, AudioEvent.ENEMY_DIE -> 0.92f
+        AudioEvent.WHIRLWIND, AudioEvent.CROSSBOW, AudioEvent.WAR_CRY -> 0.88f
+        AudioEvent.ANVIL -> 0.82f
+        AudioEvent.HIT_METAL_ENV -> 0.80f
+        AudioEvent.HIT_STONE -> 0.80f
+        AudioEvent.HIT_WOOD_ENV -> 0.78f
+        AudioEvent.STAIRS -> 0.80f
+        AudioEvent.LEVEL_UP -> 0.82f
     }
 
     private fun eventPriority(event: AudioEvent): Int = when (event) {
-        AudioEvent.STEP_BARE, AudioEvent.STEP_LIGHT, AudioEvent.STEP_MEDIUM, AudioEvent.STEP_HEAVY -> 0
+        AudioEvent.STEP_BARE, AudioEvent.STEP_LIGHT, AudioEvent.STEP_MEDIUM, AudioEvent.STEP_HEAVY,
+        AudioEvent.ARMOR_JINGLE_LIGHT, AudioEvent.ARMOR_JINGLE_CHAIN, AudioEvent.ARMOR_JINGLE_PLATE,
+        AudioEvent.TORCH_CRACKLE -> 0
         AudioEvent.HIT_CRIT, AudioEvent.PLAYER_HURT, AudioEvent.BOSS_SLAM, AudioEvent.SHIELD_BASH -> 2
         else -> 1
     }
@@ -153,39 +162,46 @@ class SoundSynth(context: Context) {
     private fun synthesize(event: AudioEvent): ShortArray {
         val rng = Random(event.ordinal * 7919 + 421)
         val buf = when (event) {
-            // --- Footsteps on stone ---
+            // --- Heavy muffled footsteps on damp dungeon flagstone ---
             AudioEvent.STEP_BARE -> synthStepBare(rng)
             AudioEvent.STEP_LIGHT -> synthStepLight(rng)
             AudioEvent.STEP_MEDIUM -> synthStepMedium(rng)
             AudioEvent.STEP_HEAVY -> synthStepHeavy(rng)
+            AudioEvent.ARMOR_JINGLE_LIGHT -> synthArmorJingleLight(rng)
+            AudioEvent.ARMOR_JINGLE_CHAIN -> synthArmorJingleChain(rng)
+            AudioEvent.ARMOR_JINGLE_PLATE -> synthArmorJinglePlate(rng)
 
             // --- Weapon swings ---
-            AudioEvent.SLASH -> synthSwingSword(rng, 0.19f, 1.0)
-            AudioEvent.SWING_SWORD -> synthSwingSword(rng, 0.18f, 1.08)
+            AudioEvent.SLASH -> synthSwingSword(rng, 0.20f, 0.96)
+            AudioEvent.SWING_SWORD -> synthSwingSword(rng, 0.19f, 1.02)
             AudioEvent.SWING_THRUST -> synthSwingThrust(rng)
             AudioEvent.SWING_SABER -> synthSwingSaber(rng)
-            AudioEvent.SWING_AXE -> synthSwingHeavy(rng, 0.28f, lowPeak = 490.0, grit = 0.32, subFreq = 105.0)
-            AudioEvent.SWING_MACE -> synthSwingHeavy(rng, 0.27f, lowPeak = 350.0, grit = 0.14, subFreq = 86.0)
+            AudioEvent.SWING_AXE -> synthSwingHeavy(rng, 0.30f, lowPeak = 440.0, grit = 0.30, subFreq = 92.0)
+            AudioEvent.SWING_MACE -> synthSwingHeavy(rng, 0.29f, lowPeak = 310.0, grit = 0.14, subFreq = 76.0)
             AudioEvent.SWING_HALBERD -> synthSwingHalberd(rng)
 
-            // --- Weapon hits & armor ---
+            // --- Deep weighty weapon impacts & armor ---
             AudioEvent.HIT_FLESH -> synthHitFlesh(rng)
-            AudioEvent.HIT_SWORD -> synthHitBlade(rng, sliceFreq = 2450.0, ringFreq = 1860.0, dur = 0.19f, weight = 0.78)
-            AudioEvent.HIT_SABER -> synthHitBlade(rng, sliceFreq = 3250.0, ringFreq = 2380.0, dur = 0.16f, weight = 0.65)
+            AudioEvent.HIT_SWORD -> synthHitBlade(rng, sliceFreq = 1980.0, ringFreq = 1320.0, dur = 0.22f, weight = 0.98)
+            AudioEvent.HIT_SABER -> synthHitBlade(rng, sliceFreq = 2550.0, ringFreq = 1680.0, dur = 0.19f, weight = 0.84)
             AudioEvent.HIT_AXE -> synthHitAxe(rng)
             AudioEvent.HIT_MACE -> synthHitMace(rng)
             AudioEvent.HIT_HALBERD -> synthHitHalberd(rng)
             AudioEvent.HIT_ARMOR -> synthHitArmor(rng)
             AudioEvent.HIT_CRIT -> synthHitCrit(rng)
 
-            // --- Destructible props ---
+            // --- Destructible props & environment ---
             AudioEvent.CRATE_BREAK -> synthCrateBreak(rng)
             AudioEvent.BARREL_BREAK -> synthBarrelBreak(rng)
+            AudioEvent.HIT_STONE -> synthHitStone(rng)
+            AudioEvent.HIT_METAL_ENV -> synthHitMetalEnv(rng)
+            AudioEvent.HIT_WOOD_ENV -> synthHitWoodEnv(rng)
+            AudioEvent.TORCH_CRACKLE -> synthTorchCrackle(rng)
 
             // --- Healing flask & exhaustion ---
-            AudioEvent.FLASK -> synthFlaskGulp(rng, 1.0)
+            AudioEvent.FLASK -> synthFlaskGulp(rng, 0.92)
             AudioEvent.FLASK_OPEN -> synthFlaskOpen(rng)
-            AudioEvent.FLASK_GULP -> synthFlaskGulp(rng, 1.04)
+            AudioEvent.FLASK_GULP -> synthFlaskGulp(rng, 0.94)
             AudioEvent.FLASK_EXHALE -> synthFlaskExhale(rng)
             AudioEvent.STAMINA_EMPTY -> synthStaminaEmpty(rng)
 
@@ -199,93 +215,146 @@ class SoundSynth(context: Context) {
             AudioEvent.ENEMY_DIE -> synthEnemyDie(rng)
             AudioEvent.BOSS_SLAM -> synthBossSlam(rng)
 
-            // --- Pickups & world interactions ---
+            // --- Grim grounded pickups & world interactions ---
             AudioEvent.COIN -> synthCoin(rng)
+            AudioEvent.PICKUP_IRON -> synthPickupIron(rng)
+            AudioEvent.PICKUP_SUPPLY -> synthPickupSupply(rng)
             AudioEvent.LOOT_GEAR -> synthLootGear(rng)
             AudioEvent.LEVEL_UP -> synthLevelUp(rng)
             AudioEvent.ANVIL -> synthAnvil(rng)
-            AudioEvent.HIT_STONE -> synthHitStone(rng)
-            AudioEvent.HIT_METAL_ENV -> synthHitMetalEnv(rng)
             AudioEvent.STAIRS -> synthStairs(rng)
         }
         return finalizePcm(buf)
     }
 
     // =========================================================================
-    // Footsteps
+    // Heavy Muffled Footsteps & Modular Armor Jingles
     // =========================================================================
 
     private fun synthStepBare(rng: Random): DoubleArray {
-        val out = alloc(0.11f)
+        val out = alloc(0.18f)
         val osc = PhaseOsc()
-        val slapBp = Biquad().setBP(sampleRate, 1050.0, 1.4)
-        val gritHp = Biquad().setHP(sampleRate, 2600.0, 0.8)
+        val thudLp = Biquad().setLP(sampleRate, 340.0, 0.85)
+        val slapBp = Biquad().setBP(sampleRate, 620.0, 1.3)
         for (i in out.indices) {
             val t = i * invSr
-            val thump = osc.sin(92.0 * exp(-t * 18.0) + 46.0) * exp(-t * 36.0) * 0.72
+            val sub = osc.sin(74.0 * exp(-t * 20.0) + 36.0) * exp(-t * 26.0) * 0.92
             val n = rng.white()
-            val slap = slapBp.process(n) * exp(-abs(t - 0.012) * 140.0) * 0.52
-            val grit = gritHp.process(n) * exp(-t * 65.0) * 0.14
-            out[i] = thump + slap + grit
+            val body = thudLp.process(n) * exp(-t * 34.0) * 0.56
+            val slap = slapBp.process(n) * exp(-abs(t - 0.015) * 95.0) * 0.28
+            out[i] = sub + body + slap
         }
+        applyStoneRoom(out, mix = 0.16)
         return out
     }
 
     private fun synthStepLight(rng: Random): DoubleArray {
-        val out = alloc(0.13f)
+        val out = alloc(0.21f)
         val osc = PhaseOsc()
-        val soleBp = Biquad().setBP(sampleRate, 680.0, 1.6)
-        val tapBp = Biquad().setBP(sampleRate, 1620.0, 2.1)
-        val leatherBp = Biquad().setBP(sampleRate, 3100.0, 1.2)
+        val subLp = Biquad().setLP(sampleRate, 280.0, 0.9)
+        val soleBp = Biquad().setBP(sampleRate, 460.0, 1.45)
+        val tapBp = Biquad().setBP(sampleRate, 1080.0, 1.8)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val heel = osc.sin(118.0 * exp(-t * 22.0) + 60.0) * exp(-t * 42.0) * 0.65
-            val sole = soleBp.process(n) * exp(-t * 62.0) * 0.82
-            val toeTap = tapBp.process(n) * exp(-abs(t - 0.028) * 125.0) * 0.44
-            val creak = leatherBp.process(n) * exp(-t * 48.0) * 0.18
-            out[i] = heel + sole + toeTap + creak
+            val heel = osc.sin(88.0 * exp(-t * 18.0) + 40.0) * exp(-t * 24.0) * 1.05
+            val weight = subLp.process(n) * exp(-t * 30.0) * 0.65
+            val sole = soleBp.process(n) * exp(-t * 38.0) * 0.62
+            val toe = tapBp.process(n) * exp(-abs(t - 0.036) * 85.0) * 0.24
+            out[i] = heel + weight + sole + toe
         }
+        applyStoneRoom(out, mix = 0.18)
         return out
     }
 
     private fun synthStepMedium(rng: Random): DoubleArray {
-        val out = alloc(0.17f)
+        val out = alloc(0.24f)
         val osc = PhaseOsc()
-        val soleBp = Biquad().setBP(sampleRate, 560.0, 1.5)
-        val scrapeBp = Biquad().setBP(sampleRate, 1850.0, 1.8)
+        val subLp = Biquad().setLP(sampleRate, 250.0, 0.95)
+        val soleBp = Biquad().setBP(sampleRate, 390.0, 1.4)
+        val gritBp = Biquad().setBP(sampleRate, 920.0, 1.7)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val heel = osc.sin(112.0 * exp(-t * 20.0) + 52.0) * exp(-t * 36.0) * 0.78
-            val sole = soleBp.process(n) * exp(-t * 50.0) * 0.78
-            val scrape = scrapeBp.process(n) * exp(-abs(t - 0.022) * 85.0) * 0.30
-            out[i] = heel + sole + scrape
+            val heel = osc.sin(84.0 * exp(-t * 17.0) + 34.0) * exp(-t * 20.0) * 1.18
+            val weight = subLp.process(n) * exp(-t * 25.0) * 0.72
+            val sole = soleBp.process(n) * exp(-t * 32.0) * 0.64
+            val grit = gritBp.process(n) * exp(-abs(t - 0.028) * 70.0) * 0.26
+            out[i] = heel + weight + sole + grit
         }
-        // Subtle damped chainmail ring rattle
-        addMetalClink(out, 0.014f, 0.055f, 2750.0, 4120.0, 0.11, rng)
-        addMetalClink(out, 0.036f, 0.060f, 3380.0, 5180.0, 0.09, rng)
-        addMetalClink(out, 0.058f, 0.050f, 2420.0, 3860.0, 0.06, rng)
+        applyStoneRoom(out, mix = 0.22)
         return out
     }
 
     private fun synthStepHeavy(rng: Random): DoubleArray {
-        val out = alloc(0.22f)
+        val out = alloc(0.29f)
         val osc = PhaseOsc()
-        val stoneBp = Biquad().setBP(sampleRate, 780.0, 1.4)
-        val gritBp = Biquad().setBP(sampleRate, 2400.0, 1.6)
+        val osc2 = PhaseOsc()
+        val subLp = Biquad().setLP(sampleRate, 210.0, 1.0)
+        val stoneBp = Biquad().setBP(sampleRate, 520.0, 1.45)
+        val gritBp = Biquad().setBP(sampleRate, 1340.0, 1.55)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val sub = osc.sin(106.0 * exp(-t * 19.0) + 42.0) * exp(-t * 28.0) * 0.92
-            val clack = stoneBp.process(n) * exp(-t * 56.0) * 0.76
-            val grit = gritBp.process(n) * exp(-abs(t - 0.030) * 65.0) * 0.32
-            out[i] = sub + clack + grit
+            val sub = osc.sin(76.0 * exp(-t * 16.0) + 29.0) * exp(-t * 17.0) * 1.35
+            val cavity = osc2.sin(148.0 * exp(-t * 24.0) + 58.0) * exp(-t * 28.0) * 0.44
+            val weight = subLp.process(n) * exp(-t * 22.0) * 0.80
+            val clack = stoneBp.process(n) * exp(-t * 38.0) * 0.56
+            val grit = gritBp.process(n) * exp(-abs(t - 0.036) * 58.0) * 0.28
+            out[i] = sub + cavity + weight + clack + grit
         }
-        // Sabaton heel iron strike + cuirass/tasset settle
-        addMetalClink(out, 0.002f, 0.085f, 1180.0, 1940.0, 0.28, rng)
-        addMetalClink(out, 0.026f, 0.075f, 2120.0, 3490.0, 0.16, rng)
-        addMetalClink(out, 0.064f, 0.070f, 1520.0, 2680.0, 0.11, rng)
+        // Heavy iron-shod sabaton contact on stone (muted, never tinny)
+        addMetalClink(out, 0.002f, 0.070f, 840.0, 1390.0, 0.22, rng)
+        applyStoneRoom(out, mix = 0.26)
+        return out
+    }
+
+    private fun synthArmorJingleLight(rng: Random): DoubleArray {
+        val out = alloc(0.22f)
+        val leatherBp = Biquad().setBP(sampleRate, 680.0, 2.2)
+        val strapBp = Biquad().setBP(sampleRate, 1480.0, 1.9)
+        for (i in out.indices) {
+            val t = i * invSr
+            val n = rng.white()
+            val env = sin((t / 0.22).coerceIn(0.0, 1.0) * PI).pow(1.4)
+            out[i] = (leatherBp.process(n) * 0.65 + strapBp.process(n) * 0.28) * env
+        }
+        // Quiet brass strap buckle tick
+        addMetalClink(out, 0.042f, 0.048f, 1860.0, 2740.0, 0.14, rng)
+        return out
+    }
+
+    private fun synthArmorJingleChain(rng: Random): DoubleArray {
+        val out = alloc(0.24f)
+        val clothBp = Biquad().setBP(sampleRate, 1250.0, 1.5)
+        for (i in out.indices) {
+            val t = i * invSr
+            val env = exp(-t * 14.0) * (t / 0.015).coerceAtMost(1.0)
+            out[i] = clothBp.process(rng.white()) * env * 0.30
+        }
+        // Dense damped riveted mail ring shuffle
+        addMetalClink(out, 0.008f, 0.062f, 2120.0, 3260.0, 0.24, rng)
+        addMetalClink(out, 0.032f, 0.058f, 2540.0, 3880.0, 0.20, rng)
+        addMetalClink(out, 0.062f, 0.054f, 1890.0, 2940.0, 0.18, rng)
+        addMetalClink(out, 0.095f, 0.050f, 2320.0, 3560.0, 0.13, rng)
+        applyStoneRoom(out, mix = 0.14)
+        return out
+    }
+
+    private fun synthArmorJinglePlate(rng: Random): DoubleArray {
+        val out = alloc(0.28f)
+        val shiftBp = Biquad().setBP(sampleRate, 880.0, 1.6)
+        for (i in out.indices) {
+            val t = i * invSr
+            val env = exp(-t * 12.0) * (t / 0.012).coerceAtMost(1.0)
+            out[i] = shiftBp.process(rng.white()) * env * 0.34
+        }
+        // Heavy articulated tasset/pauldron steel plates knocking together
+        addMetalClink(out, 0.006f, 0.088f, 760.0, 1290.0, 0.36, rng)
+        addMetalClink(out, 0.044f, 0.082f, 1080.0, 1780.0, 0.28, rng)
+        addMetalClink(out, 0.092f, 0.072f, 920.0, 1520.0, 0.20, rng)
+        addMetalClink(out, 0.138f, 0.060f, 1340.0, 2190.0, 0.12, rng)
+        applyStoneRoom(out, mix = 0.20)
         return out
     }
 
@@ -395,18 +464,21 @@ class SoundSynth(context: Context) {
     // =========================================================================
 
     private fun synthHitFlesh(rng: Random): DoubleArray {
-        val out = alloc(0.16f)
+        val out = alloc(0.24f)
         val osc = PhaseOsc()
-        val midBp = Biquad().setBP(sampleRate, 520.0, 1.3)
-        val tearBp = Biquad().setBP(sampleRate, 1900.0, 1.7)
+        val subLp = Biquad().setLP(sampleRate, 260.0, 0.9)
+        val midBp = Biquad().setBP(sampleRate, 410.0, 1.25)
+        val tearBp = Biquad().setBP(sampleRate, 1380.0, 1.6)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val thud = osc.sin(138.0 * exp(-t * 28.0) + 42.0) * exp(-t * 26.0) * 0.95
-            val crunch = midBp.process(n) * exp(-t * 34.0) * 0.72
-            val tear = tearBp.process(n) * exp(-t * 58.0) * 0.36
-            out[i] = thud + crunch + tear
+            val thud = osc.sin(112.0 * exp(-t * 22.0) + 33.0) * exp(-t * 19.0) * 1.28
+            val punch = subLp.process(n) * exp(-t * 24.0) * 0.78
+            val crunch = midBp.process(n) * exp(-t * 28.0) * 0.72
+            val tear = tearBp.process(n) * exp(-t * 48.0) * 0.32
+            out[i] = thud + punch + crunch + tear
         }
+        applyStoneRoom(out, mix = 0.18)
         return out
     }
 
@@ -421,153 +493,200 @@ class SoundSynth(context: Context) {
         val osc = PhaseOsc()
         val ring = PhaseOsc()
         val sliceBp = Biquad()
-        val meatBp = Biquad().setBP(sampleRate, 620.0, 1.2)
+        val meatBp = Biquad().setBP(sampleRate, 440.0, 1.15)
+        val subLp = Biquad().setLP(sampleRate, 220.0, 0.95)
         for (i in out.indices) {
             val t = i * invSr
             val u = i.toDouble() / out.size
             if (i and 7 == 0) {
-                sliceBp.setBP(sampleRate, sliceFreq * (1.0 - 0.38 * u), 2.0)
+                sliceBp.setBP(sampleRate, sliceFreq * (1.0 - 0.44 * u), 1.9)
             }
             val n = rng.white()
-            val thud = osc.sin(142.0 * exp(-t * 30.0) + 46.0) * exp(-t * 26.0) * weight
-            val slice = sliceBp.process(n) * exp(-t * 42.0) * 0.92
-            val meat = meatBp.process(n) * exp(-t * 32.0) * 0.56
-            val glint = ring.sin(ringFreq) * exp(-t * 48.0) * 0.14
-            out[i] = thud + slice + meat + glint
+            val thud = osc.sin(118.0 * exp(-t * 24.0) + 34.0) * exp(-t * 20.0) * weight * 1.15
+            val body = subLp.process(n) * exp(-t * 24.0) * 0.65
+            val slice = sliceBp.process(n) * exp(-t * 36.0) * 0.88
+            val meat = meatBp.process(n) * exp(-t * 28.0) * 0.64
+            val glint = ring.sin(ringFreq) * exp(-t * 44.0) * 0.12
+            out[i] = thud + body + slice + meat + glint
         }
+        applyStoneRoom(out, mix = 0.20)
         return out
     }
 
     private fun synthHitAxe(rng: Random): DoubleArray {
-        val out = alloc(0.24f)
+        val out = alloc(0.30f)
         val sub = PhaseOsc()
-        val crunchBp = Biquad().setBP(sampleRate, 720.0, 1.25)
-        val biteBp = Biquad().setBP(sampleRate, 1780.0, 1.9)
+        val crunchBp = Biquad().setBP(sampleRate, 520.0, 1.15)
+        val biteBp = Biquad().setBP(sampleRate, 1380.0, 1.8)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val thud = sub.sin(126.0 * exp(-t * 24.0) + 36.0) * exp(-t * 19.0) * 1.15
-            val crunch = crunchBp.process(n) * exp(-t * 26.0) * 0.95
-            val bite = biteBp.process(n) * exp(-t * 44.0) * 0.62
+            val thud = sub.sin(102.0 * exp(-t * 18.0) + 29.0) * exp(-t * 14.5) * 1.40
+            val crunch = crunchBp.process(n) * exp(-t * 21.0) * 1.05
+            val bite = biteBp.process(n) * exp(-t * 38.0) * 0.56
             out[i] = thud + crunch + bite
         }
-        addWoodSnap(out, 0.011f, 0.045f, 1280.0, 0.34, rng)
-        addMetalClink(out, 0.002f, 0.09f, 940.0, 1490.0, 0.16, rng)
+        addWoodSnap(out, 0.012f, 0.048f, 960.0, 0.36, rng)
+        addMetalClink(out, 0.002f, 0.10f, 760.0, 1220.0, 0.16, rng)
+        applyStoneRoom(out, mix = 0.22)
         return out
     }
 
     private fun synthHitMace(rng: Random): DoubleArray {
-        val out = alloc(0.25f)
+        val out = alloc(0.32f)
         val sub = PhaseOsc()
         val iron = PhaseOsc()
-        val boneBp = Biquad().setBP(sampleRate, 540.0, 1.35)
-        val crackBp = Biquad().setBP(sampleRate, 1180.0, 2.2)
+        val boneBp = Biquad().setBP(sampleRate, 400.0, 1.25)
+        val crackBp = Biquad().setBP(sampleRate, 920.0, 2.0)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val boom = sub.sin(108.0 * exp(-t * 21.0) + 30.0) * exp(-t * 16.5) * 1.28
-            val knock = iron.sin(370.0 * exp(-t * 30.0) + 210.0) * exp(-t * 38.0) * 0.34
-            val bone = boneBp.process(n) * exp(-t * 24.0) * 0.92
-            val crack = crackBp.process(n) * exp(-t * 48.0) * 0.50
+            val boom = sub.sin(88.0 * exp(-t * 17.0) + 26.0) * exp(-t * 13.0) * 1.48
+            val knock = iron.sin(285.0 * exp(-t * 26.0) + 165.0) * exp(-t * 30.0) * 0.42
+            val bone = boneBp.process(n) * exp(-t * 20.0) * 0.98
+            val crack = crackBp.process(n) * exp(-t * 42.0) * 0.48
             out[i] = boom + knock + bone + crack
         }
-        addWoodSnap(out, 0.016f, 0.040f, 980.0, 0.30, rng)
+        addWoodSnap(out, 0.018f, 0.044f, 780.0, 0.32, rng)
+        applyStoneRoom(out, mix = 0.24)
         return out
     }
 
     private fun synthHitHalberd(rng: Random): DoubleArray {
-        val out = alloc(0.24f)
+        val out = alloc(0.30f)
         val sub = PhaseOsc()
-        val tearBp = Biquad().setBP(sampleRate, 1450.0, 1.7)
-        val midBp = Biquad().setBP(sampleRate, 620.0, 1.2)
+        val tearBp = Biquad().setBP(sampleRate, 1180.0, 1.6)
+        val midBp = Biquad().setBP(sampleRate, 460.0, 1.15)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val thud = sub.sin(118.0 * exp(-t * 24.0) + 38.0) * exp(-t * 20.0) * 1.05
-            val mid = midBp.process(n) * exp(-t * 25.0) * 0.78
-            val tear = tearBp.process(n) * exp(-t * 36.0) * 0.78
+            val thud = sub.sin(98.0 * exp(-t * 19.0) + 30.0) * exp(-t * 15.5) * 1.32
+            val mid = midBp.process(n) * exp(-t * 20.0) * 0.88
+            val tear = tearBp.process(n) * exp(-t * 32.0) * 0.72
             out[i] = thud + mid + tear
         }
-        addMetalClink(out, 0.001f, 0.14f, 1380.0, 2140.0, 0.24, rng)
+        addMetalClink(out, 0.001f, 0.14f, 1080.0, 1740.0, 0.22, rng)
+        applyStoneRoom(out, mix = 0.22)
         return out
     }
 
     private fun synthHitArmor(rng: Random): DoubleArray {
-        val out = alloc(0.26f)
-        val scrapeBp = Biquad().setBP(sampleRate, 3850.0, 2.0)
-        val bodyBp = Biquad().setBP(sampleRate, 1150.0, 1.5)
+        val out = alloc(0.30f)
+        val sub = PhaseOsc()
+        val scrapeBp = Biquad().setBP(sampleRate, 2650.0, 1.9)
+        val bodyBp = Biquad().setBP(sampleRate, 780.0, 1.4)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            out[i] = scrapeBp.process(n) * exp(-t * 62.0) * 0.65 +
-                bodyBp.process(n) * exp(-t * 42.0) * 0.45
+            val thud = sub.sin(106.0 * exp(-t * 24.0) + 38.0) * exp(-t * 22.0) * 0.88
+            out[i] = thud + scrapeBp.process(n) * exp(-t * 54.0) * 0.56 +
+                bodyBp.process(n) * exp(-t * 34.0) * 0.52
         }
-        addMetalPartial(out, 0.0f, 1080.0, 24.0, 0.42)
-        addMetalPartial(out, 0.0f, 1690.0, 19.0, 0.36)
-        addMetalPartial(out, 0.0f, 2410.0, 22.0, 0.28)
-        addMetalPartial(out, 0.0f, 3340.0, 28.0, 0.20)
-        addMetalPartial(out, 0.0f, 4280.0, 34.0, 0.14)
+        addMetalPartial(out, 0.0f, 760.0, 18.0, 0.44)
+        addMetalPartial(out, 0.0f, 1210.0, 15.0, 0.36)
+        addMetalPartial(out, 0.0f, 1820.0, 19.0, 0.26)
+        addMetalPartial(out, 0.0f, 2580.0, 26.0, 0.16)
+        applyStoneRoom(out, mix = 0.20)
         return out
     }
 
     private fun synthHitStone(rng: Random): DoubleArray {
-        val out = alloc(0.24f)
-        val flintBp = Biquad().setBP(sampleRate, 3600.0, 2.4)
-        val gritBp = Biquad().setBP(sampleRate, 1750.0, 1.5)
+        val out = alloc(0.28f)
+        val flintBp = Biquad().setBP(sampleRate, 2850.0, 2.2)
+        val gritBp = Biquad().setBP(sampleRate, 1320.0, 1.45)
         val thudOsc = PhaseOsc()
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val thud = thudOsc.sin(155.0 * exp(-t * 28.0) + 64.0) * exp(-t * 36.0) * 0.56
-            val flint = flintBp.process(n) * exp(-t * 72.0) * 0.92
-            val grit = gritBp.process(n) * exp(-t * 28.0) * 0.48
+            val thud = thudOsc.sin(128.0 * exp(-t * 24.0) + 46.0) * exp(-t * 26.0) * 0.82
+            val flint = flintBp.process(n) * exp(-t * 64.0) * 0.78
+            val grit = gritBp.process(n) * exp(-t * 24.0) * 0.52
             out[i] = thud + flint + grit
         }
-        // High steel-on-stone spark ring + cascading pebble ticks
-        addMetalPartial(out, 0.0f, 2840.0, 34.0, 0.30)
-        addMetalPartial(out, 0.0f, 4120.0, 40.0, 0.22)
-        addWoodSnap(out, 0.018f, 0.025f, 3100.0, 0.30, rng)
-        addWoodSnap(out, 0.068f, 0.022f, 2680.0, 0.20, rng)
-        addWoodSnap(out, 0.125f, 0.020f, 3450.0, 0.12, rng)
+        addMetalPartial(out, 0.0f, 2180.0, 30.0, 0.24)
+        addMetalPartial(out, 0.0f, 3260.0, 38.0, 0.16)
+        addWoodSnap(out, 0.018f, 0.025f, 2400.0, 0.28, rng)
+        addWoodSnap(out, 0.072f, 0.022f, 1980.0, 0.18, rng)
+        addWoodSnap(out, 0.132f, 0.020f, 2620.0, 0.12, rng)
+        applyStoneRoom(out, mix = 0.22)
+        return out
+    }
+
+    private fun synthHitWoodEnv(rng: Random): DoubleArray {
+        val out = alloc(0.24f)
+        val body = PhaseOsc()
+        val thudBp = Biquad().setBP(sampleRate, 560.0, 1.45)
+        for (i in out.indices) {
+            val t = i * invSr
+            val knock = body.sin(168.0 * exp(-t * 24.0) + 64.0) * exp(-t * 22.0) * 0.92
+            val crack = thudBp.process(rng.white()) * exp(-t * 30.0) * 0.68
+            out[i] = knock + crack
+        }
+        addWoodSnap(out, 0.004f, 0.036f, 1480.0, 0.48, rng)
+        addWoodSnap(out, 0.024f, 0.028f, 1940.0, 0.26, rng)
+        applyStoneRoom(out, mix = 0.16)
         return out
     }
 
     private fun synthHitMetalEnv(rng: Random): DoubleArray {
-        val out = alloc(0.36f)
-        val strikeBp = Biquad().setBP(sampleRate, 3100.0, 2.1)
-        val bodyBp = Biquad().setBP(sampleRate, 920.0, 1.6)
+        val out = alloc(0.38f)
+        val strikeBp = Biquad().setBP(sampleRate, 2450.0, 2.0)
+        val bodyBp = Biquad().setBP(sampleRate, 680.0, 1.5)
+        val sub = PhaseOsc()
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            out[i] = strikeBp.process(n) * exp(-t * 58.0) * 0.72 +
-                bodyBp.process(n) * exp(-t * 32.0) * 0.48
+            out[i] = sub.sin(112.0 * exp(-t * 24.0) + 42.0) * exp(-t * 20.0) * 0.65 +
+                strikeBp.process(n) * exp(-t * 52.0) * 0.66 +
+                bodyBp.process(n) * exp(-t * 28.0) * 0.52
         }
-        // Hollow wrought-iron brazier bowl ring
-        addMetalPartial(out, 0.0f, 640.0, 10.5, 0.48)
-        addMetalPartial(out, 0.0f, 1185.0, 12.0, 0.38)
-        addMetalPartial(out, 0.0f, 1920.0, 16.0, 0.28)
-        addMetalPartial(out, 0.0f, 2890.0, 22.0, 0.18)
-        addMetalPartial(out, 0.0f, 3960.0, 28.0, 0.12)
+        addMetalPartial(out, 0.0f, 520.0, 9.5, 0.50)
+        addMetalPartial(out, 0.0f, 965.0, 11.5, 0.38)
+        addMetalPartial(out, 0.0f, 1580.0, 16.0, 0.26)
+        addMetalPartial(out, 0.0f, 2320.0, 22.0, 0.16)
+        applyStoneRoom(out, mix = 0.24)
         return out
     }
 
     private fun synthHitCrit(rng: Random): DoubleArray {
-        val out = alloc(0.30f)
+        val out = alloc(0.36f)
         val sub = PhaseOsc()
-        val crunchBp = Biquad().setBP(sampleRate, 880.0, 1.2)
-        val ripBp = Biquad().setBP(sampleRate, 2750.0, 1.8)
+        val crunchBp = Biquad().setBP(sampleRate, 640.0, 1.15)
+        val ripBp = Biquad().setBP(sampleRate, 2100.0, 1.75)
         for (i in out.indices) {
             val t = i * invSr
             val n = rng.white()
-            val punch = sub.sin(134.0 * exp(-t * 24.0) + 32.0) * exp(-t * 14.5) * 1.25
-            val crunch = crunchBp.process(n) * exp(-t * 22.0) * 0.96
-            val rip = ripBp.process(n) * exp(-t * 36.0) * 0.72
+            val punch = sub.sin(114.0 * exp(-t * 19.0) + 27.0) * exp(-t * 12.0) * 1.52
+            val crunch = crunchBp.process(n) * exp(-t * 18.0) * 1.05
+            val rip = ripBp.process(n) * exp(-t * 32.0) * 0.66
             out[i] = punch + crunch + rip
         }
-        addWoodSnap(out, 0.008f, 0.05f, 1620.0, 0.38, rng)
-        addMetalPartial(out, 0.0f, 1320.0, 18.0, 0.26)
-        addMetalPartial(out, 0.0f, 2080.0, 21.0, 0.22)
-        addMetalPartial(out, 0.0f, 3190.0, 26.0, 0.15)
+        addWoodSnap(out, 0.008f, 0.052f, 1280.0, 0.42, rng)
+        addMetalPartial(out, 0.0f, 980.0, 16.0, 0.24)
+        addMetalPartial(out, 0.0f, 1640.0, 19.0, 0.18)
+        applyStoneRoom(out, mix = 0.26)
+        return out
+    }
+
+    private fun synthTorchCrackle(rng: Random): DoubleArray {
+        val out = alloc(0.42f)
+        val roarLp = Biquad().setLP(sampleRate, 380.0, 0.85)
+        val hissBp = Biquad().setBP(sampleRate, 1750.0, 1.35)
+        for (i in out.indices) {
+            val t = i * invSr
+            val u = i.toDouble() / out.size
+            val env = sin(PI * u).pow(0.8)
+            val n = rng.white()
+            out[i] = (roarLp.process(n) * 0.42 + hissBp.process(n) * 0.14) * env
+        }
+        // Crisp organic resin/ember wood pops
+        val pops = 3 + rng.nextInt(3)
+        repeat(pops) {
+            val at = 0.03f + rng.nextFloat() * 0.34f
+            val freq = 1400.0 + rng.nextDouble() * 2400.0
+            val amp = 0.35 + rng.nextDouble() * 0.55
+            addWoodSnap(out, at, 0.012f + rng.nextFloat() * 0.016f, freq, amp, rng)
+        }
         return out
     }
 
@@ -636,25 +755,22 @@ class SoundSynth(context: Context) {
     // =========================================================================
 
     private fun synthFlaskOpen(rng: Random): DoubleArray {
-        val out = alloc(0.17f)
+        val out = alloc(0.20f)
         val popOsc = PhaseOsc()
         val rubBp = Biquad()
-        val sloshBp = Biquad().setBP(sampleRate, 1150.0, 2.2)
+        val leatherBp = Biquad().setBP(sampleRate, 620.0, 1.8)
         for (i in out.indices) {
             val t = i * invSr
             var s = 0.0
-            // 0..0.055s: dry cork friction pull
-            if (t < 0.060) {
-                val u = t / 0.060
-                if (i and 7 == 0) rubBp.setBP(sampleRate, 1150.0 + 620.0 * u, 3.8)
-                s += rubBp.process(rng.white()) * sin(PI * u) * 0.42
+            if (t < 0.075) {
+                val u = t / 0.075
+                if (i and 7 == 0) rubBp.setBP(sampleRate, 760.0 + 380.0 * u, 3.2)
+                s += (rubBp.process(rng.white()) * 0.44 + leatherBp.process(rng.white()) * 0.24) * sin(PI * u)
             }
-            // 0.052s: crisp hollow bottle pop
-            if (t >= 0.048) {
-                val pt = t - 0.048
-                val freq = 295.0 + 320.0 * (1.0 - exp(-pt * 95.0))
-                s += popOsc.sin(freq) * exp(-pt * 46.0) * 0.96
-                s += sloshBp.process(rng.white()) * exp(-pt * 52.0) * 0.36
+            if (t >= 0.062) {
+                val pt = t - 0.062
+                val freq = 195.0 + 180.0 * (1.0 - exp(-pt * 85.0))
+                s += popOsc.sin(freq) * exp(-pt * 42.0) * 0.85
             }
             out[i] = s
         }
@@ -662,33 +778,35 @@ class SoundSynth(context: Context) {
     }
 
     private fun synthFlaskGulp(rng: Random, pitch: Double): DoubleArray {
-        val out = alloc(0.18f)
+        val out = alloc(0.21f)
         val osc = PhaseOsc()
-        val osc2 = PhaseOsc()
-        val wetBp = Biquad().setBP(sampleRate, 1650.0 * pitch, 2.4)
+        val wetBp = Biquad().setBP(sampleRate, 780.0 * pitch, 2.2)
+        val lowBp = Biquad().setLP(sampleRate, 420.0, 1.2)
         for (i in out.indices) {
             val t = i * invSr
-            val u = t / 0.18
-            val env = sin(PI * u.pow(0.75)).pow(1.6)
-            // Rising-then-settling throat bubble resonance
-            val f = (175.0 + 280.0 * sin(PI * u.pow(0.68))) * pitch
-            val tone = osc.sin(f) * 0.85 + osc2.sin(f * 1.92) * 0.22
-            val wet = wetBp.process(rng.white()) * exp(-abs(u - 0.48) * 10.0) * 0.26
+            val u = t / 0.21
+            val env = sin(PI * u.pow(0.72)).pow(1.4)
+            // Grounded low throat swallow resonance (no cartoonish rising bubble)
+            val f = (128.0 + 58.0 * sin(PI * u.pow(0.60))) * pitch
+            val tone = osc.sin(f) * 0.72
+            val n = rng.white()
+            val wet = wetBp.process(n) * exp(-abs(u - 0.44) * 9.0) * 0.34 +
+                lowBp.process(n) * 0.28
             out[i] = (tone + wet) * env
         }
         return out
     }
 
     private fun synthFlaskExhale(rng: Random): DoubleArray {
-        val out = alloc(0.32f)
+        val out = alloc(0.36f)
         val breathBp = Biquad()
-        val throatBp = Biquad().setBP(sampleRate, 390.0, 2.5)
+        val throatBp = Biquad().setBP(sampleRate, 310.0, 2.2)
         for (i in out.indices) {
             val u = i.toDouble() / out.size
-            val env = sin(PI * u.pow(0.65)).pow(1.35) * (1.0 - 0.25 * u)
-            if (i and 7 == 0) breathBp.setBP(sampleRate, 960.0 - 380.0 * u, 1.45)
+            val env = sin(PI * u.pow(0.65)).pow(1.3) * (1.0 - 0.25 * u)
+            if (i and 7 == 0) breathBp.setBP(sampleRate, 740.0 - 300.0 * u, 1.4)
             val n = rng.white()
-            out[i] = (breathBp.process(n) * 0.88 + throatBp.process(n) * 0.34) * env
+            out[i] = (breathBp.process(n) * 0.85 + throatBp.process(n) * 0.40) * env
         }
         return out
     }
@@ -840,49 +958,88 @@ class SoundSynth(context: Context) {
     }
 
     // =========================================================================
-    // Pickups & World
+    // Grim, Mature Pickups & World Interactions
     // =========================================================================
 
     private fun synthCoin(rng: Random): DoubleArray {
-        val out = alloc(0.22f)
-        addMetalClink(out, 0.000f, 0.11f, 2480.0, 3920.0, 0.58, rng)
-        addMetalClink(out, 0.052f, 0.14f, 2960.0, 4680.0, 0.52, rng)
+        // Heavy hammered silver/copper coins dropping into a worn leather pouch (NO bright arcade chime!)
+        val out = alloc(0.24f)
+        val pouchLp = Biquad().setLP(sampleRate, 460.0, 1.1)
+        val osc = PhaseOsc()
+        for (i in out.indices) {
+            val t = i * invSr
+            val thud = osc.sin(98.0 * exp(-t * 28.0) + 52.0) * exp(-t * 32.0) * 0.45
+            val rub = pouchLp.process(rng.white()) * exp(-t * 20.0) * 0.48
+            out[i] = thud + rub
+        }
+        addMetalClink(out, 0.008f, 0.068f, 1180.0, 1690.0, 0.42, rng)
+        addMetalClink(out, 0.048f, 0.058f, 1420.0, 2040.0, 0.34, rng)
+        addMetalClink(out, 0.095f, 0.052f, 1080.0, 1540.0, 0.22, rng)
+        return out
+    }
+
+    private fun synthPickupIron(rng: Random): DoubleArray {
+        // Heavy crude ore lump clacking against iron satchel buckle
+        val out = alloc(0.26f)
+        val sub = PhaseOsc()
+        val gritBp = Biquad().setBP(sampleRate, 920.0, 1.6)
+        for (i in out.indices) {
+            val t = i * invSr
+            val thud = sub.sin(106.0 * exp(-t * 24.0) + 42.0) * exp(-t * 24.0) * 0.72
+            val grit = gritBp.process(rng.white()) * exp(-t * 34.0) * 0.46
+            out[i] = thud + grit
+        }
+        addMetalClink(out, 0.006f, 0.095f, 680.0, 1140.0, 0.40, rng)
+        addMetalClink(out, 0.058f, 0.080f, 840.0, 1420.0, 0.26, rng)
+        return out
+    }
+
+    private fun synthPickupSupply(rng: Random): DoubleArray {
+        // Quiet linen bandage wrap + damped stoneware flask clink (no cartoon gulp!)
+        val out = alloc(0.24f)
+        val clothBp = Biquad().setBP(sampleRate, 780.0, 1.2)
+        val glass = PhaseOsc()
+        for (i in out.indices) {
+            val t = i * invSr
+            val rustle = clothBp.process(rng.white()) * sin((t / 0.24).coerceIn(0.0, 1.0) * PI).pow(1.4) * 0.56
+            val cork = if (t >= 0.05) glass.sin(420.0) * exp(-(t - 0.05) * 42.0) * 0.28 else 0.0
+            out[i] = rustle + cork
+        }
         return out
     }
 
     private fun synthLootGear(rng: Random): DoubleArray {
-        val out = alloc(0.28f)
-        val clothBp = Biquad().setBP(sampleRate, 820.0, 1.3)
+        val out = alloc(0.32f)
+        val sub = PhaseOsc()
+        val clothBp = Biquad().setBP(sampleRate, 620.0, 1.3)
         for (i in out.indices) {
             val t = i * invSr
-            out[i] = clothBp.process(rng.white()) * exp(-t * 22.0) * 0.42
+            val thud = sub.sin(94.0 * exp(-t * 20.0) + 38.0) * exp(-t * 20.0) * 0.62
+            val leather = clothBp.process(rng.white()) * exp(-t * 16.0) * 0.56
+            out[i] = thud + leather
         }
-        addMetalClink(out, 0.015f, 0.14f, 1320.0, 2140.0, 0.44, rng)
-        addMetalClink(out, 0.072f, 0.16f, 1760.0, 2860.0, 0.38, rng)
+        addMetalClink(out, 0.014f, 0.12f, 880.0, 1420.0, 0.40, rng)
+        addMetalClink(out, 0.072f, 0.11f, 1180.0, 1890.0, 0.30, rng)
+        applyStoneRoom(out, mix = 0.16)
         return out
     }
 
     private fun synthLevelUp(rng: Random): DoubleArray {
-        // Low forged war-bell / iron horn triad — solemn, zero-magic.
-        val out = alloc(0.66f)
-        val h1 = PhaseOsc()
-        val h2 = PhaseOsc()
-        val gritBp = Biquad().setBP(sampleRate, 540.0, 1.4)
+        // Solemn deep forged iron cathedral/war-bell toll — grim & weighty, zero magic.
+        val out = alloc(1.05f)
+        val strikeBp = Biquad().setBP(sampleRate, 760.0, 1.5)
         for (i in out.indices) {
             val t = i * invSr
-            val u = i.toDouble() / out.size
-            val env = (u / 0.06).coerceAtMost(1.0) * exp(-u * 2.4)
-            val f = when {
-                u < 0.28 -> 196.0
-                u < 0.56 -> 246.9
-                else -> 293.7
-            }
-            val tone = h1.sin(f) * 0.65 + h2.sin(f * 1.5) * 0.28
-            val grit = gritBp.process(rng.white()) * exp(-t * 14.0) * 0.14
-            out[i] = (tone + grit) * env
+            out[i] = strikeBp.process(rng.white()) * exp(-t * 36.0) * 0.42
         }
-        addMetalPartial(out, 0.0f, 784.0, 10.0, 0.22)
-        addMetalPartial(out, 0.18f, 1175.0, 9.0, 0.22)
+        addMetalPartial(out, 0.0f, 110.0, 2.4, 0.72)
+        addMetalPartial(out, 0.0f, 165.0, 3.0, 0.42)
+        addMetalPartial(out, 0.0f, 220.4, 3.6, 0.36)
+        addMetalPartial(out, 0.0f, 330.8, 5.2, 0.22)
+        addMetalPartial(out, 0.0f, 446.0, 7.5, 0.14)
+        addMetalPartial(out, 0.32f, 146.8, 2.8, 0.36)
+        addMetalPartial(out, 0.32f, 220.0, 3.6, 0.24)
+        applyStoneRoom(out, mix = 0.34)
         return out
     }
 
@@ -989,6 +1146,25 @@ class SoundSynth(context: Context) {
             val env = exp(-t * decayRate)
             if (env < 0.0015) break
             buf[i] += osc.sin(freqHz) * env * amp
+        }
+    }
+
+    private fun applyStoneRoom(buf: DoubleArray, mix: Double) {
+        // Short damped multi-tap early reflections mimicking a cold stone corridor
+        val d1 = (sampleRate * 0.017).toInt()
+        val d2 = (sampleRate * 0.031).toInt()
+        val d3 = (sampleRate * 0.049).toInt()
+        val lp = Biquad().setLP(sampleRate, 1650.0, 0.7)
+        val wet = DoubleArray(buf.size)
+        for (i in buf.indices) {
+            var s = 0.0
+            if (i >= d1) s += buf[i - d1] * 0.52
+            if (i >= d2) s += buf[i - d2] * 0.34
+            if (i >= d3) s += buf[i - d3] * 0.20
+            wet[i] = lp.process(s)
+        }
+        for (i in buf.indices) {
+            buf[i] += wet[i] * mix
         }
     }
 
@@ -1111,7 +1287,7 @@ class SoundSynth(context: Context) {
     }
 
     private companion object {
-        const val CACHE_DIR_NAME = "iron_vow_sfx_v3"
+        const val CACHE_DIR_NAME = "iron_vow_sfx_v4"
         const val TWO_PI = 2.0 * PI
     }
 }

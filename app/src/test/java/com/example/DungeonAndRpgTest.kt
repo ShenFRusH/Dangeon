@@ -513,7 +513,7 @@ class DungeonAndRpgTest {
         assertTrue(DungeonGenerator.generate(6, seed = 42L).enemies.any { it.kind.isBoss })
 
         assertEquals(6, com.example.model.ArmorSetId.entries.size)
-        assertEquals(41, AudioEvent.entries.size)
+        assertEquals(48, AudioEvent.entries.size)
     }
 
     @Test
@@ -965,5 +965,155 @@ class DungeonAndRpgTest {
         assertTrue("Regular block must reduce damage (~30%, loss=$blockLoss vs unblocked=$unblockedLoss)", blockLoss < unblockedLoss && blockLoss >= unblockedLoss * 0.55f - 1f)
         assertTrue("Regular block must NOT refund 10 stamina", sim.hero.stamina <= stamRightBeforeBlockHit + 1.5f)
         assertTrue("Expected HIT_ARMOR sound on regular block, got $audio", AudioEvent.HIT_ARMOR in audio)
+    }
+
+    @Test
+    fun dungeonObstaclesNeverBlockSpawnToStairsPath() {
+        for (seed in 1L..8L) {
+            val floor = DungeonGenerator.generate(floorNumber = 1 + (seed % 3).toInt(), seed = seed * 1337L)
+            assertTrue("Expected obstacles (rubble/furniture) on seed $seed", floor.obstacles.isNotEmpty())
+            val w = floor.width
+            val h = floor.height
+            val startTx = floor.spawnX.toInt()
+            val startTz = floor.spawnZ.toInt()
+            val goalTx = floor.stairsX.toInt()
+            val goalTz = floor.stairsZ.toInt()
+
+            // Fine 2x-resolution grid BFS verifying hero (radius 0.25) can squeeze around all rubble/furniture
+            val subW = w * 2
+            val subH = h * 2
+            val visited = BooleanArray(subW * subH)
+            val queue = ArrayDeque<Int>()
+            fun subClear(sx: Int, sz: Int): Boolean {
+                val wx = sx * 0.5f + 0.25f
+                val wz = sz * 0.5f + 0.25f
+                if (!floor.isWalkable(wx.toInt(), wz.toInt())) return false
+                return floor.obstacles.none { it.overlapsAabb(wx, wz, 0.22f) }
+            }
+            val s0 = startTz * 2 * subW + startTx * 2
+            visited[s0] = true
+            queue.addLast(s0)
+            var reached = false
+            while (queue.isNotEmpty()) {
+                val cur = queue.removeFirst()
+                val sx = cur % subW
+                val sz = cur / subW
+                if (sx / 2 == goalTx && sz / 2 == goalTz) {
+                    reached = true
+                    break
+                }
+                val dirs = intArrayOf(1, 0, -1, 0, 0, 1, 0, -1)
+                for (i in 0 until 4) {
+                    val nx = sx + dirs[i * 2]
+                    val nz = sz + dirs[i * 2 + 1]
+                    if (nx !in 0 until subW || nz !in 0 until subH) continue
+                    val idx = nz * subW + nx
+                    if (visited[idx]) continue
+                    if (subClear(nx, nz)) {
+                        visited[idx] = true
+                        queue.addLast(idx)
+                    }
+                }
+            }
+            assertTrue("Path from spawn to stairs must stay traversable around obstacles on seed $seed", reached)
+        }
+    }
+
+    @Test
+    fun obstacleCollisionsArmorJinglesTorchCrackleAndPickups() {
+        val input = com.example.game.InputState()
+        val sim = DungeonSimulation(input)
+        val events = mutableListOf<AudioEvent>()
+        val scaledEvents = mutableListOf<Pair<AudioEvent, Float>>()
+        sim.listener = object : DungeonSimulation.Listener {
+            override fun onAudio(event: AudioEvent) { events.add(event) }
+            override fun onAudioScaled(event: AudioEvent, gainScale: Float) { scaledEvents.add(event to gainScale) }
+            override fun onHaptic(heavy: Boolean) {}
+            override fun onLevelUp(offer: com.example.model.LevelUpOffer) {}
+            override fun onOpenAnvil(state: com.example.model.AnvilState) {}
+            override fun onFloorChanged(snapshot: com.example.model.ActiveRunData) {}
+            override fun onRunEnded(summary: com.example.model.RunSummaryData) {}
+        }
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+
+        // Build a deterministic open 12x12 room with a wooden shelf ahead of hero and a nearby brazier
+        val w = 14
+        val h = 14
+        val tiles = ByteArray(w * h) { idx ->
+            val x = idx % w; val z = idx / w
+            if (x == 0 || z == 0 || x == w - 1 || z == h - 1) com.example.game.TILE_WALL else com.example.game.TILE_FLOOR
+        }
+        val shelf = com.example.game.ObstacleSim(
+            id = 999,
+            kind = com.example.game.ObstacleKind.SHELF,
+            x = 7.0f,
+            z = 8.15f,
+            halfW = 0.7f,
+            halfD = 0.28f,
+            height = 1.5f
+        )
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CASEMATE, w, h,
+                tiles, ByteArray(w * h) { 1 },
+                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
+                7.0f, 7.0f, 11.0f, 11.0f,
+                false, listOf(com.example.game.BrazierLight(8.5f, 7.0f, 0f)),
+                null, mutableListOf(), mutableListOf(), 12345L,
+                obstacles = listOf(shelf)
+            )
+        )
+        sim.hero.x = 7.0f
+        sim.hero.z = 7.0f
+        events.clear()
+        scaledEvents.clear()
+
+        // Projectile aimed at shelf hits wood and emits HIT_WOOD_ENV
+        sim.projectiles.add(
+            com.example.game.ProjectileSim(
+                id = 5001, fromHero = true,
+                x = 7.0f, z = 7.3f,
+                vx = 0f, vz = 9f, damage = 10
+            )
+        )
+        repeat(10) { sim.step(0.02f) }
+        assertTrue("Expected HIT_WOOD_ENV from bolt hitting wooden shelf, got $events", AudioEvent.HIT_WOOD_ENV in events)
+
+        // Hero movement toward shelf should be blocked before crossing shelf front face (z = 8.15 - 0.28 - radius)
+        input.setMove(0f, 1f)
+        repeat(35) { sim.step(0.02f) }
+        input.setMove(0f, 0f)
+        assertTrue("Hero must be stopped by wooden shelf obstacle (z=${sim.hero.z})", sim.hero.z < 7.87f)
+
+        // Torch crackle should emit with scaled gain near brazier over ~2.5s
+        repeat(100) { sim.step(0.025f) }
+        val crackles = scaledEvents.filter { it.first == AudioEvent.TORCH_CRACKLE }
+        assertTrue("Expected TORCH_CRACKLE near brazier", crackles.isNotEmpty())
+        assertTrue("Expected scaled torch crackle gain in (0, 1], got $crackles", crackles.all { it.second in 0.1f..1.0f })
+
+        // Footsteps with equipped armor/shield should emit armor jingles
+        scaledEvents.clear()
+        sim.hero.x = 3.0f
+        sim.hero.z = 5.0f
+        input.setMove(1f, 0f)
+        repeat(60) { sim.step(0.02f) }
+        input.setMove(0f, 0f)
+        assertTrue(
+            "Expected armor jingle on footsteps, got $scaledEvents",
+            scaledEvents.any { (ev, _) ->
+                ev == AudioEvent.ARMOR_JINGLE_LIGHT || ev == AudioEvent.ARMOR_JINGLE_CHAIN || ev == AudioEvent.ARMOR_JINGLE_PLATE
+            }
+        )
+
+        // Mature pickup audio events: IRON -> PICKUP_IRON, BANDAGE -> PICKUP_SUPPLY
+        events.clear()
+        sim.lootDrops.add(com.example.game.LootDropSim(6001, com.example.game.LootKind.IRON, sim.hero.x, sim.hero.z, y = 0.14f, vy = 0f, amount = 2))
+        sim.lootDrops.add(com.example.game.LootDropSim(6002, com.example.game.LootKind.BANDAGE, sim.hero.x, sim.hero.z, y = 0.14f, vy = 0f, amount = 1))
+        sim.step(0.02f)
+        assertTrue("Expected PICKUP_IRON on ore pickup, got $events", AudioEvent.PICKUP_IRON in events)
+        assertTrue("Expected PICKUP_SUPPLY on bandage/flask pickup, got $events", AudioEvent.PICKUP_SUPPLY in events)
     }
 }

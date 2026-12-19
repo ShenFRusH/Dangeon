@@ -66,6 +66,44 @@ class PropSim(
     val rotY: Float = 0f
 )
 
+enum class ObstacleMaterial {
+    STONE,
+    WOOD,
+    METAL
+}
+
+enum class ObstacleKind(val material: ObstacleMaterial) {
+    RUBBLE(ObstacleMaterial.STONE),
+    SHELF(ObstacleMaterial.WOOD),
+    CABINET(ObstacleMaterial.WOOD),
+    WEAPON_RACK(ObstacleMaterial.METAL),
+    TABLE(ObstacleMaterial.WOOD),
+    TOMB(ObstacleMaterial.STONE)
+}
+
+class ObstacleSim(
+    val id: Int,
+    val kind: ObstacleKind,
+    val x: Float,
+    val z: Float,
+    val halfW: Float,
+    val halfD: Float,
+    val height: Float,
+    val rotY: Float = 0f
+) {
+    fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
+        val closestX = cx.coerceIn(x - halfW, x + halfW)
+        val closestZ = cz.coerceIn(z - halfD, z + halfD)
+        val dx = cx - closestX
+        val dz = cz - closestZ
+        return dx * dx + dz * dz < r * r
+    }
+
+    fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
+        return kotlin.math.abs(cx - x) < halfW + r && kotlin.math.abs(cz - z) < halfD + r
+    }
+}
+
 enum class EnemyAiState {
     IDLE,
     CHASE,
@@ -168,7 +206,8 @@ enum class ParticleKind {
     SPLINTER,
     STONE,
     SMOKE,
-    MIST
+    MIST,
+    EMBER
 }
 
 class ParticleSim(
@@ -311,7 +350,8 @@ class DungeonFloor(
     val anvil: AnvilProp?,
     val props: MutableList<PropSim>,
     val enemies: MutableList<EnemySim>,
-    val generationId: Long
+    val generationId: Long,
+    val obstacles: List<ObstacleSim> = emptyList()
 ) {
     fun tileAt(tx: Int, tz: Int): Byte {
         if (tx < 0 || tz < 0 || tx >= width || tz >= height) return TILE_VOID

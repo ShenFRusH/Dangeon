@@ -1148,32 +1148,35 @@ class HeroMeshSet(
         // =====================================================================
 
         private fun buildSwordBlade(): GlMesh {
-            val segs = 8
+            // Hexagonal-diamond blade with ricasso flare, crisp bevels, and tapered armor-piercing tip
+            val segs = 10
             val acc = VertexAcc((segs * 24 + 12) * 8)
-            val zEnd = 0.74f
-            val zTip = 0.99f
+            val zEnd = 0.78f
+            val zTip = 1.04f
             for (i in 0 until segs) {
                 val t0 = i.toFloat() / segs; val t1 = (i + 1).toFloat() / segs
                 val z0 = t0 * zEnd; val z1 = t1 * zEnd
-                val hw0 = lerpF(0.050f, 0.032f, t0); val hw1 = lerpF(0.050f, 0.032f, t1)
-                val ht0 = lerpF(0.018f, 0.012f, t0); val ht1 = lerpF(0.018f, 0.012f, t1)
+                val ric0 = if (t0 < 0.14f) 1.12f - (t0 / 0.14f) * 0.12f else 1.0f
+                val ric1 = if (t1 < 0.14f) 1.12f - (t1 / 0.14f) * 0.12f else 1.0f
+                val hw0 = lerpF(0.056f, 0.032f, t0) * ric0; val hw1 = lerpF(0.056f, 0.032f, t1) * ric1
+                val ht0 = lerpF(0.020f, 0.011f, t0); val ht1 = lerpF(0.020f, 0.011f, t1)
                 fun qf(x0a: Float, y0a: Float, x0b: Float, y0b: Float, x1a: Float, y1a: Float, x1b: Float, y1b: Float, nx: Float, ny: Float, u0: Float, u1: Float) {
-                    acc.vert(x0a, y0a, z0, nx, ny, 0.05f, u0, t0)
-                    acc.vert(x0b, y0b, z0, nx, ny, 0.05f, u1, t0)
-                    acc.vert(x1b, y1b, z1, nx, ny, 0.05f, u1, t1)
-                    acc.vert(x0a, y0a, z0, nx, ny, 0.05f, u0, t0)
-                    acc.vert(x1b, y1b, z1, nx, ny, 0.05f, u1, t1)
-                    acc.vert(x1a, y1a, z1, nx, ny, 0.05f, u0, t1)
+                    acc.vert(x0a, y0a, z0, nx, ny, 0.04f, u0, t0)
+                    acc.vert(x0b, y0b, z0, nx, ny, 0.04f, u1, t0)
+                    acc.vert(x1b, y1b, z1, nx, ny, 0.04f, u1, t1)
+                    acc.vert(x0a, y0a, z0, nx, ny, 0.04f, u0, t0)
+                    acc.vert(x1b, y1b, z1, nx, ny, 0.04f, u1, t1)
+                    acc.vert(x1a, y1a, z1, nx, ny, 0.04f, u0, t1)
                 }
-                qf(0f, ht0, hw0, 0f, 0f, ht1, hw1, 0f, 0.55f, 0.83f, 0.5f, 1.0f)
-                qf(hw0, 0f, 0f, -ht0, hw1, 0f, 0f, -ht1, 0.55f, -0.83f, 1.0f, 0.5f)
-                qf(0f, -ht0, -hw0, 0f, 0f, -ht1, -hw1, 0f, -0.55f, -0.83f, 0.5f, 0.0f)
-                qf(-hw0, 0f, 0f, ht0, -hw1, 0f, 0f, ht1, -0.55f, 0.83f, 0.0f, 0.5f)
+                qf(0f, ht0, hw0, 0f, 0f, ht1, hw1, 0f, 0.50f, 0.86f, 0.5f, 1.0f)
+                qf(hw0, 0f, 0f, -ht0, hw1, 0f, 0f, -ht1, 0.50f, -0.86f, 1.0f, 0.5f)
+                qf(0f, -ht0, -hw0, 0f, 0f, -ht1, -hw1, 0f, -0.50f, -0.86f, 0.5f, 0.0f)
+                qf(-hw0, 0f, 0f, ht0, -hw1, 0f, 0f, ht1, -0.50f, 0.86f, 0.0f, 0.5f)
             }
-            val hw = 0.032f; val ht = 0.012f
+            val hw = 0.032f; val ht = 0.011f
             fun tri(ax: Float, ay: Float, bx: Float, by: Float, nx: Float, ny: Float) {
-                acc.vert(ax, ay, zEnd, nx, ny, 0.52f, 0.5f, 0.75f)
-                acc.vert(bx, by, zEnd, nx, ny, 0.52f, 1f, 0.75f)
+                acc.vert(ax, ay, zEnd, nx, ny, 0.52f, 0.5f, 0.78f)
+                acc.vert(bx, by, zEnd, nx, ny, 0.52f, 1f, 0.78f)
                 acc.vert(0f, 0f, zTip, nx, ny, 0.52f, 0.5f, 1f)
             }
             tri(0f, ht, hw, 0f, 0.45f, 0.72f)
@@ -1184,73 +1187,85 @@ class HeroMeshSet(
         }
 
         private fun buildAxeBlade(): GlMesh {
-            val cols = 12
-            val acc = VertexAcc(cols * 18 * 8)
+            // Swept bearded medieval battle axe blade (+X cutting edge) + flat rear hammer poll (-X)
+            val cols = 14
+            val acc = VertexAcc((cols * 18 + 30) * 8)
             for (i in 0 until cols) {
                 val t0 = i.toFloat() / cols; val t1 = (i + 1).toFloat() / cols
-                val z0 = -0.15f + t0 * 0.46f; val z1 = -0.15f + t1 * 0.46f
-                val reach0 = 0.24f + sin(t0 * PI.toFloat()) * 0.21f
-                val reach1 = 0.24f + sin(t1 * PI.toFloat()) * 0.21f
-                val spineThick = 0.040f; val edgeThick = 0.007f
-                acc.quad(0.02f, spineThick, z0, 0.5f, t0, reach0, edgeThick, z0 - 0.04f, 1f, t0, reach1, edgeThick, z1 - 0.04f, 1f, t1, 0.02f, spineThick, z1, 0.5f, t1, 0f, 1f, 0f)
-                acc.quad(reach0, -edgeThick, z0 - 0.04f, 1f, t0, 0.02f, -spineThick, z0, 0.5f, t0, 0.02f, -spineThick, z1, 0.5f, t1, reach1, -edgeThick, z1 - 0.04f, 1f, t1, 0f, -1f, 0f)
-                acc.quad(reach0, edgeThick, z0 - 0.04f, 0.9f, t0, reach0, -edgeThick, z0 - 0.04f, 1f, t0, reach1, -edgeThick, z1 - 0.04f, 1f, t1, reach1, edgeThick, z1 - 0.04f, 0.9f, t1, 1f, 0f, 0f)
+                val z0 = -0.18f + t0 * 0.50f; val z1 = -0.18f + t1 * 0.50f
+                // Asymmetric beard sweep drooping lower toward the haft
+                val beard0 = (1f - t0) * (1f - t0) * -0.075f
+                val beard1 = (1f - t1) * (1f - t1) * -0.075f
+                val reach0 = 0.25f + sin(t0 * PI.toFloat()) * 0.24f
+                val reach1 = 0.25f + sin(t1 * PI.toFloat()) * 0.24f
+                val spineThick = 0.044f; val edgeThick = 0.006f
+                acc.quad(0.02f, spineThick, z0, 0.5f, t0, reach0, edgeThick, z0 + beard0, 1f, t0, reach1, edgeThick, z1 + beard1, 1f, t1, 0.02f, spineThick, z1, 0.5f, t1, 0f, 1f, 0f)
+                acc.quad(reach0, -edgeThick, z0 + beard0, 1f, t0, 0.02f, -spineThick, z0, 0.5f, t0, 0.02f, -spineThick, z1, 0.5f, t1, reach1, -edgeThick, z1 + beard1, 1f, t1, 0f, -1f, 0f)
+                acc.quad(reach0, edgeThick, z0 + beard0, 0.9f, t0, reach0, -edgeThick, z0 + beard0, 1f, t0, reach1, -edgeThick, z1 + beard1, 1f, t1, reach1, edgeThick, z1 + beard1, 0.9f, t1, 1f, 0f, 0f)
             }
+            // Rear forged hammer poll
+            acc.quad(-0.02f, 0.036f, -0.055f, 0.3f, 0f, -0.135f, 0.030f, -0.048f, 0.1f, 0f, -0.135f, 0.030f, 0.052f, 0.1f, 1f, -0.02f, 0.036f, 0.058f, 0.3f, 1f, 0f, 1f, 0f)
+            acc.quad(-0.135f, -0.030f, -0.048f, 0.1f, 0f, -0.02f, -0.036f, -0.055f, 0.3f, 0f, -0.02f, -0.036f, 0.058f, 0.3f, 1f, -0.135f, -0.030f, 0.052f, 0.1f, 1f, 0f, -1f, 0f)
+            acc.quad(-0.135f, 0.030f, -0.048f, 0f, 0f, -0.135f, -0.030f, -0.048f, 0.2f, 0f, -0.135f, -0.030f, 0.052f, 0.2f, 1f, -0.135f, 0.030f, 0.052f, 0f, 1f, -1f, 0f, 0f)
             return GlMesh(acc.toArray())
         }
 
         private fun buildMaceHead(): GlMesh = buildLoft(
             rawRings = listOf(
-                Ring(-0.15f, rx = 0.060f, rzFront = 0.060f),
-                Ring(-0.08f, rx = 0.106f, rzFront = 0.106f, flangeCount = 6, flangeDepth = 0.44f),
-                Ring(0.02f, rx = 0.120f, rzFront = 0.120f, flangeCount = 6, flangeDepth = 0.50f),
-                Ring(0.11f, rx = 0.096f, rzFront = 0.096f, flangeCount = 6, flangeDepth = 0.36f),
-                Ring(0.18f, rx = 0.042f, rzFront = 0.042f)
+                Ring(-0.17f, rx = 0.054f, rzFront = 0.054f),
+                Ring(-0.10f, rx = 0.118f, rzFront = 0.118f, flangeCount = 7, flangeDepth = 0.48f),
+                Ring(0.01f, rx = 0.136f, rzFront = 0.136f, flangeCount = 7, flangeDepth = 0.56f),
+                Ring(0.11f, rx = 0.104f, rzFront = 0.104f, flangeCount = 7, flangeDepth = 0.42f),
+                Ring(0.18f, rx = 0.048f, rzFront = 0.048f),
+                Ring(0.32f, rx = 0.012f, rzFront = 0.012f) // top armor-piercing finial spike
             ),
-            segments = 36
+            segments = 42
         )
 
         private fun buildSaberBlade(): GlMesh {
-            val segs = 14
-            val len = 0.89f
+            // Sweeping curved cavalry saber with false-edge yelman tip
+            val segs = 16
+            val len = 0.94f
             val acc = VertexAcc(segs * 18 * 8)
             for (i in 0 until segs) {
                 val t0 = i.toFloat() / segs; val t1 = (i + 1).toFloat() / segs
                 val z0 = t0 * len; val z1 = t1 * len
-                val c0 = t0 * t0 * 0.135f; val c1 = t1 * t1 * 0.135f
-                val w0 = 0.040f + sin(t0 * PI.toFloat() * 0.85f) * 0.030f
-                val w1 = (0.040f + sin(t1 * PI.toFloat() * 0.85f) * 0.030f) * (if (i == segs - 1) 0.14f else 1f)
-                val sp = 0.018f
-                acc.quad(c0, sp, z0, 0.5f, t0, c0 + w0, 0.004f, z0, 1f, t0, c1 + w1, 0.004f, z1, 1f, t1, c1, sp, z1, 0.5f, t1, 0f, 1f, 0f)
-                acc.quad(c0 + w0, -0.004f, z0, 1f, t0, c0, -sp, z0, 0.5f, t0, c1, -sp, z1, 0.5f, t1, c1 + w1, -0.004f, z1, 1f, t1, 0f, -1f, 0f)
-                acc.quad(c0, -sp, z0, 0.3f, t0, c0, sp, z0, 0.7f, t0, c1, sp, z1, 0.7f, t1, c1, -sp, z1, 0.3f, t1, -1f, 0f, 0f)
+                val c0 = t0 * t0 * 0.155f; val c1 = t1 * t1 * 0.155f
+                val w0 = 0.042f + sin(t0 * PI.toFloat() * 0.88f) * 0.032f
+                val w1 = (0.042f + sin(t1 * PI.toFloat() * 0.88f) * 0.032f) * (if (i == segs - 1) 0.12f else 1f)
+                val sp = lerpF(0.020f, 0.008f, t0)
+                acc.quad(c0, sp, z0, 0.45f, t0, c0 + w0, 0.004f, z0, 1f, t0, c1 + w1, 0.004f, z1, 1f, t1, c1, sp, z1, 0.45f, t1, 0f, 1f, 0f)
+                acc.quad(c0 + w0, -0.004f, z0, 1f, t0, c0, -sp, z0, 0.45f, t0, c1, -sp, z1, 0.45f, t1, c1 + w1, -0.004f, z1, 1f, t1, 0f, -1f, 0f)
+                acc.quad(c0, -sp, z0, 0.30f, t0, c0, sp, z0, 0.65f, t0, c1, sp, z1, 0.65f, t1, c1, -sp, z1, 0.30f, t1, -1f, 0f, 0f)
             }
             return GlMesh(acc.toArray())
         }
 
         private fun buildHalberdHead(): GlMesh {
-            val cols = 8
-            val acc = VertexAcc((cols * 18 + 24) * 8)
+            // Crescent axe blade (+X), long diamond thrusting spike (+Z), and hooked armor-piercing fluke (-X)
+            val cols = 10
+            val acc = VertexAcc((cols * 18 + 30) * 8)
             fun tri(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, cx: Float, cy: Float, cz: Float, nx: Float, ny: Float, nz: Float) {
                 acc.vert(ax, ay, az, nx, ny, nz, 0.4f, 0f)
                 acc.vert(bx, by, bz, nx, ny, nz, 0.9f, 0f)
                 acc.vert(cx, cy, cz, nx, ny, nz, 0.5f, 1f)
             }
-            tri(0f, 0.024f, 0f, 0.052f, 0f, 0f, 0f, 0f, 0.58f, 0.5f, 0.8f, 0.4f)
-            tri(0.052f, 0f, 0f, 0f, -0.024f, 0f, 0f, 0f, 0.58f, 0.5f, -0.8f, 0.4f)
-            tri(0f, -0.024f, 0f, -0.052f, 0f, 0f, 0f, 0f, 0.58f, -0.5f, -0.8f, 0.4f)
-            tri(-0.052f, 0f, 0f, 0f, 0.024f, 0f, 0f, 0f, 0.58f, -0.5f, 0.8f, 0.4f)
+            tri(0f, 0.026f, 0f, 0.058f, 0f, 0f, 0f, 0f, 0.66f, 0.5f, 0.8f, 0.35f)
+            tri(0.058f, 0f, 0f, 0f, -0.026f, 0f, 0f, 0f, 0.66f, 0.5f, -0.8f, 0.35f)
+            tri(0f, -0.026f, 0f, -0.058f, 0f, 0f, 0f, 0f, 0.66f, -0.5f, -0.8f, 0.35f)
+            tri(-0.058f, 0f, 0f, 0f, 0.026f, 0f, 0f, 0f, 0.66f, -0.5f, 0.8f, 0.35f)
             for (i in 0 until cols) {
                 val t0 = i.toFloat() / cols; val t1 = (i + 1).toFloat() / cols
-                val z0 = -0.22f + t0 * 0.38f; val z1 = -0.22f + t1 * 0.38f
-                val r0 = 0.28f + sin(t0 * PI.toFloat()) * 0.14f
-                val r1 = 0.28f + sin(t1 * PI.toFloat()) * 0.14f
-                acc.quad(0.02f, 0.028f, z0, 0.5f, t0, r0, 0.007f, z0, 1f, t0, r1, 0.007f, z1, 1f, t1, 0.02f, 0.028f, z1, 0.5f, t1, 0f, 1f, 0f)
-                acc.quad(r0, -0.007f, z0, 1f, t0, 0.02f, -0.028f, z0, 0.5f, t0, 0.02f, -0.028f, z1, 0.5f, t1, r1, -0.007f, z1, 1f, t1, 0f, -1f, 0f)
-                acc.quad(r0, 0.007f, z0, 0.9f, t0, r0, -0.007f, z0, 1f, t0, r1, -0.007f, z1, 1f, t1, r1, 0.007f, z1, 0.9f, t1, 1f, 0f, 0f)
+                val z0 = -0.24f + t0 * 0.42f; val z1 = -0.24f + t1 * 0.42f
+                val r0 = 0.28f + sin(t0 * PI.toFloat()) * 0.16f
+                val r1 = 0.28f + sin(t1 * PI.toFloat()) * 0.16f
+                acc.quad(0.02f, 0.030f, z0, 0.48f, t0, r0, 0.006f, z0, 1f, t0, r1, 0.006f, z1, 1f, t1, 0.02f, 0.030f, z1, 0.48f, t1, 0f, 1f, 0f)
+                acc.quad(r0, -0.006f, z0, 1f, t0, 0.02f, -0.030f, z0, 0.48f, t0, 0.02f, -0.030f, z1, 0.48f, t1, r1, -0.006f, z1, 1f, t1, 0f, -1f, 0f)
+                acc.quad(r0, 0.006f, z0, 0.9f, t0, r0, -0.006f, z0, 1f, t0, r1, -0.006f, z1, 1f, t1, r1, 0.006f, z1, 0.9f, t1, 1f, 0f, 0f)
             }
-            tri(-0.02f, 0.022f, -0.08f, -0.02f, 0.022f, 0.08f, -0.30f, 0f, -0.02f, -0.4f, 0.9f, 0f)
-            tri(-0.02f, -0.022f, 0.08f, -0.02f, -0.022f, -0.08f, -0.30f, 0f, -0.02f, -0.4f, -0.9f, 0f)
+            // Hooked rear fluke curving downward slightly
+            tri(-0.02f, 0.024f, -0.09f, -0.02f, 0.024f, 0.09f, -0.34f, 0f, -0.06f, -0.38f, 0.92f, 0f)
+            tri(-0.02f, -0.024f, 0.09f, -0.02f, -0.024f, -0.09f, -0.34f, 0f, -0.06f, -0.38f, -0.92f, 0f)
             return GlMesh(acc.toArray())
         }
     }

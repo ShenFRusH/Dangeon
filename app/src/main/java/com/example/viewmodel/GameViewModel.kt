@@ -361,6 +361,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         soundSynth.play(event)
     }
 
+    override fun onAudioScaled(event: AudioEvent, gainScale: Float) {
+        soundSynth.play(event, gainScale = gainScale)
+    }
+
     override fun onHaptic(heavy: Boolean) {
         triggerHaptic(heavy)
     }

@@ -18,6 +18,8 @@ import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.LootKind
+import com.example.game.ObstacleKind
+import com.example.game.ObstacleSim
 import com.example.game.ParticleKind
 import com.example.game.ParticleSim
 import com.example.game.PropKind
@@ -59,6 +61,8 @@ class IsometricGLRenderer(
     private lateinit var heroMeshes: HeroMeshSet
     private lateinit var heroTextures: HeroTextures
     private lateinit var heroRenderer: HeroRenderer
+    private lateinit var enemyMeshes: EnemyMeshSet
+    private lateinit var enemyRenderer: EnemyRenderer
     private val heroAnimator = HeroAnimator()
 
     private var dungeonMeshes: DungeonMeshSet? = null
@@ -116,6 +120,8 @@ class IsometricGLRenderer(
         heroMeshes = HeroMeshSet.build()
         heroTextures = HeroTextures()
         heroRenderer = HeroRenderer(heroMeshes, heroTextures)
+        enemyMeshes = EnemyMeshSet.build()
+        enemyRenderer = EnemyRenderer(heroMeshes, enemyMeshes, heroTextures)
 
         builtGenerationId = -1L
         dungeonMeshes = null
@@ -212,12 +218,14 @@ class IsometricGLRenderer(
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
             // Setup 5 point lights: 0 = hero warm lantern, 1..4 = nearest flickering braziers
-            val heroFlicker = 1.0f + sin(time * 7.3f) * 0.05f + sin(time * 13.1f) * 0.03f
-            lightPos[0] = hero.x; lightPos[1] = 1.85f; lightPos[2] = hero.z
-            lightCol[0] = biome.torchR * 1.42f * heroFlicker
-            lightCol[1] = biome.torchG * 1.42f * heroFlicker
-            lightCol[2] = biome.torchB * 1.42f * heroFlicker
-            lightRad[0] = 9.2f
+            val heroFlicker = 1.0f + sin(time * 5.7f) * 0.045f + sin(time * 13.3f) * 0.025f + sin(time * 23.1f) * 0.015f
+            val heroSwayX = sin(time * 3.1f) * 0.05f
+            val heroSwayZ = cos(time * 2.7f) * 0.05f
+            lightPos[0] = hero.x + heroSwayX; lightPos[1] = 1.88f + sin(time * 4.3f) * 0.04f; lightPos[2] = hero.z + heroSwayZ
+            lightCol[0] = biome.torchR * 1.46f * heroFlicker
+            lightCol[1] = biome.torchG * 1.40f * (heroFlicker * 0.98f + 0.02f)
+            lightCol[2] = biome.torchB * 1.32f * heroFlicker * heroFlicker
+            lightRad[0] = 9.8f
 
             for (k in 0 until 4) {
                 nearestBrazierIdx[k] = -1
@@ -250,12 +258,20 @@ class IsometricGLRenderer(
                 val bi = nearestBrazierIdx[i]
                 if (bi >= 0) {
                     val b = braziers[bi]
-                    val fl = 0.94f + sin(time * 6.5f + b.phase) * 0.10f + sin(time * 11.7f + b.phase * 2f) * 0.05f
-                    lightPos[idx] = b.x; lightPos[idx + 1] = 1.35f; lightPos[idx + 2] = b.z
-                    lightCol[idx] = 1.35f * fl
-                    lightCol[idx + 1] = 0.68f * fl
-                    lightCol[idx + 2] = 0.24f * fl
-                    lightRad[i + 1] = 6.8f
+                    val t1 = time * 5.7f + b.phase
+                    val t2 = time * 13.3f + b.phase * 1.9f
+                    val t3 = time * 23.1f + b.phase * 3.1f
+                    val fl = (0.93f + sin(t1) * 0.09f + sin(t2) * 0.05f + sin(t3) * 0.03f).coerceIn(0.74f, 1.18f)
+                    val swayX = sin(time * 4.2f + b.phase) * 0.07f
+                    val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.07f
+                    val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
+                    // Color shifts slightly warmer amber on bright flares, deeper ember orange on dips
+                    val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
+                    lightPos[idx] = b.x + swayX; lightPos[idx + 1] = 1.38f + swayY; lightPos[idx + 2] = b.z + swayZ
+                    lightCol[idx] = 1.42f * fl
+                    lightCol[idx + 1] = (0.56f + warmth * 0.18f) * fl
+                    lightCol[idx + 2] = (0.16f + warmth * 0.14f) * fl
+                    lightRad[i + 1] = 7.4f
                 } else {
                     lightRad[i + 1] = 0f
                 }
@@ -308,14 +324,23 @@ class IsometricGLRenderer(
                 drawCylinder(b.x, 0.62f, b.z, 0.52f, 0.20f, textures.iron, 0.42f, 0.38f, 0.36f, 0.35f)
             }
 
+            // Level obstacles (corridor rubble, shelves, cabinets, weapon racks, tables, stone tombs)
+            for (o in floor.obstacles) {
+                if (hypot(o.x - hero.x, o.z - hero.z) > 17.5f) continue
+                drawObstacle(o)
+            }
+
             // Breakable props
             for (p in floor.props) {
                 if (!p.alive) continue
                 if (hypot(p.x - hero.x, p.z - hero.z) > 16f) continue
                 if (p.kind == PropKind.BARREL) {
                     drawCylinder(p.x, 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
+                    drawCylinder(p.x, 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
+                    drawCylinder(p.x, 0.50f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
                 } else {
                     drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.wood, 0.88f, 0.74f, 0.56f, 0.05f)
+                    drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.61f, 0.08f, 0.61f, textures.iron, 0.50f, 0.48f, 0.46f, 0.36f)
                 }
             }
 
@@ -346,7 +371,7 @@ class IsometricGLRenderer(
             // Articulated Enemies & Bosses
             for (e in floor.enemies) {
                 if (hypot(e.x - hero.x, e.z - hero.z) > 16.5f) continue
-                drawEnemy(e)
+                enemyRenderer.draw(lit, vpMatrix, textures, e, time)
             }
 
             // Solid physical debris particles (lit pass, NO glow/hitFlash)
@@ -468,12 +493,25 @@ class IsometricGLRenderer(
             // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-            // Brazier flames (crossed vertical billboards facing isometric camera yaw ~45 deg)
+            // Brazier flames (crossed dual-layer flickering fire facing isometric camera)
             for (b in floor.braziers) {
                 if (hypot(b.x - hero.x, b.z - hero.z) > 16f) continue
-                val fl = 0.85f + sin(time * 9.5f + b.phase) * 0.18f
-                drawVerticalSprite(b.x, 0.66f, b.z, 0.55f * fl, 0.78f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.52f, 0.14f, 0.90f)
-                drawVerticalSprite(b.x, 0.70f, b.z, 0.30f * fl, 0.46f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.86f, 0.44f, 0.95f)
+                val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
+                val swayX = sin(time * 5.2f + b.phase) * 0.03f
+                val swayZ = cos(time * 4.4f + b.phase) * 0.03f
+                drawVerticalSprite(b.x + swayX, 0.68f, b.z + swayZ, 0.62f * fl, 0.86f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.84f)
+                drawVerticalSprite(b.x - swayX * 0.5f, 0.73f, b.z - swayZ * 0.5f, 0.34f * fl, 0.54f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.84f, 0.38f, 0.94f)
+                // Soft warm glow pooling on the iron rim
+                drawGroundSprite(b.x, 0.04f, b.z, 2.3f * (0.9f + fl * 0.1f), 2.3f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.18f * fl)
+            }
+
+            // Rising glowing embers from braziers
+            for (pt in simulation.particles) {
+                if (pt.kind != ParticleKind.EMBER) continue
+                val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+                val alpha = (pt.alpha * frac * (if (frac > 0.85f) (1f - frac) / 0.15f else 1f)).coerceIn(0f, 0.95f)
+                val s = pt.size * (0.55f + frac * 0.75f) * 2.8f
+                drawVerticalSprite(pt.x, pt.y, pt.z, s, s * 1.15f, camBillboardYaw, textures.radialGlow, pt.r, pt.g, pt.b, alpha)
             }
 
             // Loot gear subtle metallic ground ring & vertical sheen
@@ -576,75 +614,127 @@ class IsometricGLRenderer(
         heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
     }
 
-    private fun drawEnemy(e: EnemySim) {
-        val sc = e.kind.scale
-        val stride = sin(e.walkCycle) * 0.24f * sc
-        val flash = e.hitFlash
-        val windupLift = if (e.state == EnemyAiState.WINDUP) e.telegraphProgress * 0.35f else 0f
-        val swing = e.swingAnim * 1.3f
-
-        if (e.kind == EnemyKind.HOUND) {
-            drawPart(e.x, 0f, e.z, e.yaw, 0f, 0.34f, 0f, 0f, 0.34f, 0.28f, 0.68f, 0.30f, 0.22f, 0.18f, 0.1f, flash)
-            drawPart(e.x, 0f, e.z, e.yaw, 0f, 0.44f, 0.34f, 0f, 0.24f, 0.22f, 0.28f, 0.26f, 0.18f, 0.14f, 0.15f, flash)
-            drawPart(e.x, 0f, e.z, e.yaw, -0.12f, 0.14f, 0.20f + stride, 0f, 0.10f, 0.26f, 0.10f, 0.22f, 0.16f, 0.14f, 0.05f, flash)
-            drawPart(e.x, 0f, e.z, e.yaw, 0.12f, 0.14f, -0.20f - stride, 0f, 0.10f, 0.26f, 0.10f, 0.22f, 0.16f, 0.14f, 0.05f, flash)
-            return
+    private fun drawObstacle(o: ObstacleSim) {
+        val cy = cos(o.rotY)
+        val sy = sin(o.rotY)
+        fun partBox(ox: Float, oy: Float, oz: Float, sx: Float, syDim: Float, sz: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float, extraYaw: Float = 0f, pitchDeg: Float = 0f, rollDeg: Float = 0f) {
+            val wx = o.x + ox * cy + oz * sy
+            val wz = o.z - ox * sy + oz * cy
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, wx, oy, wz)
+            val yDeg = (o.rotY + extraYaw) * (180f / PI.toFloat())
+            if (yDeg != 0f) Matrix.rotateM(modelMatrix, 0, yDeg, 0f, 1f, 0f)
+            if (pitchDeg != 0f) Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+            if (rollDeg != 0f) Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, sx, syDim, sz)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(lit.uModel, 1, false, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(lit.uMvp, 1, false, mvpMatrix, 0)
+            GLES20.glUniform3f(lit.uTint, r, g, b)
+            GLES20.glUniform1f(lit.uSpecStrength, spec)
+            GLES20.glUniform1f(lit.uHitFlash, 0f)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+            cube.drawLit(lit)
         }
 
-        val (bodyR, bodyG, bodyB) = when (e.kind) {
-            EnemyKind.LOOTER -> Triple(0.42f, 0.30f, 0.22f)
-            EnemyKind.CROSSBOWMAN -> Triple(0.28f, 0.36f, 0.28f)
-            EnemyKind.ZEALOT -> Triple(0.58f, 0.18f, 0.16f)
-            EnemyKind.SPEARMAN -> Triple(0.36f, 0.40f, 0.46f)
-            EnemyKind.EXECUTIONER -> Triple(0.22f, 0.18f, 0.20f)
-            EnemyKind.BOSS_WARDEN -> Triple(0.38f, 0.34f, 0.32f)
-            EnemyKind.BOSS_INQUISITOR -> Triple(0.52f, 0.12f, 0.12f)
-            EnemyKind.HOUND -> Triple(0.3f, 0.2f, 0.18f)
-        }
-        val (headR, headG, headB) = when {
-            e.kind == EnemyKind.EXECUTIONER || e.kind == EnemyKind.ZEALOT -> Triple(0.18f, 0.12f, 0.12f)
-            e.kind.isBoss -> Triple(0.72f, 0.60f, 0.36f)
-            e.kind == EnemyKind.SPEARMAN -> Triple(0.56f, 0.58f, 0.62f)
-            else -> Triple(0.66f, 0.50f, 0.38f)
-        }
-        val spec = if (e.kind.isBoss || e.kind.isElite || e.kind == EnemyKind.SPEARMAN) 0.55f else 0.15f
+        val w = o.halfW * 2f
+        val d = o.halfD * 2f
+        // For rotated furniture placed along -X wall, local width/depth align to X/Z cleanly
+        val isRotated = kotlin.math.abs(sin(o.rotY)) > 0.5f
+        val lw = if (isRotated) d else w
+        val ld = if (isRotated) w else d
 
-        // Legs
-        drawPart(e.x, 0f, e.z, e.yaw, -0.13f * sc, 0.22f * sc, stride, 0f, 0.16f * sc, 0.42f * sc, 0.17f * sc, 0.20f, 0.17f, 0.16f, 0.1f, flash)
-        drawPart(e.x, 0f, e.z, e.yaw, 0.13f * sc, 0.22f * sc, -stride, 0f, 0.16f * sc, 0.42f * sc, 0.17f * sc, 0.20f, 0.17f, 0.16f, 0.1f, flash)
-        // Torso
-        drawPart(e.x, 0f, e.z, e.yaw, 0f, 0.68f * sc, 0f, 0f, 0.46f * sc, 0.54f * sc, 0.30f * sc, bodyR, bodyG, bodyB, spec, flash)
-        // Head / Hood / Helm
-        drawPart(e.x, 0f, e.z, e.yaw, 0f, 1.12f * sc, 0f, 0f, 0.28f * sc, 0.30f * sc, 0.28f * sc, headR, headG, headB, spec, flash)
-
-        if (e.kind.isBoss || e.kind.isElite) {
-            drawPart(e.x, 0f, e.z, e.yaw, -0.32f * sc, 0.88f * sc, 0f, 0f, 0.24f * sc, 0.24f * sc, 0.28f * sc, 0.64f, 0.52f, 0.30f, 0.65f, flash)
-            drawPart(e.x, 0f, e.z, e.yaw, 0.32f * sc, 0.88f * sc, 0f, 0f, 0.24f * sc, 0.24f * sc, 0.28f * sc, 0.64f, 0.52f, 0.30f, 0.65f, flash)
-            drawPart(e.x, 0f, e.z, e.yaw, 0f, 0.58f * sc, -0.18f * sc, 0f, 0.48f * sc, 0.68f * sc, 0.10f * sc, 0.48f, 0.10f, 0.10f, 0.05f, flash)
+        when (o.kind) {
+            ObstacleKind.RUBBLE -> {
+                // Dark crushed stone base + stacked tilted masonry slabs
+                partBox(0f, 0.11f, 0f, w * 0.96f, 0.22f, d * 0.96f, textures.stoneFloor, 0.46f, 0.43f, 0.40f, 0.04f)
+                partBox(-w * 0.22f, 0.24f, -d * 0.10f, w * 0.46f, 0.30f, d * 0.54f, textures.stoneWall, 0.62f, 0.58f, 0.54f, 0.06f, 0.25f, 8f, -11f)
+                partBox(w * 0.20f, 0.22f, d * 0.12f, w * 0.42f, 0.26f, d * 0.48f, textures.stoneWall, 0.54f, 0.50f, 0.46f, 0.05f, -0.35f, -10f, 12f)
+                partBox(0.02f, 0.38f, -0.02f, w * 0.34f, 0.22f, d * 0.38f, textures.stoneWall, 0.70f, 0.66f, 0.60f, 0.08f, 0.52f, 14f, 9f)
+                partBox(-w * 0.14f, 0.14f, d * 0.30f, w * 0.24f, 0.16f, d * 0.26f, textures.stoneFloor, 0.50f, 0.46f, 0.44f, 0.04f, 0.9f, -6f, 5f)
+            }
+            ObstacleKind.SHELF -> {
+                val h = o.height
+                // Back board & side uprights
+                partBox(0f, h * 0.5f, -ld * 0.42f, lw, h, 0.06f, textures.wood, 0.52f, 0.38f, 0.26f, 0.04f)
+                partBox(-lw * 0.46f, h * 0.5f, 0f, 0.08f, h, ld, textures.wood, 0.64f, 0.46f, 0.32f, 0.05f)
+                partBox(lw * 0.46f, h * 0.5f, 0f, 0.08f, h, ld, textures.wood, 0.64f, 0.46f, 0.32f, 0.05f)
+                // Top cornice & 3 shelves
+                partBox(0f, h - 0.05f, 0.02f, lw + 0.08f, 0.10f, ld + 0.08f, textures.wood, 0.58f, 0.42f, 0.28f, 0.06f)
+                partBox(0f, 0.12f, 0f, lw, 0.08f, ld, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
+                partBox(0f, 0.56f, 0f, lw - 0.06f, 0.06f, ld - 0.04f, textures.wood, 0.62f, 0.45f, 0.30f, 0.05f)
+                partBox(0f, 1.00f, 0f, lw - 0.06f, 0.06f, ld - 0.04f, textures.wood, 0.62f, 0.45f, 0.30f, 0.05f)
+                // Tomes & scrolls stacked neatly on shelves
+                partBox(-lw * 0.28f, 0.72f, 0.02f, 0.14f, 0.26f, 0.20f, textures.white, 0.42f, 0.14f, 0.12f, 0.04f)
+                partBox(-lw * 0.16f, 0.71f, 0.02f, 0.11f, 0.24f, 0.20f, textures.wood, 0.30f, 0.24f, 0.18f, 0.04f)
+                partBox(lw * 0.18f, 0.69f, 0.03f, 0.22f, 0.20f, 0.22f, textures.white, 0.62f, 0.56f, 0.44f, 0.05f)
+                partBox(-lw * 0.24f, 1.15f, 0.02f, 0.16f, 0.24f, 0.20f, textures.white, 0.18f, 0.24f, 0.34f, 0.04f)
+                partBox(-lw * 0.02f, 1.14f, 0.02f, 0.12f, 0.22f, 0.20f, textures.white, 0.48f, 0.18f, 0.14f, 0.04f)
+                partBox(lw * 0.24f, 1.13f, 0.02f, 0.14f, 0.20f, 0.18f, textures.white, 0.58f, 0.50f, 0.36f, 0.04f)
+                partBox(lw * 0.06f, 0.29f, 0.03f, 0.26f, 0.24f, 0.24f, textures.wood, 0.56f, 0.42f, 0.28f, 0.05f)
+            }
+            ObstacleKind.CABINET -> {
+                val h = o.height
+                // Main heavy timber chest/wardrobe
+                partBox(0f, h * 0.5f, 0f, lw, h - 0.10f, ld, textures.wood, 0.56f, 0.40f, 0.28f, 0.06f)
+                // Base plinth & stepped crown
+                partBox(0f, 0.08f, 0.02f, lw + 0.06f, 0.16f, ld + 0.06f, textures.wood, 0.42f, 0.30f, 0.20f, 0.05f)
+                partBox(0f, h - 0.05f, 0.03f, lw + 0.10f, 0.12f, ld + 0.10f, textures.wood, 0.48f, 0.34f, 0.22f, 0.06f)
+                // Iron strap hinges & double-door seam
+                partBox(0f, h * 0.5f, ld * 0.505f, 0.04f, h - 0.24f, 0.03f, textures.iron, 0.24f, 0.22f, 0.20f, 0.25f)
+                partBox(0f, h * 0.72f, ld * 0.505f, lw * 0.96f, 0.06f, 0.03f, textures.iron, 0.44f, 0.42f, 0.40f, 0.45f)
+                partBox(0f, h * 0.32f, ld * 0.505f, lw * 0.96f, 0.06f, 0.03f, textures.iron, 0.44f, 0.42f, 0.40f, 0.45f)
+                // Brass door pulls
+                partBox(-0.10f, h * 0.52f, ld * 0.53f, 0.05f, 0.12f, 0.05f, textures.iron, 0.80f, 0.64f, 0.28f, 0.60f)
+                partBox(0.10f, h * 0.52f, ld * 0.53f, 0.05f, 0.12f, 0.05f, textures.iron, 0.80f, 0.64f, 0.28f, 0.60f)
+            }
+            ObstacleKind.WEAPON_RACK -> {
+                // Sturdy oak frame
+                partBox(-lw * 0.44f, 0.62f, 0f, 0.09f, 1.24f, ld * 0.85f, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
+                partBox(lw * 0.44f, 0.62f, 0f, 0.09f, 1.24f, ld * 0.85f, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
+                partBox(0f, 0.10f, 0f, lw, 0.12f, ld * 0.92f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
+                partBox(0f, 0.82f, 0f, lw, 0.08f, 0.10f, textures.wood, 0.62f, 0.44f, 0.30f, 0.05f)
+                partBox(0f, 1.18f, -0.06f, lw, 0.08f, 0.10f, textures.wood, 0.62f, 0.44f, 0.30f, 0.05f)
+                // Leaning spears & swords (gleaming forged blades!)
+                for (i in -2..2) {
+                    val ox = i * (lw * 0.18f)
+                    if (i % 2 == 0) {
+                        // Spear
+                        partBox(ox, 0.78f, 0.02f, 0.04f, 1.44f, 0.04f, textures.wood, 0.52f, 0.38f, 0.26f, 0.05f, 0f, -6f, 0f)
+                        partBox(ox, 1.54f, -0.06f, 0.09f, 0.24f, 0.03f, heroTextures.bladeSteel, 0.88f, 0.90f, 0.94f, 0.78f, 0f, -6f, 0f)
+                    } else {
+                        // Sword
+                        partBox(ox, 0.54f, 0.05f, 0.06f, 0.78f, 0.025f, heroTextures.bladeSteel, 0.86f, 0.88f, 0.92f, 0.76f, 0f, -8f, 0f)
+                        partBox(ox, 0.92f, 0.0f, 0.22f, 0.04f, 0.04f, textures.iron, 0.66f, 0.60f, 0.48f, 0.55f, 0f, -8f, 0f)
+                        partBox(ox, 1.04f, -0.02f, 0.04f, 0.20f, 0.04f, textures.wood, 0.36f, 0.24f, 0.16f, 0.08f, 0f, -8f, 0f)
+                    }
+                }
+            }
+            ObstacleKind.TABLE -> {
+                // Thick dark oak plank tabletop + 4 sturdy trestle legs + cross-stretcher
+                partBox(0f, 0.62f, 0f, lw, 0.09f, ld, textures.wood, 0.68f, 0.48f, 0.32f, 0.08f)
+                val lx = lw * 0.40f
+                val lz = ld * 0.34f
+                partBox(-lx, 0.30f, -lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
+                partBox(lx, 0.30f, -lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
+                partBox(-lx, 0.30f, lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
+                partBox(lx, 0.30f, lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
+                partBox(0f, 0.22f, 0f, lw * 0.78f, 0.06f, 0.08f, textures.wood, 0.46f, 0.32f, 0.22f, 0.04f)
+                // Tabletop clutter: parchment scroll & iron tankard/candle
+                partBox(-lw * 0.16f, 0.675f, 0.02f, 0.42f, 0.02f, 0.30f, textures.white, 0.78f, 0.70f, 0.54f, 0.02f, 0.18f)
+                partBox(lw * 0.24f, 0.72f, -0.06f, 0.11f, 0.14f, 0.11f, textures.iron, 0.62f, 0.58f, 0.52f, 0.50f)
+                partBox(lw * 0.12f, 0.71f, 0.12f, 0.08f, 0.12f, 0.08f, textures.white, 0.84f, 0.78f, 0.64f, 0.08f)
+            }
+            ObstacleKind.TOMB -> {
+                // Stepped carved stone sarcophagus with overhanging beveled lid & iron cross inlay
+                partBox(0f, 0.08f, 0f, lw + 0.08f, 0.16f, ld + 0.08f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
+                partBox(0f, 0.32f, 0f, lw * 0.92f, 0.36f, ld * 0.90f, textures.stoneWall, 0.64f, 0.62f, 0.58f, 0.07f)
+                partBox(0f, 0.55f, 0f, lw + 0.06f, 0.12f, ld + 0.06f, textures.stoneWall, 0.72f, 0.68f, 0.64f, 0.10f)
+                // Raised cross relief on lid
+                partBox(0f, 0.62f, 0f, lw * 0.66f, 0.04f, 0.09f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
+                partBox(-lw * 0.14f, 0.62f, 0f, 0.09f, 0.04f, ld * 0.58f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
+            }
         }
-
-        // Weapon silhouette (overhead chop lifts vertically; cone sweep coils sideways)
-        val wLen = when (e.kind) {
-            EnemyKind.SPEARMAN -> 1.55f * sc
-            EnemyKind.CROSSBOWMAN -> 0.55f * sc
-            EnemyKind.EXECUTIONER, EnemyKind.BOSS_INQUISITOR -> 1.35f * sc
-            EnemyKind.BOSS_WARDEN -> 1.15f * sc
-            else -> 0.78f * sc
-        }
-        val isOverhead = e.telegraphActive && e.telegraphIsOverhead
-        val wYaw = if (isOverhead) e.yaw else (e.yaw - windupLift * 2.2f + swing)
-        val wOy = if (isOverhead) (0.98f + e.telegraphProgress * 0.42f) * sc else (0.72f + windupLift) * sc
-        val wOz = if (isOverhead) (0.28f - e.telegraphProgress * 0.22f) * sc else 0.42f * sc
-        val wSy = if (isOverhead) wLen * 0.85f else 0.12f * sc
-        val wSz = if (isOverhead) 0.12f * sc else wLen
-        drawPart(
-            e.x, 0f, e.z, wYaw,
-            0.34f * sc, wOy, wOz, 0f,
-            (if (e.kind == EnemyKind.CROSSBOWMAN) 0.46f else 0.10f) * sc,
-            wSy,
-            wSz,
-            0.76f, 0.78f, 0.80f, 0.7f, flash
-        )
     }
 
     private fun drawPart(

@@ -157,17 +157,24 @@ class HeroTextures {
         val rng = Random(101)
         c.drawColor(Color.rgb(218, 221, 226))
 
-        // Hammer dimples & forged tonal mottling
+        // Hammer dimples, oil darkening & forged tonal mottling
         drawMottling(
-            c, size, 95, 22f, 68f,
-            Color.argb(18, 255, 255, 255),
-            Color.argb(24, 108, 110, 116),
+            c, size, 125, 18f, 64f,
+            Color.argb(24, 255, 255, 255),
+            Color.argb(34, 88, 92, 100),
+            rng
+        )
+        // Subtle warm oxidation / forge soot mottling
+        drawMottling(
+            c, size, 42, 34f, 110f,
+            Color.argb(12, 146, 128, 108),
+            Color.argb(22, 54, 48, 44),
             rng
         )
 
         // Batched horizontal brushed steel grain
-        batchRandomLines(c, size, 2400, Color.argb(22, 248, 250, 255), 1.4f, 40f, 180f, -1f, 1f, rng)
-        batchRandomLines(c, size, 2200, Color.argb(24, 146, 150, 156), 1.5f, 40f, 170f, -1f, 1f, rng)
+        batchRandomLines(c, size, 3000, Color.argb(26, 250, 252, 255), 1.3f, 36f, 190f, -1f, 1f, rng)
+        batchRandomLines(c, size, 2800, Color.argb(28, 130, 136, 144), 1.5f, 36f, 180f, -1f, 1f, rng)
 
         // Battle scratches (dark groove + paired crisp glint)
         val scratchDark = FloatArray(140 * 4)
@@ -391,17 +398,18 @@ class HeroTextures {
         c.drawColor(Color.rgb(206, 196, 186))
 
         drawMottling(
-            c, size, 90, 30f, 92f,
-            Color.argb(28, 242, 232, 222),
-            Color.argb(30, 122, 112, 102),
+            c, size, 110, 26f, 94f,
+            Color.argb(34, 240, 228, 214),
+            Color.argb(40, 96, 82, 70),
             rng
         )
-        // Batched pebble grain
-        batchRandomPoints(c, size, 6500, Color.argb(26, 240, 232, 224), 2.8f, rng = rng)
-        batchRandomPoints(c, size, 6500, Color.argb(28, 110, 100, 90), 2.8f, rng = rng)
+        // Richer oiled leather grain & micro cracks
+        batchRandomPoints(c, size, 8000, Color.argb(30, 244, 232, 218), 2.6f, rng = rng)
+        batchRandomPoints(c, size, 8000, Color.argb(36, 88, 76, 66), 2.8f, rng = rng)
 
-        // Wear creases
-        batchRandomLines(c, size, 120, Color.argb(48, 72, 58, 46), 2.6f, -140f, 140f, -38f, 38f, rng)
+        // Wear creases & oiled edge darkening
+        batchRandomLines(c, size, 165, Color.argb(58, 56, 44, 34), 2.6f, -140f, 140f, -38f, 38f, rng)
+        batchRandomLines(c, size, 90, Color.argb(30, 246, 230, 210), 1.6f, -100f, 100f, -24f, 24f, rng)
 
         // Saddle stitching border bands
         val stitchPts = ArrayList<Float>()
@@ -529,30 +537,45 @@ class HeroTextures {
         val c = Canvas(bmp)
         val rng = Random(808)
         val p = Paint()
+        // Forged blade bevels with deep central fuller (blood groove) & razor-honed outer edge contrast
         p.shader = LinearGradient(
             0f, 0f, size.toFloat(), 0f,
             intArrayOf(
-                Color.rgb(248, 250, 255),
-                Color.rgb(212, 216, 224),
-                Color.rgb(168, 172, 180),
-                Color.rgb(212, 216, 224),
-                Color.rgb(248, 250, 255)
+                Color.rgb(252, 254, 255),
+                Color.rgb(226, 230, 238),
+                Color.rgb(176, 180, 190),
+                Color.rgb(122, 126, 136),
+                Color.rgb(176, 180, 190),
+                Color.rgb(226, 230, 238),
+                Color.rgb(252, 254, 255)
             ),
-            floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f),
+            floatArrayOf(0f, 0.14f, 0.36f, 0.50f, 0.64f, 0.86f, 1f),
             Shader.TileMode.CLAMP
         )
         c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
-        batchRandomLines(c, size, 2600, Color.argb(24, 255, 255, 255), 1.4f, 0f, 0f, 32f, 140f, rng)
-        batchRandomLines(c, size, 2200, Color.argb(24, 152, 156, 164), 1.4f, 0f, 0f, 32f, 140f, rng)
+        // Subtle darker forged ricasso near base of blade (low V)
+        p.shader = LinearGradient(
+            0f, 0f, 0f, size * 0.24f,
+            Color.argb(85, 58, 56, 54), Color.argb(0, 58, 56, 54),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, size.toFloat(), size * 0.24f, p)
+        p.shader = null
+        // Fine folded-steel / whetstone polishing striations
+        batchRandomLines(c, size, 3200, Color.argb(28, 255, 255, 255), 1.3f, 0f, 0f, 28f, 150f, rng)
+        batchRandomLines(c, size, 2600, Color.argb(30, 132, 138, 148), 1.4f, 0f, 0f, 28f, 150f, rng)
+        // Diagonal whetstone hone marks near the cutting edges
+        batchRandomLines(c, size, 450, Color.argb(32, 255, 255, 255), 1.1f, -24f, 24f, 12f, 26f, rng)
 
-        val nicks = FloatArray(50 * 4)
-        for (i in 0 until 50) {
-            val side = if (rng.nextBoolean()) 0f else size.toFloat() - 32f
+        // Subtle battle nicks along the honed edges
+        val nicks = FloatArray(64 * 4)
+        for (i in 0 until 64) {
+            val side = if (rng.nextBoolean()) 0f else size.toFloat() - 34f
             val y = rng.nextFloat() * size
             val k = i * 4
-            nicks[k] = side; nicks[k + 1] = y; nicks[k + 2] = side + 32f; nicks[k + 3] = y + (rng.nextFloat() - 0.5f) * 12f
+            nicks[k] = side; nicks[k + 1] = y; nicks[k + 2] = side + 34f; nicks[k + 3] = y + (rng.nextFloat() - 0.5f) * 14f
         }
-        p.shader = null; p.strokeWidth = 2.6f; p.color = Color.argb(62, 70, 68, 66)
+        p.shader = null; p.strokeWidth = 2.6f; p.color = Color.argb(72, 56, 54, 52)
         c.drawLines(nicks, p)
         return bmp
     }
@@ -567,23 +590,28 @@ class HeroTextures {
         val pw = size.toFloat() / planks
         for (i in 0 until planks) {
             val x0 = i * pw
-            val tone = rng.nextInt(-18, 19)
+            val tone = rng.nextInt(-22, 23)
             p.color = Color.rgb(
-                (204 + tone).coerceIn(150, 236),
-                (190 + tone).coerceIn(140, 224),
-                (176 + tone).coerceIn(126, 210)
+                (198 + tone).coerceIn(136, 236),
+                (182 + tone).coerceIn(124, 222),
+                (164 + tone).coerceIn(108, 206)
             )
             c.drawRect(x0, 0f, x0 + pw, size.toFloat(), p)
+            // Soft bevel highlight on plank left edge
+            p.color = Color.argb(42, 248, 236, 214)
+            c.drawRect(x0 + 4f, 0f, x0 + 10f, size.toFloat(), p)
         }
-        batchRandomLines(c, size, 1200, Color.argb(32, 86, 62, 42), 2.2f, -10f, 10f, 180f, 620f, rng)
-        batchRandomLines(c, size, 900, Color.argb(20, 232, 214, 192), 1.8f, -8f, 8f, 160f, 520f, rng)
-        p.color = Color.argb(135, 50, 34, 22); p.strokeWidth = 4.6f
+        batchRandomLines(c, size, 1500, Color.argb(40, 74, 52, 34), 2.2f, -10f, 10f, 180f, 620f, rng)
+        batchRandomLines(c, size, 1000, Color.argb(24, 236, 218, 194), 1.8f, -8f, 8f, 160f, 520f, rng)
+        p.color = Color.argb(165, 42, 28, 18); p.strokeWidth = 5.4f
         for (i in 0..planks) {
             val x = i * pw
             c.drawLine(x, 0f, x, size.toFloat(), p)
         }
-        // Subtle sword gouges
-        batchRandomLines(c, size, 55, Color.argb(68, 56, 40, 28), 3.0f, -120f, 120f, -120f, 120f, rng)
+        // Subtle sword gouges & darkened weathered bottom edge
+        batchRandomLines(c, size, 72, Color.argb(80, 48, 34, 22), 3.0f, -120f, 120f, -120f, 120f, rng)
+        p.shader = LinearGradient(0f, size * 0.72f, 0f, size.toFloat(), Color.argb(0, 32, 24, 18), Color.argb(72, 32, 24, 18), Shader.TileMode.CLAMP)
+        c.drawRect(0f, size * 0.72f, size.toFloat(), size.toFloat(), p)
         return bmp
     }
 }

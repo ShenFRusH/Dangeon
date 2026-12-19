@@ -256,28 +256,289 @@ object DungeonGenerator {
             }
         }
 
-        // Populate braziers, anvil, breakable props, and enemies
+        // Populate braziers, anvil, breakable props, obstacles, and enemies
         val braziers = mutableListOf<BrazierLight>()
         val props = mutableListOf<PropSim>()
+        val obstacles = mutableListOf<ObstacleSim>()
         val enemies = mutableListOf<EnemySim>()
         var nextPropId = 1
+        var nextObstacleId = 1
         var nextEnemyId = 1
 
-        var anvilProp: AnvilProp? = null
+        val anvilProp: AnvilProp? = anvilRoom?.let { AnvilProp(it.cx, it.cz) }
+
+        fun isTileWalkable(tx: Int, tz: Int): Boolean {
+            if (tx !in 0 until MAP_W || tz !in 0 until MAP_H) return false
+            val t = tiles[tz * MAP_W + tx]
+            return t == TILE_FLOOR || t == TILE_CARPET || t == TILE_STAIRS
+        }
+
+        // Collect room doorway positions so furniture never obstructs passage into any room
+        val doorCoords = mutableListOf<Pair<Float, Float>>()
+        for (r in rooms) {
+            for (x in r.x until r.x + r.w) {
+                if (isTileWalkable(x, r.z - 1)) doorCoords.add((x + 0.5f) to (r.z + 0.5f))
+                if (isTileWalkable(x, r.z + r.h)) doorCoords.add((x + 0.5f) to (r.z + r.h - 0.5f))
+            }
+            for (z in r.z until r.z + r.h) {
+                if (isTileWalkable(r.x - 1, z)) doorCoords.add((r.x + 0.5f) to (z + 0.5f))
+                if (isTileWalkable(r.x + r.w, z)) doorCoords.add((r.x + r.w - 0.5f) to (z + 0.5f))
+            }
+        }
+
+        fun nearDoor(x: Float, z: Float, minDist: Float = 1.65f): Boolean {
+            for ((dx, dz) in doorCoords) {
+                if (abs(x - dx) < minDist && abs(z - dz) < minDist) return true
+            }
+            return false
+        }
+
+        fun overlapsObstacle(x: Float, z: Float, pad: Float): Boolean {
+            for (o in obstacles) {
+                if (o.overlapsAabb(x, z, pad)) return true
+            }
+            return false
+        }
+
+        fun insideRoom(tx: Int, tz: Int, pad: Int = 0): Boolean {
+            for (r in rooms) {
+                if (tx in (r.x - pad) until (r.x + r.w + pad) && tz in (r.z - pad) until (r.z + r.h + pad)) return true
+            }
+            return false
+        }
+
+        fun tryAddObstacle(
+            kind: ObstacleKind,
+            x: Float,
+            z: Float,
+            halfW: Float,
+            halfD: Float,
+            height: Float,
+            rotY: Float = 0f,
+            doorPad: Float = 1.65f
+        ): Boolean {
+            // Check corners & center are walkable and not pillars/stairs
+            val minTx = (x - halfW).toInt()
+            val maxTx = (x + halfW).toInt()
+            val minTz = (z - halfD).toInt()
+            val maxTz = (z + halfD).toInt()
+            for (tz in minTz..maxTz) {
+                for (tx in minTx..maxTx) {
+                    if (tx !in 1 until MAP_W - 1 || tz !in 1 until MAP_H - 1) return false
+                    val t = tiles[tz * MAP_W + tx]
+                    if (t != TILE_FLOOR && t != TILE_CARPET) return false
+                }
+            }
+            if (nearDoor(x, z, doorPad)) return false
+            if (hypot(x - startRoom.cx, z - startRoom.cz) < 1.85f) return false
+            if (hypot(x - (stairsTx + 0.5f), z - (stairsTz + 0.5f)) < 1.95f) return false
+            val pad = maxOf(halfW, halfD) + 0.55f
+            if (obstacles.any { o ->
+                    abs(x - o.x) < (halfW + o.halfW + 0.35f) && abs(z - o.z) < (halfD + o.halfD + 0.35f)
+                }
+            ) return false
+            if (pad > 0f && anvilProp != null && hypot(x - anvilProp.x, z - anvilProp.z) < 1.8f) return false
+            obstacles.add(ObstacleSim(nextObstacleId++, kind, x, z, halfW, halfD, height, rotY))
+            return true
+        }
+
+        fun tryAddWallBackFurniture(r: DungeonRoom, kind: ObstacleKind, alongTop: Boolean, offsetRatio: Float, rotExtra: Float = 0f) {
+            if (alongTop) {
+                val fx = (r.x + 1.4f + offsetRatio * (r.w - 2.8f)).coerceIn(r.x + 1.15f, r.x + r.w - 1.15f)
+                val fz = r.z + 0.42f
+                val hw = when (kind) {
+                    ObstacleKind.SHELF -> 0.72f
+                    ObstacleKind.CABINET -> 0.62f
+                    ObstacleKind.WEAPON_RACK -> 0.66f
+                    else -> 0.65f
+                }
+                val hd = when (kind) {
+                    ObstacleKind.SHELF -> 0.28f
+                    ObstacleKind.CABINET -> 0.30f
+                    ObstacleKind.WEAPON_RACK -> 0.26f
+                    else -> 0.32f
+                }
+                val h = when (kind) {
+                    ObstacleKind.SHELF -> 1.52f
+                    ObstacleKind.CABINET -> 1.62f
+                    ObstacleKind.WEAPON_RACK -> 1.32f
+                    else -> 0.85f
+                }
+                tryAddObstacle(kind, fx, fz, hw, hd, h, rotExtra, doorPad = 1.45f)
+            } else {
+                val fx = r.x + 0.42f
+                val fz = (r.z + 1.4f + offsetRatio * (r.h - 2.8f)).coerceIn(r.z + 1.15f, r.z + r.h - 1.15f)
+                val hw = when (kind) {
+                    ObstacleKind.SHELF -> 0.28f
+                    ObstacleKind.CABINET -> 0.30f
+                    ObstacleKind.WEAPON_RACK -> 0.26f
+                    else -> 0.32f
+                }
+                val hd = when (kind) {
+                    ObstacleKind.SHELF -> 0.72f
+                    ObstacleKind.CABINET -> 0.62f
+                    ObstacleKind.WEAPON_RACK -> 0.66f
+                    else -> 0.65f
+                }
+                val h = when (kind) {
+                    ObstacleKind.SHELF -> 1.52f
+                    ObstacleKind.CABINET -> 1.62f
+                    ObstacleKind.WEAPON_RACK -> 1.32f
+                    else -> 0.85f
+                }
+                tryAddObstacle(kind, fx, fz, hw, hd, h, (Math.PI * 0.5).toFloat() + rotExtra, doorPad = 1.45f)
+            }
+        }
+
+        // Place themed furniture / tombs in rooms (tall furniture ONLY along back -Z/-X walls so camera never clips hero)
+        for ((idx, r) in rooms.withIndex()) {
+            when (r.role) {
+                RoomRole.START -> {
+                    tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, true, 0.5f)
+                }
+                RoomRole.ANVIL -> {
+                    tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, true, 0.25f)
+                    tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.78f)
+                    tryAddWallBackFurniture(r, ObstacleKind.CABINET, false, 0.55f)
+                }
+                RoomRole.TREASURE -> {
+                    tryAddWallBackFurniture(r, ObstacleKind.CABINET, true, 0.28f)
+                    tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.74f)
+                    tryAddWallBackFurniture(r, ObstacleKind.CABINET, false, 0.5f)
+                }
+                RoomRole.BOSS -> {
+                    tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, true, 0.22f)
+                    tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, true, 0.78f)
+                    tryAddObstacle(ObstacleKind.TOMB, r.x + 2.1f, r.z + 1.4f, 0.72f, 0.36f, 0.62f, 0f, doorPad = 1.8f)
+                    tryAddObstacle(ObstacleKind.TOMB, r.x + r.w - 2.1f, r.z + 1.4f, 0.72f, 0.36f, 0.62f, 0f, doorPad = 1.8f)
+                }
+                RoomRole.STAIRS -> {
+                    tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.24f)
+                    tryAddWallBackFurniture(r, ObstacleKind.CABINET, false, 0.45f)
+                    if (r.w >= 8 && r.h >= 7) {
+                        tryAddObstacle(ObstacleKind.TOMB, r.x + 1.7f, r.cz + 1.5f, 0.38f, 0.74f, 0.62f, 0f, doorPad = 1.7f)
+                    }
+                }
+                RoomRole.COMBAT -> {
+                    val archetype = (idx + rng.nextInt(4)) % 4
+                    when (archetype) {
+                        0 -> { // Archive / Study
+                            tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.25f)
+                            tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.76f)
+                            tryAddWallBackFurniture(r, ObstacleKind.SHELF, false, 0.45f)
+                            if (r.w >= 7 && r.h >= 7) {
+                                tryAddObstacle(ObstacleKind.TABLE, r.cx + (if (rng.nextBoolean()) 0.3f else -0.3f), r.cz + 0.2f, 0.78f, 0.42f, 0.66f, 0f, doorPad = 1.9f)
+                            }
+                        }
+                        1 -> { // Armory
+                            tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, true, 0.26f)
+                            tryAddWallBackFurniture(r, ObstacleKind.CABINET, true, 0.74f)
+                            tryAddWallBackFurniture(r, ObstacleKind.WEAPON_RACK, false, 0.52f)
+                            if (r.w >= 8 && r.h >= 8) {
+                                tryAddObstacle(ObstacleKind.TABLE, r.cx, r.cz + 0.4f, 0.72f, 0.38f, 0.66f, 0f, doorPad = 1.9f)
+                            }
+                        }
+                        2 -> { // Crypt / Ossuary
+                            tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.5f)
+                            if (r.w >= 7 && r.h >= 7) {
+                                tryAddObstacle(ObstacleKind.TOMB, r.cx - 1.55f, r.cz - 0.1f, 0.36f, 0.74f, 0.62f, 0f, doorPad = 1.75f)
+                                tryAddObstacle(ObstacleKind.TOMB, r.cx + 1.55f, r.cz - 0.1f, 0.36f, 0.74f, 0.62f, 0f, doorPad = 1.75f)
+                            } else {
+                                tryAddObstacle(ObstacleKind.TOMB, r.cx, r.cz, 0.74f, 0.36f, 0.62f, 0f, doorPad = 1.75f)
+                            }
+                        }
+                        else -> { // Barracks / Storeroom
+                            tryAddWallBackFurniture(r, ObstacleKind.CABINET, true, 0.25f)
+                            tryAddWallBackFurniture(r, ObstacleKind.SHELF, true, 0.78f)
+                            tryAddWallBackFurniture(r, ObstacleKind.CABINET, false, 0.6f)
+                            if (r.w >= 8 && r.h >= 7) {
+                                tryAddObstacle(ObstacleKind.TABLE, r.cx - 0.4f, r.cz + 0.3f, 0.78f, 0.40f, 0.66f, 0f, doorPad = 1.9f)
+                            }
+                        }
+                    }
+                    // Add an occasional small fallen stone rubble pile tucked in a room corner
+                    if (rng.nextFloat() < 0.55f) {
+                        val rx = r.x + r.w - 0.68f
+                        val rz = r.z + 0.68f
+                        tryAddObstacle(ObstacleKind.RUBBLE, rx, rz, 0.46f, 0.42f, 0.52f, rng.nextFloat() * 6.28f, doorPad = 1.75f)
+                    }
+                }
+            }
+        }
+
+        // Place partial rubble piles along corridor wall edges (never blocking through-passage)
+        var lastRubbleX = -99
+        var lastRubbleZ = -99
+        for (z in 2 until MAP_H - 2) {
+            for (x in 2 until MAP_W - 2) {
+                if (!isTileWalkable(x, z)) continue
+                if (insideRoom(x, z, pad = 1)) continue
+                if (abs(x - lastRubbleX) + abs(z - lastRubbleZ) < 4) continue
+                val nWall = tiles[(z - 1) * MAP_W + x] == TILE_WALL
+                val sWall = tiles[(z + 1) * MAP_W + x] == TILE_WALL
+                val wWall = tiles[z * MAP_W + (x - 1)] == TILE_WALL
+                val eWall = tiles[z * MAP_W + (x + 1)] == TILE_WALL
+                // Only in straight corridors with plenty of open space opposite the wall
+                val horizCorridor = (nWall || sWall) && !wWall && !eWall && isTileWalkable(x - 1, z) && isTileWalkable(x + 1, z)
+                val vertCorridor = (wWall || eWall) && !nWall && !sWall && isTileWalkable(x, z - 1) && isTileWalkable(x, z + 1)
+                if (!horizCorridor && !vertCorridor) continue
+                if (rng.nextFloat() > 0.24f) continue
+                if (horizCorridor) {
+                    val againstNorth = nWall && isTileWalkable(x, z + 1) && isTileWalkable(x, z + 2)
+                    val againstSouth = sWall && isTileWalkable(x, z - 1) && isTileWalkable(x, z - 2)
+                    if (!againstNorth && !againstSouth) continue
+                    val rz = if (againstNorth) z + 0.34f else z + 0.66f
+                    val rx = x + 0.5f
+                    if (tryAddObstacle(ObstacleKind.RUBBLE, rx, rz, 0.44f, 0.30f, 0.48f, rng.nextFloat() * 6.28f, doorPad = 1.6f)) {
+                        lastRubbleX = x; lastRubbleZ = z
+                    }
+                } else {
+                    val againstWest = wWall && isTileWalkable(x + 1, z) && isTileWalkable(x + 2, z)
+                    val againstEast = eWall && isTileWalkable(x - 1, z) && isTileWalkable(x - 2, z)
+                    if (!againstWest && !againstEast) continue
+                    val rx = if (againstWest) x + 0.34f else x + 0.66f
+                    val rz = z + 0.5f
+                    if (tryAddObstacle(ObstacleKind.RUBBLE, rx, rz, 0.30f, 0.44f, 0.48f, rng.nextFloat() * 6.28f, doorPad = 1.6f)) {
+                        lastRubbleX = x; lastRubbleZ = z
+                    }
+                }
+            }
+        }
+
+        fun tryAddProp(kind: PropKind, px: Float, pz: Float) {
+            if (!isTileWalkable(px.toInt(), pz.toInt())) return
+            if (tiles[pz.toInt() * MAP_W + px.toInt()] == TILE_PILLAR) return
+            if (overlapsObstacle(px, pz, 0.45f)) return
+            if (anvilProp != null && hypot(px - anvilProp.x, pz - anvilProp.z) < 1.15f) return
+            props.add(PropSim(nextPropId++, kind, px, pz, true, rng.nextFloat() * 360f))
+        }
+
+        fun findClearEnemyPos(r: DungeonRoom, baseX: Float, baseZ: Float): Pair<Float, Float>? {
+            if (isTileWalkable(baseX.toInt(), baseZ.toInt()) && !overlapsObstacle(baseX, baseZ, 0.58f)) {
+                return baseX to baseZ
+            }
+            for (attempt in 0 until 12) {
+                val ex = r.x + 1.35f + rng.nextFloat() * (r.w - 2.7f)
+                val ez = r.z + 1.35f + rng.nextFloat() * (r.h - 2.7f)
+                if (isTileWalkable(ex.toInt(), ez.toInt()) && !overlapsObstacle(ex, ez, 0.58f)) {
+                    return ex to ez
+                }
+            }
+            return null
+        }
 
         for (r in rooms) {
             when (r.role) {
                 RoomRole.START -> {
                     braziers.add(BrazierLight(r.x + 1.2f, r.z + 1.2f, rng.nextFloat() * 6.28f))
                     braziers.add(BrazierLight(r.x + r.w - 1.2f, r.z + 1.2f, rng.nextFloat() * 6.28f))
-                    props.add(PropSim(nextPropId++, PropKind.BARREL, r.x + 1.2f, r.z + r.h - 1.3f, true, rng.nextFloat() * 360f))
-                    props.add(PropSim(nextPropId++, PropKind.CRATE, r.x + r.w - 1.3f, r.z + r.h - 1.3f, true, rng.nextFloat() * 360f))
+                    tryAddProp(PropKind.BARREL, r.x + 1.2f, r.z + r.h - 1.3f)
+                    tryAddProp(PropKind.CRATE, r.x + r.w - 1.3f, r.z + r.h - 1.3f)
                 }
                 RoomRole.ANVIL -> {
-                    anvilProp = AnvilProp(r.cx, r.cz)
                     braziers.add(BrazierLight(r.cx - 1.4f, r.cz - 0.8f, rng.nextFloat() * 6.28f))
                     braziers.add(BrazierLight(r.cx + 1.4f, r.cz - 0.8f, rng.nextFloat() * 6.28f))
-                    props.add(PropSim(nextPropId++, PropKind.CRATE, r.x + 1.3f, r.z + 1.3f, true, rng.nextFloat() * 360f))
+                    tryAddProp(PropKind.CRATE, r.x + 1.3f, r.z + r.h - 1.3f)
                 }
                 RoomRole.TREASURE -> {
                     braziers.add(BrazierLight(r.cx, r.z + 1.3f, rng.nextFloat() * 6.28f))
@@ -285,22 +546,18 @@ object DungeonGenerator {
                     repeat(treasureProps) {
                         val px = r.x + 1.3f + rng.nextFloat() * (r.w - 2.6f)
                         val pz = r.z + 1.3f + rng.nextFloat() * (r.h - 2.6f)
-                        if (tiles[pz.toInt() * MAP_W + px.toInt()] != TILE_PILLAR) {
-                            props.add(
-                                PropSim(
-                                    nextPropId++,
-                                    if (rng.nextBoolean()) PropKind.CRATE else PropKind.BARREL,
-                                    px, pz, true, rng.nextFloat() * 360f
-                                )
-                            )
-                        }
+                        tryAddProp(if (rng.nextBoolean()) PropKind.CRATE else PropKind.BARREL, px, pz)
                     }
                     // Guard treasure room
                     if (tuning.enemySpawnFactor > 0f) {
                         val guardKind = if (floorNumber >= 2) EnemyKind.EXECUTIONER else EnemyKind.SPEARMAN
-                        enemies.add(spawnEnemy(nextEnemyId++, guardKind, r.cx, r.cz, floorNumber, rng, tuning))
+                        findClearEnemyPos(r, r.cx, r.cz)?.let { (gx, gz) ->
+                            enemies.add(spawnEnemy(nextEnemyId++, guardKind, gx, gz, floorNumber, rng, tuning))
+                        }
                         if (tuning.enemySpawnFactor >= 1.2f) {
-                            enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.LOOTER, r.cx + 1.4f, r.cz + 1.1f, floorNumber, rng, tuning))
+                            findClearEnemyPos(r, r.cx + 1.4f, r.cz + 1.1f)?.let { (lx, lz) ->
+                                enemies.add(spawnEnemy(nextEnemyId++, EnemyKind.LOOTER, lx, lz, floorNumber, rng, tuning))
+                            }
                         }
                     }
                 }
@@ -322,7 +579,9 @@ object DungeonGenerator {
                         val ex = (r.cx + kotlin.math.cos(angle) * 2.0f).coerceIn(r.x + 1.2f, r.x + r.w - 1.2f)
                         val ez = (r.cz + kotlin.math.sin(angle) * 2.0f).coerceIn(r.z + 1.2f, r.z + r.h - 1.2f)
                         val kind = if (i == 0 && floorNumber >= 2) EnemyKind.EXECUTIONER else pickEnemyKind(floorNumber, rng)
-                        enemies.add(spawnEnemy(nextEnemyId++, kind, ex, ez, floorNumber, rng, tuning))
+                        findClearEnemyPos(r, ex, ez)?.let { (cx, cz) ->
+                            enemies.add(spawnEnemy(nextEnemyId++, kind, cx, cz, floorNumber, rng, tuning))
+                        }
                     }
                 }
                 RoomRole.COMBAT -> {
@@ -334,30 +593,25 @@ object DungeonGenerator {
                     repeat(combatProps) {
                         val px = r.x + 1.2f + rng.nextFloat() * (r.w - 2.4f)
                         val pz = r.z + 1.2f + rng.nextFloat() * (r.h - 2.4f)
-                        if (tiles[pz.toInt() * MAP_W + px.toInt()] != TILE_PILLAR) {
-                            props.add(
-                                PropSim(
-                                    nextPropId++,
-                                    if (rng.nextBoolean()) PropKind.BARREL else PropKind.CRATE,
-                                    px, pz, true, rng.nextFloat() * 360f
-                                )
-                            )
-                        }
+                        tryAddProp(if (rng.nextBoolean()) PropKind.BARREL else PropKind.CRATE, px, pz)
                     }
                     val baseCount = rng.nextInt(1, 3 + (floorNumber / 4).coerceAtMost(2))
                     val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 14)
                     repeat(count) {
                         val ex = r.x + 1.5f + rng.nextFloat() * (r.w - 3.0f)
                         val ez = r.z + 1.5f + rng.nextFloat() * (r.h - 3.0f)
-                        if (tiles[ez.toInt() * MAP_W + ex.toInt()] != TILE_PILLAR &&
-                            abs(ex - r.x) > 1.0f && abs(ez - r.z) > 1.0f
-                        ) {
-                            enemies.add(spawnEnemy(nextEnemyId++, pickEnemyKind(floorNumber, rng), ex, ez, floorNumber, rng, tuning))
+                        if (abs(ex - r.x) > 1.0f && abs(ez - r.z) > 1.0f) {
+                            findClearEnemyPos(r, ex, ez)?.let { (cx, cz) ->
+                                enemies.add(spawnEnemy(nextEnemyId++, pickEnemyKind(floorNumber, rng), cx, cz, floorNumber, rng, tuning))
+                            }
                         }
                     }
                 }
             }
         }
+
+        // Remove any brazier sitting directly inside an obstacle
+        val cleanBraziers = braziers.filter { b -> !overlapsObstacle(b.x, b.z, 0.35f) }
 
         return DungeonFloor(
             floorNumber = floorNumber,
@@ -372,11 +626,12 @@ object DungeonGenerator {
             stairsX = stairsTx + 0.5f,
             stairsZ = stairsTz + 0.5f,
             isBossFloor = isBossFloor,
-            braziers = braziers,
+            braziers = cleanBraziers,
             anvil = anvilProp,
             props = props,
             enemies = enemies,
-            generationId = seed xor (floorNumber.toLong() shl 32)
+            generationId = seed xor (floorNumber.toLong() shl 32),
+            obstacles = obstacles
         )
     }
 

@@ -783,6 +783,9 @@ enum class AudioEvent {
     STEP_LIGHT,
     STEP_MEDIUM,
     STEP_HEAVY,
+    ARMOR_JINGLE_LIGHT,
+    ARMOR_JINGLE_CHAIN,
+    ARMOR_JINGLE_PLATE,
     SHIELD_BASH,
     WHIRLWIND,
     CROSSBOW,
@@ -797,6 +800,8 @@ enum class AudioEvent {
     CRATE_BREAK,
     BARREL_BREAK,
     COIN,
+    PICKUP_IRON,
+    PICKUP_SUPPLY,
     LOOT_GEAR,
     LEVEL_UP,
     ANVIL,
@@ -804,7 +809,9 @@ enum class AudioEvent {
     ENEMY_DIE,
     BOSS_SLAM,
     HIT_STONE,
-    HIT_METAL_ENV
+    HIT_METAL_ENV,
+    HIT_WOOD_ENV,
+    TORCH_CRACKLE
 }
 
 data class ForgeUpgradeUi(
