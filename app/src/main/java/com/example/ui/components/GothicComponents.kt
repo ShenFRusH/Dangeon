@@ -131,11 +131,9 @@ fun CurrencyPill(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.MonetizationOn,
-                    contentDescription = stringResource(R.string.currency_gold),
-                    tint = BrassBright,
-                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
+                GoldCoinIcon(
+                    contentDesc = stringResource(R.string.currency_gold),
+                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                 )
                 Text(
                     text = gold.toString(),
@@ -145,11 +143,9 @@ fun CurrencyPill(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Hexagon,
-                    contentDescription = stringResource(R.string.currency_iron),
-                    tint = IronOreBlue,
-                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
+                IronOreIcon(
+                    contentDesc = stringResource(R.string.currency_iron),
+                    modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                 )
                 Text(
                     text = iron.toString(),

@@ -4,6 +4,7 @@ import com.example.model.Biome
 import com.example.model.DevTuningConfig
 import com.example.model.EnemyKind
 import com.example.model.EquipSlot
+import com.example.model.GearItem
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -257,8 +258,9 @@ object DungeonGenerator {
             }
         }
 
-        // Populate braziers, anvil, breakable props, obstacles, and enemies
+        // Populate wall torches, moonlit windows, anvil, breakable props, obstacles, and enemies
         val braziers = mutableListOf<BrazierLight>()
+        val windows = mutableListOf<MoonWindow>()
         val props = mutableListOf<PropSim>()
         val obstacles = mutableListOf<ObstacleSim>()
         val enemies = mutableListOf<EnemySim>()
@@ -339,15 +341,59 @@ object DungeonGenerator {
                 }
             ) return false
             if (pad > 0f && anvilProp != null && hypot(x - anvilProp.x, z - anvilProp.z) < 1.8f) return false
-            val rackWeapon = if (kind == ObstacleKind.WEAPON_RACK && rng.nextFloat() < 0.45f) {
-                LootAndPerks.generateLoot(
-                    floor = floorNumber,
-                    qualityBonus = 0f,
-                    rng = rng,
-                    forcedSlot = EquipSlot.WEAPON,
-                    tuning = tuning
-                )
-            } else null
+            var rackWeapon: GearItem? = null
+            var storedGear: GearItem? = null
+            var storedGold = 0
+            var storedIron = 0
+            var storedBandages = 0
+            val dropScale = tuning.itemDropChanceFactor.coerceIn(0.4f, 2.0f)
+            when (kind) {
+                ObstacleKind.WEAPON_RACK -> {
+                    if (rng.nextFloat() < 0.45f) {
+                        rackWeapon = LootAndPerks.generateLoot(
+                            floor = floorNumber,
+                            qualityBonus = 0f,
+                            rng = rng,
+                            forcedSlot = EquipSlot.WEAPON,
+                            tuning = tuning
+                        )
+                    }
+                }
+                ObstacleKind.CABINET -> {
+                    if (rng.nextFloat() < (0.44f * dropScale).coerceAtMost(0.85f)) {
+                        val slot = if (rng.nextFloat() < 0.65f) EquipSlot.ARMOR else EquipSlot.HELM
+                        storedGear = LootAndPerks.generateLoot(
+                            floor = floorNumber,
+                            qualityBonus = 0f,
+                            rng = rng,
+                            forcedSlot = slot,
+                            tuning = tuning
+                        )
+                    } else if (rng.nextFloat() < 0.24f) {
+                        storedGold = ((6 + rng.nextInt(10) + floorNumber * 3) * tuning.goldFactor).roundToInt().coerceAtLeast(1)
+                    }
+                }
+                ObstacleKind.SHELF -> {
+                    if (rng.nextFloat() < 0.58f) {
+                        storedGold = ((8 + rng.nextInt(14) + floorNumber * 4) * tuning.goldFactor).roundToInt().coerceAtLeast(1)
+                    }
+                    if (rng.nextFloat() < (0.24f * dropScale).coerceAtMost(0.65f)) {
+                        storedIron = 1 + rng.nextInt(2) + (floorNumber / 4)
+                    }
+                    if (rng.nextFloat() < (0.14f * dropScale).coerceAtMost(0.45f)) {
+                        storedBandages = 1
+                    }
+                }
+                ObstacleKind.TABLE -> {
+                    val roll = rng.nextFloat()
+                    if (roll < 0.24f) {
+                        storedGold = ((4 + rng.nextInt(8) + floorNumber * 2) * tuning.goldFactor).roundToInt().coerceAtLeast(1)
+                    } else if (roll < 0.34f) {
+                        storedBandages = 1
+                    }
+                }
+                else -> Unit
+            }
             obstacles.add(
                 ObstacleSim(
                     id = nextObstacleId++,
@@ -358,7 +404,11 @@ object DungeonGenerator {
                     halfD = halfD,
                     height = height,
                     rotY = rotY,
-                    storedWeapon = rackWeapon
+                    storedWeapon = rackWeapon,
+                    storedGear = storedGear,
+                    storedGold = storedGold,
+                    storedIron = storedIron,
+                    storedBandages = storedBandages
                 )
             )
             return true
@@ -533,7 +583,165 @@ object DungeonGenerator {
             if (overlapsObstacle(px, pz, 0.45f)) return
             if (hypot(px - startRoom.cx, pz - startRoom.cz) < 1.65f) return
             if (anvilProp != null && hypot(px - anvilProp.x, pz - anvilProp.z) < 1.15f) return
-            props.add(PropSim(nextPropId++, kind, px, pz, true, rng.nextFloat() * 360f))
+            val roll = rng.nextFloat()
+            val gearCut = (0.06f * tuning.itemDropChanceFactor).coerceIn(0f, 0.75f)
+            val goldCut = gearCut + 0.42f
+            val bandageCut = goldCut + (0.12f * tuning.itemDropChanceFactor).coerceIn(0f, 1f)
+            var lootKind: LootKind? = null
+            var lootAmount = 0
+            var lootItem: GearItem? = null
+            when {
+                roll < gearCut -> {
+                    lootKind = LootKind.GEAR
+                    lootItem = LootAndPerks.generateLoot(floorNumber, 0f, rng, tuning = tuning)
+                }
+                roll < goldCut -> {
+                    val g = ((4 + rng.nextInt(6) + floorNumber * 2) * tuning.goldFactor).roundToInt().coerceAtLeast(1)
+                    lootKind = LootKind.GOLD
+                    lootAmount = g
+                }
+                roll < bandageCut -> {
+                    lootKind = LootKind.BANDAGE
+                    lootAmount = 1
+                }
+            }
+            props.add(
+                PropSim(
+                    id = nextPropId++,
+                    kind = kind,
+                    x = px,
+                    z = pz,
+                    alive = true,
+                    rotY = rng.nextFloat() * 360f,
+                    lootKind = lootKind,
+                    lootAmount = lootAmount,
+                    lootItem = lootItem
+                )
+            )
+        }
+
+        fun tileOrVoid(tx: Int, tz: Int): Byte {
+            if (tx !in 0 until MAP_W || tz !in 0 until MAP_H) return TILE_VOID
+            return tiles[tz * MAP_W + tx]
+        }
+
+        // Matches DungeonFloor.isCutawayWall: full-height 2.25f back walls only.
+        fun isFullWall(tx: Int, tz: Int): Boolean {
+            if (tileOrVoid(tx, tz) != TILE_WALL) return false
+            return !isTileWalkable(tx - 1, tz) &&
+                !isTileWalkable(tx, tz - 1) &&
+                !isTileWalkable(tx - 1, tz - 1)
+        }
+
+        fun overlapsTallObstacle(x: Float, z: Float, pad: Float): Boolean {
+            return obstacles.any { it.height >= 0.95f && it.overlapsAabb(x, z, pad) }
+        }
+
+        fun tryAddWallTorch(
+            walkTx: Int,
+            walkTz: Int,
+            nx: Int,
+            nz: Int,
+            minSpacing: Float = 3.0f,
+            allowAboveFurniture: Boolean = false
+        ): Boolean {
+            if (!isTileWalkable(walkTx, walkTz)) return false
+            val wallTx = walkTx - nx
+            val wallTz = walkTz - nz
+            if (!isFullWall(wallTx, wallTz)) return false
+            val bx = if (nx == 1) walkTx + 0.14f else walkTx + 0.5f
+            val bz = if (nz == 1) walkTz + 0.14f else walkTz + 0.5f
+            if (nearDoor(bx, bz, 1.05f)) return false
+            if (!allowAboveFurniture && overlapsTallObstacle(bx, bz, 0.28f)) return false
+            if (braziers.any { hypot(it.x - bx, it.z - bz) < minSpacing }) return false
+            if (windows.any { hypot(it.x - bx, it.z - bz) < 1.35f }) return false
+            val mountY = if (allowAboveFurniture && overlapsTallObstacle(bx, bz, 0.28f)) 1.72f else 1.54f
+            braziers.add(
+                BrazierLight(
+                    x = bx,
+                    z = bz,
+                    phase = rng.nextFloat() * 6.283f,
+                    wallNormalX = nx.toFloat(),
+                    wallNormalZ = nz.toFloat(),
+                    mountY = mountY
+                )
+            )
+            return true
+        }
+
+        fun placeRoomWallTorches(r: DungeonRoom, targetCount: Int) {
+            val candidates = mutableListOf<Triple<Int, Int, Pair<Int, Int>>>()
+            // North wall (south-facing +Z)
+            for (tx in r.x until r.x + r.w) {
+                candidates.add(Triple(tx, r.z, 0 to 1))
+            }
+            // West wall (east-facing +X)
+            for (tz in r.z until r.z + r.h) {
+                candidates.add(Triple(r.x, tz, 1 to 0))
+            }
+            candidates.shuffle(rng)
+            var placed = 0
+            for ((tx, tz, n) in candidates) {
+                if (placed >= targetCount) break
+                if (tryAddWallTorch(tx, tz, n.first, n.second, minSpacing = 3.0f, allowAboveFurniture = false)) {
+                    placed++
+                }
+            }
+            if (placed == 0) {
+                for ((tx, tz, n) in candidates) {
+                    if (tryAddWallTorch(tx, tz, n.first, n.second, minSpacing = 2.0f, allowAboveFurniture = true)) {
+                        break
+                    }
+                }
+            }
+        }
+
+        fun tryAddMoonWindow(walkTx: Int, walkTz: Int, nx: Int, nz: Int, minSpacing: Float = 4.4f): Boolean {
+            if (!isTileWalkable(walkTx, walkTz)) return false
+            val wallTx = walkTx - nx
+            val wallTz = walkTz - nz
+            if (!isFullWall(wallTx, wallTz)) return false
+            // Ensure the wall opens out to the night void, never into another room or corridor
+            if (tileOrVoid(wallTx - nx, wallTz - nz) != TILE_VOID) return false
+            // Also keep immediate flanking wall tiles solid so the window frame sits cleanly in masonry
+            val txPerp = nz
+            val tzPerp = nx
+            if (tileOrVoid(wallTx - txPerp, wallTz - tzPerp) != TILE_WALL ||
+                tileOrVoid(wallTx + txPerp, wallTz + tzPerp) != TILE_WALL
+            ) return false
+            val wx = if (nx == 1) walkTx.toFloat() + 0.015f else walkTx + 0.5f
+            val wz = if (nz == 1) walkTz.toFloat() + 0.015f else walkTz + 0.5f
+            if (nearDoor(wx, wz, 1.35f)) return false
+            if (overlapsTallObstacle(wx, wz, 0.36f)) return false
+            if (braziers.any { hypot(it.x - wx, it.z - wz) < 1.35f }) return false
+            if (windows.any { hypot(it.x - wx, it.z - wz) < minSpacing }) return false
+            windows.add(
+                MoonWindow(
+                    x = wx,
+                    z = wz,
+                    normalX = nx.toFloat(),
+                    normalZ = nz.toFloat()
+                )
+            )
+            return true
+        }
+
+        fun placeRoomMoonWindows(r: DungeonRoom, maxCount: Int) {
+            val candidates = mutableListOf<Triple<Int, Int, Pair<Int, Int>>>()
+            for (tx in (r.x + 1) until (r.x + r.w - 1)) {
+                candidates.add(Triple(tx, r.z, 0 to 1))
+            }
+            for (tz in (r.z + 1) until (r.z + r.h - 1)) {
+                candidates.add(Triple(r.x, tz, 1 to 0))
+            }
+            candidates.shuffle(rng)
+            var placed = 0
+            for ((tx, tz, n) in candidates) {
+                if (placed >= maxCount) break
+                if (tryAddMoonWindow(tx, tz, n.first, n.second)) {
+                    placed++
+                }
+            }
         }
 
         fun isOutsideSafeSpawn(x: Float, z: Float, isBoss: Boolean = false): Boolean {
@@ -568,18 +776,19 @@ object DungeonGenerator {
         for (r in rooms) {
             when (r.role) {
                 RoomRole.START -> {
-                    braziers.add(BrazierLight(r.x + 1.2f, r.z + 1.2f, rng.nextFloat() * 6.28f))
-                    braziers.add(BrazierLight(r.x + r.w - 1.2f, r.z + 1.2f, rng.nextFloat() * 6.28f))
+                    placeRoomWallTorches(r, 3)
+                    placeRoomMoonWindows(r, 1)
                     tryAddProp(PropKind.BARREL, r.x + 1.2f, r.z + r.h - 1.3f)
                     tryAddProp(PropKind.CRATE, r.x + r.w - 1.3f, r.z + r.h - 1.3f)
                 }
                 RoomRole.ANVIL -> {
-                    braziers.add(BrazierLight(r.cx - 1.4f, r.cz - 0.8f, rng.nextFloat() * 6.28f))
-                    braziers.add(BrazierLight(r.cx + 1.4f, r.cz - 0.8f, rng.nextFloat() * 6.28f))
+                    placeRoomWallTorches(r, 2)
+                    if (rng.nextFloat() < 0.55f) placeRoomMoonWindows(r, 1)
                     tryAddProp(PropKind.CRATE, r.x + 1.3f, r.z + r.h - 1.3f)
                 }
                 RoomRole.TREASURE -> {
-                    braziers.add(BrazierLight(r.cx, r.z + 1.3f, rng.nextFloat() * 6.28f))
+                    placeRoomWallTorches(r, 2)
+                    if (rng.nextFloat() < 0.65f) placeRoomMoonWindows(r, 1)
                     val treasureProps = (5f * tuning.propCountFactor).roundToInt().coerceIn(0, 14)
                     repeat(treasureProps) {
                         val px = r.x + 1.3f + rng.nextFloat() * (r.w - 2.6f)
@@ -600,18 +809,16 @@ object DungeonGenerator {
                     }
                 }
                 RoomRole.BOSS -> {
-                    braziers.add(BrazierLight(r.x + 1.4f, r.z + 1.4f, 0.2f))
-                    braziers.add(BrazierLight(r.x + r.w - 1.4f, r.z + 1.4f, 1.9f))
-                    braziers.add(BrazierLight(r.x + 1.4f, r.z + r.h - 1.4f, 3.7f))
-                    braziers.add(BrazierLight(r.x + r.w - 1.4f, r.z + r.h - 1.4f, 5.1f))
+                    placeRoomWallTorches(r, 4)
+                    placeRoomMoonWindows(r, 2)
                     val bossKind = if ((floorNumber / 3) % 2 == 1) EnemyKind.BOSS_WARDEN else EnemyKind.BOSS_INQUISITOR
                     findClearEnemyPos(r, r.cx, r.cz - 1.2f, isBoss = true)?.let { (bx, bz) ->
                         enemies.add(spawnEnemy(nextEnemyId++, bossKind, bx, bz, floorNumber, rng, tuning))
                     } ?: enemies.add(spawnEnemy(nextEnemyId++, bossKind, r.cx, r.cz - 1.2f, floorNumber, rng, tuning))
                 }
                 RoomRole.STAIRS -> {
-                    braziers.add(BrazierLight(r.cx - 1.5f, r.cz - 1.2f, 0.8f))
-                    braziers.add(BrazierLight(r.cx + 1.5f, r.cz - 1.2f, 2.6f))
+                    placeRoomWallTorches(r, 2)
+                    if (rng.nextFloat() < 0.70f) placeRoomMoonWindows(r, 1)
                     val baseCount = 1 + (floorNumber / 3).coerceAtMost(2)
                     val count = (baseCount * tuning.enemySpawnFactor).roundToInt().coerceIn(0, 10)
                     repeat(count) { i ->
@@ -625,10 +832,8 @@ object DungeonGenerator {
                     }
                 }
                 RoomRole.COMBAT -> {
-                    braziers.add(BrazierLight(r.x + 1.3f, r.z + 1.3f, rng.nextFloat() * 6.28f))
-                    if (rng.nextFloat() < 0.65f) {
-                        braziers.add(BrazierLight(r.x + r.w - 1.3f, r.z + 1.3f, rng.nextFloat() * 6.28f))
-                    }
+                    placeRoomWallTorches(r, if (r.w + r.h >= 15) 3 else 2)
+                    if (rng.nextFloat() < 0.58f) placeRoomMoonWindows(r, if (r.w >= 9 || r.h >= 9) 2 else 1)
                     val combatProps = (rng.nextInt(1, 4) * tuning.propCountFactor).roundToInt().coerceIn(0, 10)
                     repeat(combatProps) {
                         val px = r.x + 1.2f + rng.nextFloat() * (r.w - 2.4f)
@@ -650,8 +855,35 @@ object DungeonGenerator {
             }
         }
 
-        // Remove any brazier sitting directly inside an obstacle
-        val cleanBraziers = braziers.filter { b -> !overlapsObstacle(b.x, b.z, 0.35f) }
+        // Occasional wall torches and outer-wall windows along longer corridors
+        for (z in 2 until MAP_H - 2) {
+            for (x in 2 until MAP_W - 2) {
+                if (!isTileWalkable(x, z)) continue
+                if (insideRoom(x, z, pad = 0)) continue
+                if (rng.nextFloat() < 0.14f) {
+                    if (!tryAddWallTorch(x, z, 0, 1, minSpacing = 5.5f, allowAboveFurniture = false)) {
+                        tryAddWallTorch(x, z, 1, 0, minSpacing = 5.5f, allowAboveFurniture = false)
+                    }
+                } else if (rng.nextFloat() < 0.08f) {
+                    if (!tryAddMoonWindow(x, z, 0, 1, minSpacing = 6.5f)) {
+                        tryAddMoonWindow(x, z, 1, 0, minSpacing = 6.5f)
+                    }
+                }
+            }
+        }
+
+        // Guarantee at least one moonlit window per generated floor when any outer wall tile exists
+        if (windows.isEmpty()) {
+            outer@ for (z in 2 until MAP_H - 2) {
+                for (x in 2 until MAP_W - 2) {
+                    if (tryAddMoonWindow(x, z, 0, 1, minSpacing = 1f) ||
+                        tryAddMoonWindow(x, z, 1, 0, minSpacing = 1f)
+                    ) {
+                        break@outer
+                    }
+                }
+            }
+        }
 
         return DungeonFloor(
             floorNumber = floorNumber,
@@ -666,12 +898,13 @@ object DungeonGenerator {
             stairsX = stairsTx + 0.5f,
             stairsZ = stairsTz + 0.5f,
             isBossFloor = isBossFloor,
-            braziers = cleanBraziers,
+            braziers = braziers,
             anvil = anvilProp,
             props = props,
             enemies = enemies,
             generationId = seed xor (floorNumber.toLong() shl 32),
-            obstacles = obstacles
+            obstacles = obstacles,
+            windows = windows
         )
     }
 

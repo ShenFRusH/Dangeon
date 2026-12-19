@@ -743,17 +743,20 @@ class DungeonAndRpgTest {
             assertTrue("Expected sparks on anvil hit", ParticleKind.SPARK in seenParticles)
         }
 
-        // 4. Brazier collision emits HIT_METAL_ENV + sparks + smoke
-        val brazier = f.braziers.firstOrNull()
-        assertTrue("Floor 1 must contain a brazier", brazier != null)
-        if (brazier != null) {
+        // 4. Generated torches sit high on walls (above mid-torso swings); weapon racks and
+        // low-mounted sconces emit HIT_METAL_ENV + sparks (and smoke for sconces).
+        val wallTorch = f.braziers.firstOrNull { b ->
+            f.obstacles.none { o ->
+                o.kind == com.example.game.ObstacleKind.WEAPON_RACK && hypot(o.x - b.x, o.z - b.z) < 2.2f
+            }
+        } ?: f.braziers.firstOrNull()
+        assertTrue("Floor 1 must contain a wall torch", wallTorch != null)
+        if (wallTorch != null) {
+            assertTrue("Generated wall torch must be mounted high, got ${wallTorch.mountY}", wallTorch.mountY >= 1.5f)
             stepFramesRecording(30)
-            val offsets = listOf(0.95f to 0f, -0.95f to 0f, 0f to 0.95f, 0f to -0.95f)
-            val off = offsets.firstOrNull { (ox, oz) -> f.isWalkable((brazier.x + ox).toInt(), (brazier.z + oz).toInt()) }
-                ?: (0.85f to 0f)
-            sim.hero.x = brazier.x + off.first
-            sim.hero.z = brazier.z + off.second
-            sim.hero.yaw = atan2(brazier.x - sim.hero.x, brazier.z - sim.hero.z)
+            sim.hero.x = wallTorch.x + wallTorch.wallNormalX * 0.85f
+            sim.hero.z = wallTorch.z + wallTorch.wallNormalZ * 0.85f
+            sim.hero.yaw = atan2(wallTorch.x - sim.hero.x, wallTorch.z - sim.hero.z)
             sim.hero.stamina = sim.stats.maxStamina
             sim.hero.attackTimer = 0f
             sim.hero.comboResetTimer = 0f
@@ -762,11 +765,48 @@ class DungeonAndRpgTest {
             sim.particles.clear()
             seenParticles.clear()
             input.triggerAttack()
-            val brFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
-            assertTrue("Expected HIT_METAL_ENV audio on brazier hit, got $audio", brFrame > 0)
-            assertTrue("Expected sparks on brazier hit", ParticleKind.SPARK in seenParticles)
-            assertTrue("Expected smoke on brazier hit", ParticleKind.SMOKE in seenParticles)
+            val torchFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
+            assertEquals("Mid-torso swing must pass beneath high wall torch without HIT_METAL_ENV", -1, torchFrame)
         }
+        // Verify metal-env hit sync on both a weapon rack and a low-mounted iron sconce
+        val arenaW = 12; val arenaH = 12
+        val arenaTiles = ByteArray(arenaW * arenaH) { com.example.game.TILE_FLOOR }
+        for (x in 0 until arenaW) { arenaTiles[x] = TILE_WALL; arenaTiles[(arenaH - 1) * arenaW + x] = TILE_WALL }
+        for (z in 0 until arenaH) { arenaTiles[z * arenaW] = TILE_WALL; arenaTiles[z * arenaW + arenaW - 1] = TILE_WALL }
+        val testRack = com.example.game.ObstacleSim(9201, com.example.game.ObstacleKind.WEAPON_RACK, 6.0f, 1.40f, 0.66f, 0.26f, 1.32f)
+        val lowSconce = com.example.game.BrazierLight(2.5f, 1.14f, 0f, 0f, 1f, mountY = 0.90f)
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CASEMATE, arenaW, arenaH,
+                arenaTiles, ByteArray(arenaW * arenaH) { 1 },
+                listOf(com.example.game.DungeonRoom(1, 1, arenaW - 2, arenaH - 2, com.example.game.RoomRole.START)),
+                6.0f, 6.0f, 9.0f, 9.0f,
+                false, listOf(lowSconce), null, mutableListOf(), mutableListOf(), 777L,
+                obstacles = listOf(testRack)
+            )
+        )
+        stepFramesRecording(30)
+        sim.hero.x = 6.0f; sim.hero.z = 2.30f
+        sim.hero.yaw = atan2(0f, -1f)
+        sim.hero.stamina = sim.stats.maxStamina; sim.hero.attackTimer = 0f; sim.hero.comboResetTimer = 0f; sim.hero.comboStep = 0
+        audio.clear(); sim.particles.clear(); seenParticles.clear()
+        input.triggerAttack()
+        val rackFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
+        assertTrue("Expected HIT_METAL_ENV on weapon rack hit, got $audio", rackFrame > 0)
+        assertTrue("Expected sparks on weapon rack hit", ParticleKind.SPARK in seenParticles)
+
+        stepFramesRecording(30)
+        sim.hero.x = 2.5f; sim.hero.z = 1.95f
+        sim.hero.yaw = atan2(0f, -1f)
+        sim.hero.stamina = sim.stats.maxStamina; sim.hero.attackTimer = 0f; sim.hero.comboResetTimer = 0f; sim.hero.comboStep = 0
+        audio.clear(); sim.particles.clear(); seenParticles.clear()
+        input.triggerAttack()
+        val sconceFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
+        assertTrue("Expected HIT_METAL_ENV on low sconce hit, got $audio", sconceFrame > 0)
+        assertTrue("Expected sparks on low sconce hit", ParticleKind.SPARK in seenParticles)
+        assertTrue("Expected smoke on low sconce hit", ParticleKind.SMOKE in seenParticles)
 
         // 5. Crossbow bolt hitting stone wall emits HIT_STONE + stone chips + sparks
         sim.startNewRun(HeroOrigin.RANGER, emptyMap())
@@ -1232,7 +1272,14 @@ class DungeonAndRpgTest {
         assertTrue("Table should shatter at 0 HP", !table.alive)
         assertTrue("Break animation must advance", table.breakAnim > 0f)
         assertTrue("Expected CRATE_BREAK on shatter, got $events", AudioEvent.CRATE_BREAK in events)
-        assertTrue("Broken table must stop blocking", sim.canStand(9.0f, 7.0f, 0.30f))
+        assertTrue("Broken table must leave a debris pile", table.hasDebris)
+        assertTrue("Broken table debris must be low enough for projectiles to pass", table.effectiveHeight < 0.55f)
+        assertTrue("Broken table debris must remain a solid low obstacle at its center", !sim.canStand(9.0f, 7.0f, 0.30f))
+        // Bolt flying over the low debris pile passes right through without hitting it
+        sim.projectiles.add(com.example.game.ProjectileSim(703, true, 9.0f, 6.2f, 0f, 12f, 10))
+        repeat(10) { sim.step(0.02f) }
+        val bolt = sim.projectiles.firstOrNull { it.id == 703 }
+        assertTrue("Bolt must fly over low broken debris pile (bolt=$bolt)", bolt != null && bolt.z > 7.8f)
         assertTrue("No floating damage text allowed on furniture break", sim.worldTexts.isEmpty())
     }
 
@@ -1286,5 +1333,129 @@ class DungeonAndRpgTest {
         repeat(220) { sim.step(0.025f) }
         val endDist = kotlin.math.hypot(enemy.x - sim.hero.x, enemy.z - sim.hero.z)
         assertTrue("Enemy should route around wall toward hero (x=${enemy.x}, z=${enemy.z}, start=$startDist, end=$endDist)", endDist < startDist - 1.0f || enemy.x > 8.2f)
+    }
+
+    @Test
+    fun allTorchesMountOnFullWallsAndMoonWindowsOpenToVoid() {
+        for (seed in 1L..10L) {
+            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
+            assertTrue("Expected at least one wall torch (seed=$seed)", floor.braziers.isNotEmpty())
+            for (b in floor.braziers) {
+                val nx = kotlin.math.round(b.wallNormalX).toInt()
+                val nz = kotlin.math.round(b.wallNormalZ).toInt()
+                assertTrue("Torch normal must be cardinal axis (seed=$seed, nx=$nx, nz=$nz)", kotlin.math.abs(nx) + kotlin.math.abs(nz) == 1)
+                val walkTx = b.x.toInt()
+                val walkTz = b.z.toInt()
+                val wallTx = walkTx - nx
+                val wallTz = walkTz - nz
+                assertTrue("Torch must sit inside a walkable tile (seed=$seed, $walkTx,$walkTz)", floor.isWalkable(walkTx, walkTz))
+                assertEquals("Torch must be mounted against a WALL tile (seed=$seed, $wallTx,$wallTz)", com.example.game.TILE_WALL, floor.tileAt(wallTx, wallTz))
+                assertTrue("Torch must be mounted on a full-height (non-cutaway) wall (seed=$seed, $wallTx,$wallTz)", !floor.isCutawayWall(wallTx, wallTz))
+            }
+            assertTrue("Expected at least one moonlit window (seed=$seed)", floor.windows.isNotEmpty())
+            for (w in floor.windows) {
+                val nx = kotlin.math.round(w.normalX).toInt()
+                val nz = kotlin.math.round(w.normalZ).toInt()
+                val walkTx = w.x.toInt()
+                val walkTz = w.z.toInt()
+                val wallTx = walkTx - nx
+                val wallTz = walkTz - nz
+                assertEquals("Window must sit on a WALL tile (seed=$seed)", com.example.game.TILE_WALL, floor.tileAt(wallTx, wallTz))
+                assertTrue("Window must sit on a full-height wall (seed=$seed)", !floor.isCutawayWall(wallTx, wallTz))
+                assertEquals("Window must open out to TILE_VOID (seed=$seed)", com.example.game.TILE_VOID, floor.tileAt(wallTx - nx, wallTz - nz))
+            }
+        }
+    }
+
+    @Test
+    fun furniturePreGeneratesFloorLootAndWeaponRackIsDestructible() {
+        var foundCabinetArmor = false
+        var foundShelfGold = false
+        var foundRack = false
+        for (seed in 1L..15L) {
+            val floor = DungeonGenerator.generate(floorNumber = 3, seed = seed)
+            for (o in floor.obstacles) {
+                when (o.kind) {
+                    com.example.game.ObstacleKind.WEAPON_RACK -> {
+                        foundRack = true
+                        assertTrue("Weapon rack must be destructible", o.isDestructible)
+                        assertEquals(20f, o.hp, 0.001f)
+                    }
+                    com.example.game.ObstacleKind.CABINET -> {
+                        val g = o.storedGear
+                        if (g != null) {
+                            foundCabinetArmor = true
+                            assertTrue(
+                                "Cabinet gear must be armor or helm, got ${g.slot}",
+                                g.slot == com.example.model.EquipSlot.ARMOR || g.slot == com.example.model.EquipSlot.HELM
+                            )
+                        }
+                    }
+                    com.example.game.ObstacleKind.SHELF -> {
+                        if (o.storedGold > 0) foundShelfGold = true
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        assertTrue("Expected weapon racks across seeds 1..15", foundRack)
+        assertTrue("Expected cabinets to pre-generate armor/helm across seeds 1..15", foundCabinetArmor)
+        assertTrue("Expected shelves to pre-generate gold across seeds 1..15", foundShelfGold)
+    }
+
+    @Test
+    fun breakingFurnitureDropsExactPreGeneratedLootAtReachableSpot() {
+        val sim = DungeonSimulation(InputState())
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val w = 16; val h = 16
+        val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
+        for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
+        for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
+
+        val armor = LootAndPerks.generateLoot(3, 0f, kotlin.random.Random(11), forcedSlot = com.example.model.EquipSlot.ARMOR)
+        val weapon = LootAndPerks.generateLoot(3, 0f, kotlin.random.Random(22), forcedSlot = com.example.model.EquipSlot.WEAPON)
+
+        val cabinet = com.example.game.ObstacleSim(9101, com.example.game.ObstacleKind.CABINET, 4.0f, 1.42f, 0.62f, 0.30f, 1.62f, rotY = 0f, storedGear = armor)
+        val shelf = com.example.game.ObstacleSim(9102, com.example.game.ObstacleKind.SHELF, 7.5f, 1.42f, 0.72f, 0.28f, 1.52f, rotY = 0f, storedGold = 37, storedIron = 3)
+        val rack = com.example.game.ObstacleSim(9103, com.example.game.ObstacleKind.WEAPON_RACK, 11.0f, 1.42f, 0.66f, 0.26f, 1.32f, rotY = 0f, storedWeapon = weapon)
+
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                3, com.example.model.Biome.CASEMATE, w, h,
+                tiles, ByteArray(w * h) { 1 },
+                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
+                7.5f, 12.0f, 13.0f, 13.0f,
+                false, emptyList(), null, mutableListOf(), mutableListOf(), 888L,
+                obstacles = listOf(cabinet, shelf, rack)
+            )
+        )
+        // Park hero far away so magnet does not auto-collect gold/iron before we verify exact drop coordinates
+        sim.hero.x = 7.5f; sim.hero.z = 12.5f
+        sim.lootDrops.clear()
+        sim.worldTexts.clear()
+
+        sim.projectiles.add(com.example.game.ProjectileSim(801, true, 4.0f, 2.3f, 0f, -12f, 25))
+        sim.projectiles.add(com.example.game.ProjectileSim(802, true, 7.5f, 2.3f, 0f, -12f, 25))
+        sim.projectiles.add(com.example.game.ProjectileSim(803, true, 11.0f, 2.3f, 0f, -12f, 25))
+        repeat(15) { sim.step(0.02f) }
+
+        assertTrue("Cabinet must break", !cabinet.alive && cabinet.hasDebris)
+        assertTrue("Shelf must break", !shelf.alive && shelf.hasDebris)
+        assertTrue("Weapon rack must break", !rack.alive && rack.hasDebris)
+        assertEquals(null, cabinet.storedGear)
+        assertEquals(0, shelf.storedGold)
+        assertEquals(0, shelf.storedIron)
+        assertEquals(null, rack.storedWeapon)
+        assertTrue("Zero floating damage text on furniture break", sim.worldTexts.isEmpty())
+
+        assertTrue("Cabinet armor dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GEAR && it.item?.id == armor.id })
+        assertTrue("Rack weapon dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GEAR && it.item?.id == weapon.id })
+        assertTrue("Shelf exact gold dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GOLD && it.amount == 37 })
+        assertTrue("Shelf exact iron dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.IRON && it.amount == 3 })
+        for (d in sim.lootDrops) {
+            assertTrue("Dropped loot ${d.kind} at (${d.x},${d.z}) must be reachable/standable", sim.canStand(d.x, d.z, 0.20f))
+        }
     }
 }

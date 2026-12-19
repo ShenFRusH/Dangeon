@@ -5,6 +5,7 @@ import android.opengl.Matrix
 import com.example.game.DungeonSimulation
 import com.example.model.ArmorClass
 import com.example.model.ArmorSetId
+import com.example.model.EquipSlot
 import com.example.model.GearItem
 import com.example.model.HeroOrigin
 import com.example.model.ItemRarity
@@ -469,6 +470,286 @@ class HeroRenderer(
                 drawFlask(lit, vpMatrix, flash)
             }
         }
+    }
+
+    /**
+     * Renders a dropped or displayed piece of equipment as its exact textured 3D model
+     * (weapons, all 6 curved shield silhouettes, articulated torso armor + pauldrons, or helms).
+     */
+    fun drawDroppedGear(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        textures: TextureAtlas,
+        item: GearItem,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float,
+        scaleFactor: Float = 1.0f
+    ) {
+        val wear = wearTint(item)
+        loadTrimPalette(item.rarity)
+        val trimR = tr * wear; val trimG = tg * wear; val trimB = tb * wear
+
+        top = 0
+        Matrix.setIdentityM(stack[0], 0)
+        translate(x, y, z)
+        rotY(yawDeg)
+
+        when (item.slot) {
+            EquipSlot.WEAPON -> {
+                val kind = item.weaponKind ?: WeaponKind.SWORD
+                val sc = (if (kind == WeaponKind.HALBERD) 0.54f else 0.78f) * scaleFactor
+                val centerZ = when (kind) {
+                    WeaponKind.SWORD -> 0.34f
+                    WeaponKind.AXE -> 0.42f
+                    WeaponKind.MACE -> 0.30f
+                    WeaponKind.SABER -> 0.34f
+                    WeaponKind.HALBERD -> 0.62f
+                }
+                translate(0f, 0.24f * scaleFactor, 0f)
+                rotX(-32f)
+                rotZ(24f)
+                scale(sc, sc, sc)
+                translate(0f, 0f, -centerZ)
+                drawWeaponGeometry(lit, vpMatrix, textures, kind, trimR, trimG, trimB, wear, 0f)
+            }
+            EquipSlot.OFFHAND -> {
+                val sc = 0.86f * scaleFactor
+                translate(0f, 0.20f * scaleFactor, 0f)
+                // Shield outer boss faces -X; negative Z rotation tilts it upward toward the isometric camera.
+                rotZ(-56f)
+                scale(sc, sc, sc)
+                drawShieldGeometry(lit, vpMatrix, item, 0f)
+            }
+            EquipSlot.ARMOR -> {
+                val armorClass = item.armorClass ?: ArmorClass.MEDIUM
+                val armorSet = item.armorSet
+                loadArmorPalette(item, wear)
+                val metalR = mr; val metalG = mg; val metalB = mb; val metalSpec = ms
+                loadClothPalette(armorSet, HeroOrigin.MAN_AT_ARMS)
+                val clothR = cr; val clothG = cg; val clothB = cb
+                val leatherR = 0.36f * wear; val leatherG = 0.25f * wear; val leatherB = 0.17f * wear
+                val gambR: Float; val gambG: Float; val gambB: Float
+                when (armorSet) {
+                    ArmorSetId.SCOUT_LEATHER -> { gambR = 0.34f * wear; gambG = 0.26f * wear; gambB = 0.18f * wear }
+                    ArmorSetId.REAVER_GAMBESON -> { gambR = 0.44f * wear; gambG = 0.30f * wear; gambB = 0.20f * wear }
+                    ArmorSetId.GARRISON_MAIL -> { gambR = 0.42f * wear; gambG = 0.28f * wear; gambB = 0.21f * wear }
+                    ArmorSetId.MERCENARY_SCALE -> { gambR = 0.38f * wear; gambG = 0.32f * wear; gambB = 0.24f * wear }
+                    else -> { gambR = 0.32f * wear; gambG = 0.25f * wear; gambB = 0.20f * wear }
+                }
+                val medTex = if (armorSet == ArmorSetId.MERCENARY_SCALE) heroTex.scaleMail else heroTex.chainmail
+                val sc = 0.80f * scaleFactor
+                translate(0f, 0.24f * scaleFactor, 0f)
+                rotX(-20f)
+                scale(sc, sc, sc)
+                translate(0f, -0.22f, 0f)
+                when (armorClass) {
+                    ArmorClass.LIGHT -> {
+                        val tex = if (armorSet == ArmorSetId.SCOUT_LEATHER) heroTex.leather else heroTex.gambeson
+                        emit(lit, vpMatrix, meshes.torso, tex, gambR, gambG, gambB, 0.18f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0.28f, 0.168f, 0.068f, 0.34f, 0.022f, leatherR * 0.85f, leatherG * 0.85f, leatherB * 0.85f, 0.24f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.skirt, tex, 0f, -0.04f, 0f, 0.98f, 0.56f, 0.98f, gambR * 0.92f, gambG * 0.92f, gambB * 0.92f, 0.14f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.02f, 0f, 1.0f, 0.95f, 1.0f, leatherR, leatherG, leatherB, 0.24f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.156f, 0.09f, 0.08f, 0.042f, trimR, trimG, trimB, 0.78f, 0f)
+                    }
+                    ArmorClass.MEDIUM -> {
+                        val mailSpec = if (armorSet == ArmorSetId.MERCENARY_SCALE) 0.60f else 0.46f
+                        emit(lit, vpMatrix, meshes.torso, medTex, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, mailSpec, 0f)
+                        emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.26f, 0.180f, 0.098f, 0.30f, 0.020f, clothR, clothG, clothB, 0.06f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.skirt, medTex, 0f, -0.05f, 0f, 0.98f, 0.62f, 0.98f, metalR * 0.86f, metalG * 0.86f, metalB * 0.88f, mailSpec * 0.8f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.02f, 0f, 1.0f, 1.0f, 1.0f, leatherR, leatherG, leatherB, 0.24f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.156f, 0.095f, 0.082f, 0.042f, trimR, trimG, trimB, 0.78f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.pauldron, medTex, -0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.pauldron, medTex, 0.255f, 0.44f, 0f, 0.86f, 0.84f, 0.86f, metalR * 0.90f, metalG * 0.90f, metalB * 0.92f, metalSpec * 0.85f, 0f)
+                    }
+                    ArmorClass.HEAVY -> {
+                        emit(lit, vpMatrix, meshes.torso, heroTex.chainmail, 0.66f * wear, 0.68f * wear, 0.72f * wear, 0.42f, 0f)
+                        emit(lit, vpMatrix, meshes.cuirassPlate, heroTex.plateSteel, metalR, metalG, metalB, metalSpec, 0f)
+                        emitScaled(lit, vpMatrix, meshes.cube, heroTex.woolCloak, 0f, 0.27f, 0.198f, 0.112f, 0.33f, 0.020f, clothR, clothG, clothB, 0.06f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.plateSteel, 0f, 0.495f, 0f, 0.70f, 0.82f, 0.70f, trimR, trimG, trimB, 0.76f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.skirt, heroTex.plateSteel, 0f, -0.05f, 0f, 1.0f, 0.64f, 1.0f, metalR * 0.92f, metalG * 0.92f, metalB * 0.94f, metalSpec * 0.8f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.leather, 0f, 0.02f, 0f, 1.02f, 1.0f, 1.02f, leatherR, leatherG, leatherB, 0.24f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.02f, 0.160f, 0.10f, 0.088f, 0.044f, trimR, trimG, trimB, 0.82f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.pauldron, heroTex.plateSteel, -0.268f, 0.445f, 0f, 1.08f, 1.08f, 1.08f, metalR, metalG, metalB, metalSpec, 0f)
+                        emitScaled(lit, vpMatrix, meshes.pauldron, heroTex.plateSteel, 0.268f, 0.445f, 0f, 1.08f, 1.08f, 1.08f, metalR, metalG, metalB, metalSpec, 0f)
+                    }
+                }
+            }
+            EquipSlot.HELM -> {
+                val sc = 1.48f * scaleFactor
+                loadArmorPalette(item, wear)
+                val hr = mr; val hg = mg; val hb = mb; val hs = ms
+                loadClothPalette(item.armorSet, HeroOrigin.RANGER)
+                val clothR = cr; val clothG = cg; val clothB = cb
+                translate(0f, 0.04f * scaleFactor, 0f)
+                rotX(-12f)
+                scale(sc, sc, sc)
+                // Dark recessed interior shadow so open helm bottoms never look empty or glowing
+                emitScaled(lit, vpMatrix, meshes.head, heroTex.leather, 0f, 0.01f, 0f, 0.86f, 0.82f, 0.86f, 0.09f, 0.08f, 0.08f, 0.04f, 0f)
+                when (item.armorClass ?: ArmorClass.MEDIUM) {
+                    ArmorClass.LIGHT -> {
+                        val cowlR = if (item.armorSet == ArmorSetId.SCOUT_LEATHER) 0.26f * wear else clothR * 0.90f
+                        val cowlG = if (item.armorSet == ArmorSetId.SCOUT_LEATHER) 0.36f * wear else clothG * 0.90f
+                        val cowlB = if (item.armorSet == ArmorSetId.SCOUT_LEATHER) 0.23f * wear else clothB * 0.90f
+                        val tex = if (item.armorSet == ArmorSetId.SCOUT_LEATHER) heroTex.leather else heroTex.gambeson
+                        emitScaled(lit, vpMatrix, meshes.hairCap, tex, 0f, -0.008f, -0.008f, 1.14f, 1.16f, 1.16f, cowlR, cowlG, cowlB, 0.16f, 0f)
+                        emitScaled(lit, vpMatrix, meshes.browRidge, heroTex.leather, 0f, 0.168f, 0.098f, 1.06f, 1.0f, 1.06f, trimR * 0.85f, trimG * 0.85f, trimB * 0.85f, 0.28f, 0f)
+                    }
+                    ArmorClass.MEDIUM -> {
+                        val tex = if (item.armorSet == ArmorSetId.MERCENARY_SCALE) heroTex.scaleMail else heroTex.plateSteel
+                        emit(lit, vpMatrix, meshes.helmKettle, tex, hr, hg, hb, hs, 0f)
+                        emitScaled(lit, vpMatrix, meshes.belt, heroTex.plateSteel, 0f, 0.135f, 0f, 0.62f, 0.32f, 0.62f, trimR, trimG, trimB, 0.72f, 0f)
+                    }
+                    ArmorClass.HEAVY -> {
+                        if (item.armorSet == ArmorSetId.EXECUTIONER_PLATE) {
+                            emit(lit, vpMatrix, meshes.helmExecutioner, heroTex.plateSteel, hr * 0.82f, hg * 0.80f, hb * 0.82f, hs, 0f)
+                            emitScaled(lit, vpMatrix, meshes.cube, textures.white, 0f, 0.128f, 0.128f, 0.17f, 0.028f, 0.020f, 0.07f, 0.06f, 0.06f, 0.05f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0.155f, 0.124f, 0.19f, 0.016f, 0.018f, trimR, trimG, trimB, 0.78f, 0f)
+                        } else {
+                            emit(lit, vpMatrix, meshes.helmBarbute, heroTex.plateSteel, hr, hg, hb, hs, 0f)
+                            emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0.140f, 0.128f, 0.18f, 0.034f, 0.024f, trimR, trimG, trimB, 0.78f, 0f)
+                            emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0.090f, 0.132f, 0.032f, 0.098f, 0.024f, trimR, trimG, trimB, 0.78f, 0f)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Renders the actual lootable weapon leaning upright in front of a weapon rack. */
+    fun drawWeaponOnRack(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        textures: TextureAtlas,
+        weapon: GearItem,
+        x: Float,
+        y: Float,
+        z: Float,
+        rackYawDeg: Float,
+        scaleFade: Float = 1f,
+        breakPitchDeg: Float = 0f,
+        breakRollDeg: Float = 0f
+    ) {
+        val kind = weapon.weaponKind ?: WeaponKind.SWORD
+        val wear = wearTint(weapon)
+        loadTrimPalette(weapon.rarity)
+        val sc = (if (kind == WeaponKind.HALBERD) 0.72f else 0.94f) * scaleFade
+        top = 0
+        Matrix.setIdentityM(stack[0], 0)
+        translate(x, y, z)
+        rotY(rackYawDeg)
+        rotX(-82f + breakPitchDeg)
+        rotZ(16f + breakRollDeg)
+        scale(sc, sc, sc)
+        drawWeaponGeometry(lit, vpMatrix, textures, kind, tr * wear, tg * wear, tb * wear, wear, 0f)
+    }
+
+    /** Gleaming cluster of stamped brass-gold coins (replaces abstract flat disk). */
+    fun drawDroppedGold(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float,
+        amount: Int
+    ) {
+        top = 0
+        Matrix.setIdentityM(stack[0], 0)
+        translate(x, y - 0.06f, z)
+        rotY(yawDeg)
+        val stacks = when {
+            amount >= 20 -> 4
+            amount >= 10 -> 3
+            else -> 2
+        }
+        // Main center coin stack
+        emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, 0f, 0.045f, 0f, 0.17f, 0.055f, 0.17f, 0.96f, 0.76f, 0.22f, 0.88f, 0f)
+        emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, 0.01f, 0.095f, -0.01f, 0.16f, 0.040f, 0.16f, 1.0f, 0.82f, 0.28f, 0.94f, 0f)
+        if (stacks >= 2) {
+            emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, 0.13f, 0.030f, 0.07f, 0.15f, 0.036f, 0.15f, 0.90f, 0.68f, 0.18f, 0.84f, 0f)
+            emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, -0.11f, 0.024f, 0.09f, 0.14f, 0.028f, 0.14f, 0.98f, 0.80f, 0.26f, 0.90f, 0f)
+        }
+        if (stacks >= 3) {
+            emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, -0.09f, 0.055f, -0.11f, 0.16f, 0.068f, 0.16f, 0.94f, 0.74f, 0.20f, 0.88f, 0f)
+        }
+        if (stacks >= 4) {
+            push()
+            translate(0.11f, 0.08f, -0.08f)
+            rotZ(24f)
+            emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.plateSteel, 0f, 0f, 0f, 0.15f, 0.032f, 0.15f, 1.0f, 0.84f, 0.30f, 0.94f, 0f)
+            pop()
+        }
+    }
+
+    /** Faceted cluster of raw iron ore chunks with metallic glint veins. */
+    fun drawDroppedIron(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        textures: TextureAtlas,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float
+    ) {
+        top = 0
+        Matrix.setIdentityM(stack[0], 0)
+        translate(x, y - 0.02f, z)
+        rotY(yawDeg)
+        push()
+        rotX(18f); rotZ(-14f)
+        emitScaled(lit, vpMatrix, meshes.cube, textures.iron, 0f, 0.09f, 0f, 0.22f, 0.17f, 0.19f, 0.60f, 0.65f, 0.74f, 0.62f, 0f)
+        pop()
+        push()
+        translate(0.13f, 0.06f, 0.08f)
+        rotY(42f); rotX(-22f); rotZ(20f)
+        emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0f, 0.15f, 0.13f, 0.14f, 0.76f, 0.82f, 0.90f, 0.82f, 0f)
+        pop()
+        push()
+        translate(-0.12f, 0.05f, -0.06f)
+        rotY(-34f); rotX(28f); rotZ(-18f)
+        emitScaled(lit, vpMatrix, meshes.cube, textures.stoneWall, 0f, 0f, 0f, 0.16f, 0.12f, 0.15f, 0.44f, 0.48f, 0.56f, 0.34f, 0f)
+        pop()
+        emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, -0.03f, 0.16f, 0.04f, 0.09f, 0.07f, 0.08f, 0.84f, 0.88f, 0.96f, 0.90f, 0f)
+    }
+
+    /** Rolled homespun linen bandage bound in crimson cloth + small leather remedy vial (replaces abstract red cube). */
+    fun drawDroppedBandage(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float
+    ) {
+        top = 0
+        Matrix.setIdentityM(stack[0], 0)
+        translate(x, y + 0.04f, z)
+        rotY(yawDeg)
+        // Main rolled linen bandage lying slightly angled horizontally
+        push()
+        translate(-0.04f, 0.06f, 0f)
+        rotX(90f)
+        emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.linen, 0f, 0f, 0f, 0.19f, 0.24f, 0.19f, 0.90f, 0.86f, 0.78f, 0.08f, 0f)
+        // Close bottom end of cylinder so both spiral faces stay solid
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.linen, 0f, -0.118f, 0f, 0.18f, 0.015f, 0.18f, 0.82f, 0.77f, 0.68f, 0.06f, 0f)
+        // Dark recessed spiral core marks on both ends
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.linen, 0f, 0.122f, 0f, 0.065f, 0.012f, 0.065f, 0.56f, 0.50f, 0.42f, 0.04f, 0f)
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.linen, 0f, -0.122f, 0f, 0.065f, 0.012f, 0.065f, 0.56f, 0.50f, 0.42f, 0.04f, 0f)
+        // Crimson woven medical binding strap around the middle
+        emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.woolCloak, 0f, 0f, 0f, 0.205f, 0.068f, 0.205f, 0.68f, 0.14f, 0.14f, 0.10f, 0f)
+        pop()
+        // Short unrolled linen tail resting beside the roll
+        emitScaled(lit, vpMatrix, meshes.cube, heroTex.linen, 0.10f, -0.02f, 0.02f, 0.18f, 0.024f, 0.22f, 0.88f, 0.83f, 0.74f, 0.06f, 0f)
+        // Companion compact leather-wrapped remedy flask (matches +1 flask charge / heal pickup)
+        push()
+        translate(0.14f, 0.09f, -0.11f)
+        rotZ(-18f)
+        scale(1.15f, 1.15f, 1.15f)
+        emit(lit, vpMatrix, meshes.flask, heroTex.leather, 0.52f, 0.30f, 0.18f, 0.24f, 0f)
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.plateSteel, 0f, 0.068f, 0f, 0.048f, 0.018f, 0.048f, 0.80f, 0.66f, 0.34f, 0.76f, 0f)
+        emitScaled(lit, vpMatrix, meshes.jointCap, heroTex.linen, 0f, 0.088f, 0f, 0.030f, 0.022f, 0.030f, 0.78f, 0.62f, 0.42f, 0.08f, 0f)
         pop()
     }
 
@@ -490,14 +771,47 @@ class HeroRenderer(
         pose: HeroPose,
         flash: Float
     ) {
+        val isBuckler = (offhand.armorSet ?: when (offhand.armorClass ?: ArmorClass.MEDIUM) {
+            ArmorClass.LIGHT -> ArmorSetId.SCOUT_LEATHER
+            ArmorClass.MEDIUM -> ArmorSetId.GARRISON_MAIL
+            ArmorClass.HEAVY -> ArmorSetId.IRON_VOW_PLATE
+        }) == ArmorSetId.SCOUT_LEATHER
+        if (pose.holdingFlask && isBuckler) return
+
+        push()
+        // Shield meshes have outer boss face along -X; rotY(180) turns it outward along +X on the right arm
+        // while preserving triangle winding and keeping top (+Y) pointing upward along the bent forearm.
+        if (pose.holdingFlask) {
+            // Sling forearm-strapped shield slightly back & aside while drinking with right hand
+            translate(0.085f, 0.21f, -0.01f)
+            rotX(90f)
+            rotY(180f + 52f)
+        } else if (isBuckler) {
+            translate(0.055f, -0.02f, 0.03f + pose.shieldPushZ)
+            rotX(90f + pose.shieldPitch)
+            rotY(180f - 18f - pose.shieldYaw)
+            rotZ(6f - pose.shieldRoll)
+        } else {
+            translate(0.070f, 0.145f, 0.015f + pose.shieldPushZ)
+            rotX(90f + pose.shieldPitch)
+            rotY(180f - 18f - pose.shieldYaw)
+            rotZ(6f - pose.shieldRoll)
+        }
+        drawShieldGeometry(lit, vpMatrix, offhand, flash)
+        pop()
+    }
+
+    private fun drawShieldGeometry(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        offhand: GearItem,
+        flash: Float
+    ) {
         val set = offhand.armorSet ?: when (offhand.armorClass ?: ArmorClass.MEDIUM) {
             ArmorClass.LIGHT -> ArmorSetId.SCOUT_LEATHER
             ArmorClass.MEDIUM -> ArmorSetId.GARRISON_MAIL
             ArmorClass.HEAVY -> ArmorSetId.IRON_VOW_PLATE
         }
-        val isBuckler = set == ArmorSetId.SCOUT_LEATHER
-        if (pose.holdingFlask && isBuckler) return
-
         val wear = wearTint(offhand)
         loadArmorPalette(offhand, wear)
         val sr = mr; val sg = mg; val sb = mb; val ss = ms
@@ -547,29 +861,8 @@ class HeroRenderer(
                 trimR = str; trimG = stg; trimB = stb; trimSpec = 0.86f
             }
         }
-
-        push()
-        // Shield meshes have outer boss face along -X; rotY(180) turns it outward along +X on the right arm
-        // while preserving triangle winding and keeping top (+Y) pointing upward along the bent forearm.
-        if (pose.holdingFlask) {
-            // Sling forearm-strapped shield slightly back & aside while drinking with right hand
-            translate(0.085f, 0.21f, -0.01f)
-            rotX(90f)
-            rotY(180f + 52f)
-        } else if (isBuckler) {
-            translate(0.055f, -0.02f, 0.03f + pose.shieldPushZ)
-            rotX(90f + pose.shieldPitch)
-            rotY(180f - 18f - pose.shieldYaw)
-            rotZ(6f - pose.shieldRoll)
-        } else {
-            translate(0.070f, 0.145f, 0.015f + pose.shieldPushZ)
-            rotX(90f + pose.shieldPitch)
-            rotY(180f - 18f - pose.shieldYaw)
-            rotZ(6f - pose.shieldRoll)
-        }
         emit(lit, vpMatrix, shieldMesh.body, bodyTex, br, bg, bb, bSpec, flash)
         emit(lit, vpMatrix, shieldMesh.trim, heroTex.plateSteel, trimR, trimG, trimB, trimSpec, flash)
-        pop()
     }
 
     private fun drawLeg(
@@ -642,7 +935,19 @@ class HeroRenderer(
         // and shaft along +Z. Rotating -90 deg around Z maps +X -> -Y (forward/down from the forearm),
         // keeping the sharp edge facing straight ahead in guard and leading overhead chops cleanly.
         rotZ(-90f)
+        drawWeaponGeometry(lit, vpMatrix, textures, kind, trimR, trimG, trimB, wear, flash)
+        pop()
+    }
 
+    private fun drawWeaponGeometry(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        textures: TextureAtlas,
+        kind: WeaponKind,
+        trimR: Float, trimG: Float, trimB: Float,
+        wear: Float,
+        flash: Float
+    ) {
         val bladeR = 0.90f * wear; val bladeG = 0.92f * wear; val bladeB = 0.95f * wear
         val bladeSpec = 0.92f * wear
 

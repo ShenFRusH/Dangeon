@@ -72,6 +72,8 @@ import com.example.model.GearItem
 import com.example.model.InventoryState
 import com.example.model.LoadTier
 import com.example.ui.components.CurrencyPill
+import com.example.ui.components.EmptySlotIcon
+import com.example.ui.components.GearItemIcon
 import com.example.ui.components.GothicDivider
 import com.example.ui.components.GothicPanel
 import com.example.ui.components.IronPrimaryButton
@@ -437,7 +439,7 @@ fun InventoryOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(slotIcon(draggedItem.slot), contentDescription = null, tint = draggedItem.rarity.composeColor(), modifier = Modifier.size(16.dp))
+                    GearItemIcon(item = draggedItem, modifier = Modifier.size(22.dp), framed = false)
                     Text(
                         text = draggedItem.displayName,
                         style = MaterialTheme.typography.labelMedium,
@@ -800,38 +802,59 @@ private fun PaperDollSlotCard(
         shape = RoundedCornerShape(6.dp),
         border = BorderStroke(if (hovered || highlightTarget || selected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 5.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(slot.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MutedAsh, fontSize = 10.sp)
-                item?.armorClass?.let { cls ->
-                    Text(cls.shortLabel, style = MaterialTheme.typography.labelSmall, color = BrassBright, fontSize = 10.sp)
+            if (item != null) {
+                GearItemIcon(item = item, modifier = Modifier.size(34.dp), framed = true)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(ObsidianVoid.copy(alpha = 0.65f))
+                        .padding(5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptySlotIcon(slot = slot, modifier = Modifier.fillMaxSize())
                 }
             }
-            if (item != null) {
-                Text(
-                    text = item.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = item.rarity.composeColor(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold
-                )
-                DurabilityBar(item)
-            } else {
-                Text(
-                    text = stringResource(R.string.inventory_empty_slot),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedAsh,
-                    fontSize = 11.sp
-                )
-                Spacer(Modifier.height(3.dp))
+            Column(
+                modifier = Modifier.weight(1f).fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(slot.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MutedAsh, fontSize = 9.sp, maxLines = 1)
+                    item?.armorClass?.let { cls ->
+                        Text(cls.shortLabel, style = MaterialTheme.typography.labelSmall, color = BrassBright, fontSize = 9.sp)
+                    }
+                }
+                if (item != null) {
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = item.rarity.composeColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    )
+                    DurabilityBar(item)
+                } else {
+                    Text(
+                        text = stringResource(R.string.inventory_empty_slot),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedAsh,
+                        fontSize = 10.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                }
             }
         }
     }
@@ -878,9 +901,10 @@ private fun BagItemCard(
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                GearItemIcon(item = item, modifier = Modifier.size(36.dp), framed = true)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.displayName,
@@ -931,8 +955,21 @@ private fun SelectedItemPanel(
         border = BorderStroke(1.dp, item.rarity.composeColor().copy(alpha = 0.72f))
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(item.displayName, style = MaterialTheme.typography.titleMedium, color = item.rarity.composeColor(), fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GearItemIcon(item = item, modifier = Modifier.size(38.dp), framed = true)
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = item.rarity.composeColor(),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (item.weight > 0f) {
                     Text("${fmtFloat(item.weight, 1)} кг", style = MaterialTheme.typography.labelSmall, color = AshLinen)
                 }
@@ -1076,13 +1113,6 @@ private fun itemCompactStats(item: GearItem): String = buildList {
     if (item.effectiveBonusStamina > 0) add("С +${item.effectiveBonusStamina}")
     if (item.effectiveCritBonusPct > 0) add("КР +${item.effectiveCritBonusPct}%")
 }.joinToString(" · ")
-
-private fun slotIcon(slot: EquipSlot): ImageVector = when (slot) {
-    EquipSlot.WEAPON -> Icons.Filled.SportsMartialArts
-    EquipSlot.OFFHAND -> Icons.Filled.Shield
-    EquipSlot.ARMOR -> Icons.Filled.Checkroom
-    EquipSlot.HELM -> Icons.Filled.Hardware
-}
 
 private fun fmtFloat(value: Float, decimals: Int): String =
     String.format(Locale.US, "%.${decimals}f", value)

@@ -14,15 +14,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.game.BrazierLight
 import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.LootKind
+import com.example.game.MoonWindow
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
 import com.example.game.ParticleKind
 import com.example.game.ParticleSim
 import com.example.game.PropKind
+import com.example.game.PropSim
 import com.example.model.EnemyKind
 import com.example.model.HudSnapshot
 import com.example.model.ItemRarity
@@ -63,6 +66,7 @@ class IsometricGLRenderer(
     private lateinit var heroRenderer: HeroRenderer
     private lateinit var enemyMeshes: EnemyMeshSet
     private lateinit var enemyRenderer: EnemyRenderer
+    private lateinit var envRenderer: EnvironmentPropRenderer
     private val heroAnimator = HeroAnimator()
 
     private var dungeonMeshes: DungeonMeshSet? = null
@@ -120,6 +124,7 @@ class IsometricGLRenderer(
         heroMeshes = HeroMeshSet.build()
         heroTextures = HeroTextures()
         heroRenderer = HeroRenderer(heroMeshes, heroTextures)
+        envRenderer = EnvironmentPropRenderer(cube, cylinder, groundQuad, verticalQuad, textures, heroTextures)
         enemyMeshes = EnemyMeshSet.build()
         enemyRenderer = EnemyRenderer(heroMeshes, enemyMeshes, heroTextures)
 
@@ -253,27 +258,67 @@ class IsometricGLRenderer(
                     nearestBrazierIdx[insertAt] = bi
                 }
             }
+            // Also consider nearest moonlit windows (encoded as -2 - wi) with mild warm-torch preference
+            val windows = floor.windows
+            for (wi in windows.indices) {
+                val w = windows[wi]
+                val dx = (w.x + w.normalX * 0.9f) - hero.x
+                val dz = (w.z + w.normalZ * 0.9f) - hero.z
+                val dSq = dx * dx + dz * dz
+                if (dSq > 121f) continue
+                val score = dSq + 14f
+                var insertAt = -1
+                for (k in 0 until 4) {
+                    if (score < nearestBrazierDist[k]) {
+                        insertAt = k
+                        break
+                    }
+                }
+                if (insertAt >= 0) {
+                    for (k in 3 downTo insertAt + 1) {
+                        nearestBrazierDist[k] = nearestBrazierDist[k - 1]
+                        nearestBrazierIdx[k] = nearestBrazierIdx[k - 1]
+                    }
+                    nearestBrazierDist[insertAt] = score
+                    nearestBrazierIdx[insertAt] = -2 - wi
+                }
+            }
             for (i in 0 until 4) {
                 val idx = (i + 1) * 3
-                val bi = nearestBrazierIdx[i]
-                if (bi >= 0) {
-                    val b = braziers[bi]
-                    val t1 = time * 5.7f + b.phase
-                    val t2 = time * 13.3f + b.phase * 1.9f
-                    val t3 = time * 23.1f + b.phase * 3.1f
-                    val fl = (0.93f + sin(t1) * 0.09f + sin(t2) * 0.05f + sin(t3) * 0.03f).coerceIn(0.74f, 1.18f)
-                    val swayX = sin(time * 4.2f + b.phase) * 0.07f
-                    val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.07f
-                    val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
-                    // Color shifts slightly warmer amber on bright flares, deeper ember orange on dips
-                    val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
-                    lightPos[idx] = b.x + swayX; lightPos[idx + 1] = 1.38f + swayY; lightPos[idx + 2] = b.z + swayZ
-                    lightCol[idx] = 1.42f * fl
-                    lightCol[idx + 1] = (0.56f + warmth * 0.18f) * fl
-                    lightCol[idx + 2] = (0.16f + warmth * 0.14f) * fl
-                    lightRad[i + 1] = 7.4f
-                } else {
-                    lightRad[i + 1] = 0f
+                val encoded = nearestBrazierIdx[i]
+                when {
+                    encoded >= 0 -> {
+                        val b = braziers[encoded]
+                        val t1 = time * 5.7f + b.phase
+                        val t2 = time * 13.3f + b.phase * 1.9f
+                        val t3 = time * 23.1f + b.phase * 3.1f
+                        val fl = (0.93f + sin(t1) * 0.09f + sin(t2) * 0.05f + sin(t3) * 0.03f).coerceIn(0.74f, 1.18f)
+                        val swayX = sin(time * 4.2f + b.phase) * 0.06f
+                        val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.06f
+                        val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
+                        val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
+                        lightPos[idx] = b.x + b.wallNormalX * 0.36f + swayX
+                        lightPos[idx + 1] = b.mountY + 0.22f + swayY
+                        lightPos[idx + 2] = b.z + b.wallNormalZ * 0.36f + swayZ
+                        lightCol[idx] = 1.42f * fl
+                        lightCol[idx + 1] = (0.56f + warmth * 0.18f) * fl
+                        lightCol[idx + 2] = (0.16f + warmth * 0.14f) * fl
+                        lightRad[i + 1] = 7.8f
+                    }
+                    encoded <= -2 -> {
+                        val w = windows[-2 - encoded]
+                        val shimmer = 0.94f + sin(time * 0.85f + w.x * 1.7f + w.z * 2.3f) * 0.06f
+                        lightPos[idx] = w.x + w.normalX * 1.15f
+                        lightPos[idx + 1] = w.sillY + 0.35f
+                        lightPos[idx + 2] = w.z + w.normalZ * 1.15f
+                        lightCol[idx] = 0.42f * shimmer
+                        lightCol[idx + 1] = 0.58f * shimmer
+                        lightCol[idx + 2] = 0.98f * shimmer
+                        lightRad[i + 1] = 6.4f
+                    }
+                    else -> {
+                        lightRad[i + 1] = 0f
+                    }
                 }
             }
 
@@ -317,23 +362,31 @@ class IsometricGLRenderer(
                 drawBox(anvil.x, 0.66f, anvil.z, 0.3f, 0.82f, 0.14f, 0.34f, textures.iron, 0.92f, 0.88f, 0.84f, 0.65f)
             }
 
-            // Iron braziers
-            for (b in floor.braziers) {
-                if (hypot(b.x - hero.x, b.z - hero.z) > 16f) continue
-                drawCylinder(b.x, 0.28f, b.z, 0.22f, 0.56f, textures.iron, 0.52f, 0.48f, 0.45f, 0.4f)
-                drawCylinder(b.x, 0.62f, b.z, 0.52f, 0.20f, textures.iron, 0.42f, 0.38f, 0.36f, 0.35f)
+            // Barred gothic moonlit windows mounted on outer full-height walls
+            for (w in floor.windows) {
+                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
+                envRenderer.drawMoonWindowFrame(lit, vpMatrix, w)
             }
 
-            // Level obstacles (corridor rubble, shelves, cabinets, weapon racks, tables, stone tombs)
+            // Wall-mounted wrought-iron torches
+            for (b in floor.braziers) {
+                if (hypot(b.x - hero.x, b.z - hero.z) > 16.5f) continue
+                envRenderer.drawWallTorch(lit, vpMatrix, b)
+            }
+
+            // Level obstacles (corridor rubble, shelves, cabinets, weapon racks, tables, stone tombs + debris piles)
             for (o in floor.obstacles) {
                 if (hypot(o.x - hero.x, o.z - hero.z) > 17.5f) continue
                 drawObstacle(o, time)
             }
 
-            // Breakable props
+            // Breakable props (and low broken plank/stave piles once shattered)
             for (p in floor.props) {
-                if (!p.alive) continue
                 if (hypot(p.x - hero.x, p.z - hero.z) > 16f) continue
+                if (!p.alive) {
+                    envRenderer.drawBrokenPropDebris(lit, vpMatrix, p)
+                    continue
+                }
                 if (p.kind == PropKind.BARREL) {
                     drawCylinder(p.x, 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
                     drawCylinder(p.x, 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
@@ -344,16 +397,15 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Loot drops (3D meshes)
+            // Loot drops (textured multi-part 3D models for every item type — zero abstract cubes)
             for (d in simulation.lootDrops) {
-                val bob = d.y + sin(time * 4.0f + d.id) * 0.06f
+                val bob = d.y + sin(time * 3.4f + d.id) * 0.045f
                 when (d.kind) {
-                    LootKind.GOLD -> drawCylinder(d.x, bob, d.z, 0.28f, 0.10f, textures.white, 0.92f, 0.72f, 0.24f, 0.65f)
-                    LootKind.IRON -> drawBox(d.x, bob, d.z, time * 1.4f, 0.24f, 0.16f, 0.20f, textures.iron, 0.76f, 0.80f, 0.86f, 0.55f)
-                    LootKind.BANDAGE -> drawBox(d.x, bob, d.z, time * 1.2f, 0.24f, 0.18f, 0.20f, textures.white, 0.86f, 0.24f, 0.20f, 0.15f)
-                    LootKind.GEAR -> {
-                        val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
-                        drawBox(d.x, bob + 0.08f, d.z, time * 1.8f, 0.36f, 0.26f, 0.30f, textures.white, r, g, b, 0.55f)
+                    LootKind.GOLD -> heroRenderer.drawDroppedGold(lit, vpMatrix, d.x, bob, d.z, time * 32f + d.id * 47f, d.amount)
+                    LootKind.IRON -> heroRenderer.drawDroppedIron(lit, vpMatrix, textures, d.x, bob, d.z, time * 26f + d.id * 61f)
+                    LootKind.BANDAGE -> heroRenderer.drawDroppedBandage(lit, vpMatrix, d.x, bob, d.z, time * 22f + d.id * 29f)
+                    LootKind.GEAR -> d.item?.let { item ->
+                        heroRenderer.drawDroppedGear(lit, vpMatrix, textures, item, d.x, bob, d.z, time * 56f + d.id * 53f)
                     }
                 }
             }
@@ -422,6 +474,18 @@ class IsometricGLRenderer(
                 val alpha = dec.maxAlpha * (if (frac > 0.85f) 1f else frac / 0.85f)
                 val d = dec.radius * 2f
                 drawGroundSprite(dec.x, 0.024f, dec.z, d, d, dec.yaw, textures.smokePuff, dec.r, dec.g, dec.b, alpha)
+            }
+
+            // Soft contact shadows beneath dropped items
+            for (d in simulation.lootDrops) {
+                val s = if (d.kind == LootKind.GEAR) 0.78f else 0.48f
+                drawGroundSprite(d.x, 0.025f, d.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.46f)
+            }
+
+            // Moonlit window panes & projected cool floor patches with iron bar shadows
+            for (w in floor.windows) {
+                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
+                envRenderer.drawMoonWindowAlpha(unlit, vpMatrix, w, time)
             }
 
             // Stairs warm lantern beacon when unlocked
@@ -493,19 +557,29 @@ class IsometricGLRenderer(
             // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-            // Brazier flames (crossed dual-layer flickering fire facing isometric camera)
+            // Wall torch flames (dual-layer flickering fire at the sconce tip + warm floor/wall glow)
             for (b in floor.braziers) {
-                if (hypot(b.x - hero.x, b.z - hero.z) > 16f) continue
+                if (hypot(b.x - hero.x, b.z - hero.z) > 16.5f) continue
                 val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
-                val swayX = sin(time * 5.2f + b.phase) * 0.03f
-                val swayZ = cos(time * 4.4f + b.phase) * 0.03f
-                drawVerticalSprite(b.x + swayX, 0.68f, b.z + swayZ, 0.62f * fl, 0.86f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.84f)
-                drawVerticalSprite(b.x - swayX * 0.5f, 0.73f, b.z - swayZ * 0.5f, 0.34f * fl, 0.54f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.84f, 0.38f, 0.94f)
-                // Soft warm glow pooling on the iron rim
-                drawGroundSprite(b.x, 0.04f, b.z, 2.3f * (0.9f + fl * 0.1f), 2.3f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.18f * fl)
+                val swayX = sin(time * 5.2f + b.phase) * 0.025f
+                val swayZ = cos(time * 4.4f + b.phase) * 0.025f
+                val fx = b.x + b.wallNormalX * 0.145f
+                val fz = b.z + b.wallNormalZ * 0.145f
+                val fy = b.mountY + 0.19f
+                drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.44f * fl, 0.64f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.86f)
+                drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.24f * fl, 0.40f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.84f, 0.38f, 0.96f)
+                // Soft warm amber halo against the wall & subtle floor pool below the torch
+                drawVerticalSprite(fx + b.wallNormalX * 0.04f, fy - 0.32f, fz + b.wallNormalZ * 0.04f, 1.25f * fl, 1.25f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.18f * fl)
+                drawGroundSprite(b.x + b.wallNormalX * 0.55f, 0.036f, b.z + b.wallNormalZ * 0.55f, 2.2f * (0.9f + fl * 0.1f), 2.2f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.14f * fl)
             }
 
-            // Rising glowing embers from braziers
+            // Diagonal volumetric moonlight shafts from barred windows
+            for (w in floor.windows) {
+                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
+                envRenderer.drawMoonWindowShafts(unlit, vpMatrix, w, time)
+            }
+
+            // Rising glowing embers from wall torches
             for (pt in simulation.particles) {
                 if (pt.kind != ParticleKind.EMBER) continue
                 val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
@@ -520,18 +594,35 @@ class IsometricGLRenderer(
                 if (!o.alive || hypot(o.x - hero.x, o.z - hero.z) > 16f) continue
                 val (rr, gg, bb) = rarityRgb(weapon.rarity)
                 val pulse = 0.70f + 0.30f * sin(time * 3.8f + o.id)
-                drawGroundSprite(o.x, 0.045f, o.z, 1.35f, 1.35f, 0f, textures.radialGlow, rr, gg, bb, 0.22f * pulse)
-                drawVerticalSprite(o.x, 0.92f, o.z, 0.42f * pulse, 1.05f, camBillboardYaw, textures.radialGlow, rr, gg, bb, 0.20f * pulse)
+                val hx = o.x + sin(o.rotY) * 0.22f
+                val hz = o.z + cos(o.rotY) * 0.22f
+                drawGroundSprite(hx, 0.045f, hz, 1.25f, 1.25f, 0f, textures.radialGlow, rr, gg, bb, 0.20f * pulse)
+                drawVerticalSprite(hx, 0.82f, hz, 0.38f * pulse, 0.95f, camBillboardYaw, textures.radialGlow, rr, gg, bb, 0.18f * pulse)
             }
 
-            // Loot gear subtle metallic ground ring & vertical sheen
+            // Loot drop subtle ground rings & vertical sheen for crisp floor readability
             for (d in simulation.lootDrops) {
-                if (d.kind == LootKind.GEAR) {
-                    val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
-                    val pulse = 0.45f + sin(time * 4.5f + d.id) * 0.18f
-                    drawRing(d.x, 0.04f, d.z, 0.48f, r, g, b, pulse)
-                    if ((d.item?.rarity?.ordinal ?: 0) >= 2) {
-                        drawVerticalSprite(d.x, 0.15f, d.z, 0.22f, 1.35f, camBillboardYaw, textures.radialGlow, r, g, b, 0.38f * pulse)
+                when (d.kind) {
+                    LootKind.GEAR -> {
+                        val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
+                        val pulse = 0.45f + sin(time * 4.5f + d.id) * 0.18f
+                        drawRing(d.x, 0.04f, d.z, 0.48f, r, g, b, pulse)
+                        drawGroundSprite(d.x, 0.034f, d.z, 0.92f, 0.92f, 0f, textures.radialGlow, r, g, b, 0.16f * pulse)
+                        if ((d.item?.rarity?.ordinal ?: 0) >= 2) {
+                            drawVerticalSprite(d.x, 0.15f, d.z, 0.22f, 1.35f, camBillboardYaw, textures.radialGlow, r, g, b, 0.38f * pulse)
+                        }
+                    }
+                    LootKind.BANDAGE -> {
+                        val pulse = 0.32f + sin(time * 3.6f + d.id) * 0.10f
+                        drawGroundSprite(d.x, 0.034f, d.z, 0.68f, 0.68f, 0f, textures.radialGlow, 0.88f, 0.28f, 0.24f, pulse)
+                    }
+                    LootKind.GOLD -> {
+                        val pulse = 0.26f + sin(time * 5.1f + d.id) * 0.10f
+                        drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.98f, 0.78f, 0.24f, pulse)
+                    }
+                    LootKind.IRON -> {
+                        val pulse = 0.22f + sin(time * 3.8f + d.id) * 0.08f
+                        drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.62f, 0.72f, 0.88f, pulse)
                     }
                 }
             }
@@ -625,7 +716,10 @@ class IsometricGLRenderer(
     }
 
     private fun drawObstacle(o: ObstacleSim, time: Float) {
-        if (!o.alive && o.breakAnim >= 1f) return
+        if (!o.alive && o.breakAnim >= 1f) {
+            if (o.isDestructible) envRenderer.drawObstacleDebris(lit, vpMatrix, o)
+            return
+        }
         val breaking = !o.alive
         val bt = if (breaking) o.breakAnim.coerceIn(0f, 1f) else 0f
         val shakeX = if (o.hitShake > 0f && !breaking) sin(time * 68f + o.id) * 0.045f * (o.hitShake / 0.16f) else 0f
@@ -732,13 +826,26 @@ class IsometricGLRenderer(
                         partBox(ox, 1.04f, -0.02f, 0.04f, 0.20f, 0.04f, textures.wood, 0.36f, 0.24f, 0.16f, 0.08f, 0f, -8f, 0f)
                     }
                 }
-                // Highlighted lootable weapon placed prominently in front of the rack
+                // Highlighted lootable weapon rendered as its actual 3D model leaning against the rack
                 val rackLoot = o.storedWeapon
                 if (rackLoot != null) {
-                    val (rr, gg, bb) = rarityRgb(rackLoot.rarity)
-                    partBox(0f, 0.74f, 0.19f, 0.10f, 0.96f, 0.04f, heroTextures.bladeSteel, 0.96f, 0.96f, 1.0f, 0.92f, 0f, -12f, 18f)
-                    partBox(-0.09f, 1.04f, 0.13f, 0.28f, 0.06f, 0.06f, textures.white, rr, gg, bb, 0.78f, 0f, -12f, 18f)
-                    partBox(-0.14f, 1.18f, 0.10f, 0.06f, 0.24f, 0.05f, textures.wood, 0.42f, 0.28f, 0.18f, 0.12f, 0f, -12f, 18f)
+                    val loz = 0.21f * spreadMul
+                    val wx = o.x + shakeX + loz * sy
+                    val wz = o.z + shakeZ + loz * cy
+                    val wy = (0.48f * scaleFade - dropY).coerceAtLeast(0.08f)
+                    heroRenderer.drawWeaponOnRack(
+                        lit = lit,
+                        vpMatrix = vpMatrix,
+                        textures = textures,
+                        weapon = rackLoot,
+                        x = wx,
+                        y = wy,
+                        z = wz,
+                        rackYawDeg = o.rotY * (180f / PI.toFloat()),
+                        scaleFade = scaleFade,
+                        breakPitchDeg = if (breaking) bt * 48f else 0f,
+                        breakRollDeg = if (breaking) bt * 36f else 0f
+                    )
                 }
             }
             ObstacleKind.TABLE -> {

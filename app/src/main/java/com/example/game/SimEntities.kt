@@ -44,7 +44,20 @@ data class DungeonRoom(
 data class BrazierLight(
     val x: Float,
     val z: Float,
-    val phase: Float
+    val phase: Float,
+    val wallNormalX: Float = 0f,
+    val wallNormalZ: Float = 1f,
+    val mountY: Float = 1.54f
+)
+
+data class MoonWindow(
+    val x: Float,
+    val z: Float,
+    val normalX: Float,
+    val normalZ: Float,
+    val width: Float = 0.80f,
+    val sillY: Float = 1.06f,
+    val height: Float = 0.94f
 )
 
 data class AnvilProp(
@@ -63,7 +76,10 @@ class PropSim(
     val x: Float,
     val z: Float,
     var alive: Boolean = true,
-    val rotY: Float = 0f
+    val rotY: Float = 0f,
+    var lootKind: LootKind? = null,
+    var lootAmount: Int = 0,
+    var lootItem: GearItem? = null
 )
 
 enum class ObstacleMaterial {
@@ -91,24 +107,55 @@ class ObstacleSim(
     val height: Float,
     val rotY: Float = 0f,
     var storedWeapon: GearItem? = null,
-    val isDestructible: Boolean = (kind == ObstacleKind.SHELF || kind == ObstacleKind.CABINET || kind == ObstacleKind.TABLE),
-    var hp: Float = if (kind == ObstacleKind.SHELF || kind == ObstacleKind.CABINET || kind == ObstacleKind.TABLE) 20f else 9999f,
+    val isDestructible: Boolean = isDestructibleKind(kind),
+    var hp: Float = if (isDestructibleKind(kind)) 20f else 9999f,
     var alive: Boolean = true,
     var breakAnim: Float = 0f, // 0 = intact, counts 0 -> 1 while collapsing/shattering
-    var hitShake: Float = 0f
+    var hitShake: Float = 0f,
+    var storedGear: GearItem? = null,
+    var storedGold: Int = 0,
+    var storedIron: Int = 0,
+    var storedBandages: Int = 0
 ) {
+    val hasDebris: Boolean get() = isDestructible && !alive
+
+    val effectiveHeight: Float
+        get() = when {
+            alive -> height
+            isDestructible -> 0.28f
+            else -> 0f
+        }
+
     fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
-        if (!alive) return false
-        val closestX = cx.coerceIn(x - halfW, x + halfW)
-        val closestZ = cz.coerceIn(z - halfD, z + halfD)
+        val scale = when {
+            alive -> 1f
+            isDestructible -> 0.72f
+            else -> return false
+        }
+        val hw = halfW * scale
+        val hd = halfD * scale
+        val closestX = cx.coerceIn(x - hw, x + hw)
+        val closestZ = cz.coerceIn(z - hd, z + hd)
         val dx = cx - closestX
         val dz = cz - closestZ
         return dx * dx + dz * dz < r * r
     }
 
     fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
-        if (!alive) return false
-        return kotlin.math.abs(cx - x) < halfW + r && kotlin.math.abs(cz - z) < halfD + r
+        val scale = when {
+            alive -> 1f
+            isDestructible -> 0.72f
+            else -> return false
+        }
+        return kotlin.math.abs(cx - x) < halfW * scale + r && kotlin.math.abs(cz - z) < halfD * scale + r
+    }
+
+    companion object {
+        fun isDestructibleKind(kind: ObstacleKind): Boolean =
+            kind == ObstacleKind.SHELF ||
+                kind == ObstacleKind.CABINET ||
+                kind == ObstacleKind.TABLE ||
+                kind == ObstacleKind.WEAPON_RACK
     }
 }
 
@@ -364,7 +411,8 @@ class DungeonFloor(
     val props: MutableList<PropSim>,
     val enemies: MutableList<EnemySim>,
     val generationId: Long,
-    val obstacles: List<ObstacleSim> = emptyList()
+    val obstacles: List<ObstacleSim> = emptyList(),
+    val windows: List<MoonWindow> = emptyList()
 ) {
     fun tileAt(tx: Int, tz: Int): Byte {
         if (tx < 0 || tz < 0 || tx >= width || tz >= height) return TILE_VOID

@@ -70,6 +70,7 @@ import com.example.model.StatAttribute
 import com.example.ui.components.CombatActionButton
 import com.example.ui.components.CurrencyPill
 import com.example.ui.components.DungeonMinimap
+import com.example.ui.components.GearItemIcon
 import com.example.ui.components.GothicBar
 import com.example.ui.components.VirtualThumbstick
 import com.example.ui.theme.AntiqueBrass
@@ -480,7 +481,11 @@ fun GameScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                            when (prompt) {
+                                is InteractPrompt.PickupGear -> GearItemIcon(item = prompt.item, modifier = Modifier.size(26.dp), framed = true)
+                                is InteractPrompt.TakeRackWeapon -> GearItemIcon(item = prompt.item, modifier = Modifier.size(26.dp), framed = true)
+                                else -> Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                            }
                             Text(label, style = MaterialTheme.typography.labelLarge, color = ParchmentInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

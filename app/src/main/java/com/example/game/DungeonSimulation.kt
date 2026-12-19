@@ -1748,19 +1748,26 @@ class DungeonSimulation(
                 }
                 spawnSplinters(p.x, 0.42f, p.z, 7)
                 spawnDustPuff(p.x, 0.25f, p.z, 4, 0.25f, 1.1f, 0.50f, 0.44f, 0.36f, 0.30f, 0.32f)
-                val roll = rng.nextFloat()
-                val gearCut = ((0.06f + stats.fieldCraftStacks * 0.02f) * tuning.itemDropChanceFactor).coerceIn(0f, 0.75f)
-                val goldCut = gearCut + 0.42f
-                val bandageCut = goldCut + (0.10f * tuning.itemDropChanceFactor).coerceIn(0f, 1f)
-                if (roll < gearCut) {
-                    val item = LootAndPerks.generateLoot(floor.floorNumber, stats.qualityBonus, rng, tuning = tuning)
-                    lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, p.x, p.z, item = item))
-                } else if (roll < goldCut) {
-                    val goldMult = stats.lootMult + stats.fieldCraftStacks * 0.20f
-                    val g = ((4 + rng.nextInt(6) + floor.floorNumber * 2) * goldMult * tuning.goldFactor).roundToInt().coerceAtLeast(0)
-                    if (g > 0) lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, p.x, p.z, amount = g))
-                } else if (roll < bandageCut) {
-                    lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, p.x, p.z, amount = 1))
+                val kind = p.lootKind
+                if (kind != null) {
+                    val (dxDrop, dzDrop) = findDropSpotNear(p.x, p.z, 0f, 0f, 0)
+                    when (kind) {
+                        LootKind.GEAR -> p.lootItem?.let { item ->
+                            lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, dxDrop, dzDrop, item = item))
+                        }
+                        LootKind.GOLD -> if (p.lootAmount > 0) {
+                            lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, dxDrop, dzDrop, amount = p.lootAmount))
+                        }
+                        LootKind.IRON -> if (p.lootAmount > 0) {
+                            lootDrops.add(LootDropSim(nextId++, LootKind.IRON, dxDrop, dzDrop, amount = p.lootAmount))
+                        }
+                        LootKind.BANDAGE -> if (p.lootAmount > 0) {
+                            lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, dxDrop, dzDrop, amount = p.lootAmount))
+                        }
+                    }
+                    p.lootKind = null
+                    p.lootAmount = 0
+                    p.lootItem = null
                 }
             }
         }
@@ -1824,7 +1831,11 @@ class DungeonSimulation(
                         val o = floor.obstacles[oi]
                         if (!o.alive) continue
                         if (o.overlapsCircle(px, pz, 0.14f)) {
-                            when (o.kind.material) {
+                            if (o.isDestructible) {
+                                if (hitDestructibles.none { it.id == o.id }) {
+                                    hitDestructibles.add(o)
+                                }
+                            } else when (o.kind.material) {
                                 ObstacleMaterial.STONE -> if (!hitStone) {
                                     hitStone = true
                                     stoneX = px - dx * 0.08f
@@ -1832,18 +1843,12 @@ class DungeonSimulation(
                                     stoneNx = -dx
                                     stoneNz = -dz
                                 }
-                                ObstacleMaterial.WOOD -> {
-                                    if (o.isDestructible) {
-                                        if (hitDestructibles.none { it.id == o.id }) {
-                                            hitDestructibles.add(o)
-                                        }
-                                    } else if (!hitWood) {
-                                        hitWood = true
-                                        woodX = px - dx * 0.06f
-                                        woodZ = pz - dz * 0.06f
-                                        woodNx = -dx
-                                        woodNz = -dz
-                                    }
+                                ObstacleMaterial.WOOD -> if (!hitWood) {
+                                    hitWood = true
+                                    woodX = px - dx * 0.06f
+                                    woodZ = pz - dz * 0.06f
+                                    woodNx = -dx
+                                    woodNz = -dz
                                 }
                                 ObstacleMaterial.METAL -> if (!hitBrazier) {
                                     hitBrazier = true
@@ -1870,7 +1875,7 @@ class DungeonSimulation(
                 if (!hitBrazier) {
                     for (bi in floor.braziers.indices) {
                         val b = floor.braziers[bi]
-                        if (hypot(px - b.x, pz - b.z) <= 0.36f) {
+                        if (height >= b.mountY - 0.25f && hypot(px - b.x, pz - b.z) <= 0.30f) {
                             hitBrazier = true
                             brX = px
                             brZ = pz
@@ -1925,21 +1930,124 @@ class DungeonSimulation(
         o.hp -= dmg
         o.hitShake = 0.16f
         val y = hitHeight.coerceIn(0.45f, o.height.coerceAtLeast(0.55f))
-        // Deliberately NO floating damage text and NO HP bar for destructible wooden furniture.
+        val isWeaponRack = o.kind == ObstacleKind.WEAPON_RACK
+        // Deliberately NO floating damage text and NO HP bar for destructible furniture.
         if (o.hp <= 0f) {
             o.hp = 0f
             o.alive = false
             o.breakAnim = 0.01f
             spawnSplinters(o.x, (o.height * 0.48f).coerceAtLeast(0.45f), o.z, 15)
             spawnDustPuff(o.x, 0.34f, o.z, 7, 0.45f, 1.5f, 0.52f, 0.44f, 0.34f, 0.32f, 0.36f)
+            if (isWeaponRack) {
+                spawnSparks(o.x, 0.72f, o.z, sin(o.rotY), cos(o.rotY), 10, 5.0f)
+                audioQueue.add(AudioEvent.HIT_METAL_ENV)
+            }
             audioQueue.add(AudioEvent.CRATE_BREAK)
             shakeIntensity = maxOf(shakeIntensity, 0.085f)
+            releaseObstacleContents(o)
         } else {
-            spawnSplinters(o.x, y, o.z, 6)
+            spawnSplinters(o.x, y, o.z, if (isWeaponRack) 4 else 6)
             spawnDustPuff(o.x, (y - 0.12f).coerceAtLeast(0.28f), o.z, 3, 0.22f, 0.9f, 0.56f, 0.46f, 0.34f, 0.26f, 0.24f)
-            audioQueue.add(AudioEvent.HIT_WOOD_ENV)
+            if (isWeaponRack) {
+                spawnSparks(o.x, y, o.z, sin(o.rotY), cos(o.rotY), 6, 4.6f)
+                audioQueue.add(AudioEvent.HIT_METAL_ENV)
+            } else {
+                audioQueue.add(AudioEvent.HIT_WOOD_ENV)
+            }
             shakeIntensity = maxOf(shakeIntensity, 0.045f)
         }
+    }
+
+    private fun releaseObstacleContents(o: ObstacleSim) {
+        val frontX = sin(o.rotY)
+        val frontZ = cos(o.rotY)
+        var slot = 0
+        fun nextSpot(): Pair<Float, Float> {
+            val baseDist = maxOf(o.halfW, o.halfD) * 0.72f + 0.42f
+            return findDropSpotNear(o.x, o.z, frontX, frontZ, slot++, minDist = baseDist)
+        }
+        o.storedWeapon?.let { weapon ->
+            val (dx, dz) = nextSpot()
+            lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, dx, dz, y = 0.42f, vy = 2.8f, item = weapon))
+            o.storedWeapon = null
+        }
+        o.storedGear?.let { gear ->
+            val (dx, dz) = nextSpot()
+            lootDrops.add(LootDropSim(nextId++, LootKind.GEAR, dx, dz, y = 0.42f, vy = 2.8f, item = gear))
+            o.storedGear = null
+        }
+        if (o.storedGold > 0) {
+            val (dx, dz) = nextSpot()
+            lootDrops.add(LootDropSim(nextId++, LootKind.GOLD, dx, dz, y = 0.36f, vy = 2.9f, amount = o.storedGold))
+            o.storedGold = 0
+        }
+        if (o.storedIron > 0) {
+            val (dx, dz) = nextSpot()
+            lootDrops.add(LootDropSim(nextId++, LootKind.IRON, dx, dz, y = 0.36f, vy = 2.6f, amount = o.storedIron))
+            o.storedIron = 0
+        }
+        if (o.storedBandages > 0) {
+            val (dx, dz) = nextSpot()
+            lootDrops.add(LootDropSim(nextId++, LootKind.BANDAGE, dx, dz, y = 0.36f, vy = 2.6f, amount = o.storedBandages))
+            o.storedBandages = 0
+        }
+    }
+
+    private fun findDropSpotNear(
+        ox: Float,
+        oz: Float,
+        frontX: Float,
+        frontZ: Float,
+        slotIndex: Int,
+        minDist: Float = 0.0f
+    ): Pair<Float, Float> {
+        val probeR = 0.20f
+        if (minDist <= 0.01f && canStand(ox, oz, probeR)) return ox to oz
+
+        val sideOffset = when (slotIndex % 5) {
+            0 -> 0f
+            1 -> 0.36f
+            2 -> -0.36f
+            3 -> 0.68f
+            else -> -0.68f
+        }
+        val toHeroX = hero.x - ox
+        val toHeroZ = hero.z - oz
+        val toHeroLen = hypot(toHeroX, toHeroZ).coerceAtLeast(0.001f)
+        val hx = toHeroX / toHeroLen
+        val hz = toHeroZ / toHeroLen
+
+        val frontLen = hypot(frontX, frontZ)
+        if (frontLen > 0.1f) {
+            val fx = frontX / frontLen
+            val fz = frontZ / frontLen
+            val px = -fz
+            val pz = fx
+            val distances = floatArrayOf(minDist, minDist + 0.28f, minDist + 0.56f, minDist + 0.85f)
+            for (d in distances) {
+                val cx = ox + fx * d + px * sideOffset
+                val cz = oz + fz * d + pz * sideOffset
+                if (canStand(cx, cz, probeR)) return cx to cz
+            }
+        }
+        val heroDists = floatArrayOf(minDist.coerceAtLeast(0.45f), minDist + 0.30f, minDist + 0.60f, minDist + 0.90f)
+        val hpx = -hz
+        val hpz = hx
+        for (d in heroDists) {
+            val cx = ox + hx * d + hpx * sideOffset * 0.6f
+            val cz = oz + hz * d + hpz * sideOffset * 0.6f
+            if (canStand(cx, cz, probeR)) return cx to cz
+        }
+        val ringDists = floatArrayOf(minDist.coerceAtLeast(0.55f), minDist + 0.35f, minDist + 0.70f, minDist + 1.05f)
+        for (d in ringDists) {
+            for (k in 0 until 12) {
+                val ang = ((k + slotIndex * 2) % 12) * (PI.toFloat() / 6f)
+                val cx = ox + sin(ang) * d
+                val cz = oz + cos(ang) * d
+                if (canStand(cx, cz, probeR)) return cx to cz
+            }
+        }
+        return hero.x to hero.z
     }
 
     private fun updateObstacles(dt: Float) {
@@ -2604,8 +2712,8 @@ class DungeonSimulation(
             p.x += p.vx * dt
             p.z += p.vz * dt
             val anvilHit = floor.anvil?.let { hypot(p.x - it.x, p.z - it.z) <= 0.44f } == true
-            val brazierHit = floor.braziers.any { hypot(p.x - it.x, p.z - it.z) <= 0.34f }
-            val hitObstacle = floor.obstacles.firstOrNull { it.overlapsCircle(p.x, p.z, 0.12f) && it.height >= 0.55f }
+            val brazierHit = floor.braziers.any { it.mountY <= 1.05f && hypot(p.x - it.x, p.z - it.z) <= 0.30f }
+            val hitObstacle = floor.obstacles.firstOrNull { it.overlapsCircle(p.x, p.z, 0.12f) && it.effectiveHeight >= 0.55f }
             if (p.life <= 0f || !floor.isWalkable(p.x.toInt(), p.z.toInt()) || anvilHit || brazierHit || hitObstacle != null) {
                 val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
                 val nx = -p.vx / len
@@ -2621,7 +2729,9 @@ class DungeonSimulation(
                         audioQueue.add(AudioEvent.HIT_METAL_ENV)
                     }
                     hitObstacle != null -> {
-                        when (hitObstacle.kind.material) {
+                        if (hitObstacle.isDestructible) {
+                            damageObstacle(hitObstacle, p.damage.toFloat(), 0.78f, audioQueue)
+                        } else when (hitObstacle.kind.material) {
                             ObstacleMaterial.STONE -> {
                                 spawnDustPuff(p.x, 0.74f, p.z, 3, 0.12f, 0.9f, 0.56f, 0.52f, 0.46f, 0.30f, 0.22f)
                                 spawnStoneChips(p.x, 0.74f, p.z, nx, nz, 4)
@@ -2629,13 +2739,9 @@ class DungeonSimulation(
                                 audioQueue.add(AudioEvent.HIT_STONE)
                             }
                             ObstacleMaterial.WOOD -> {
-                                if (hitObstacle.isDestructible) {
-                                    damageObstacle(hitObstacle, p.damage.toFloat(), 0.78f, audioQueue)
-                                } else {
-                                    spawnSplinters(p.x, 0.78f, p.z, 5)
-                                    spawnDustPuff(p.x, 0.78f, p.z, 2, 0.12f, 0.8f, 0.54f, 0.44f, 0.34f, 0.26f, 0.20f)
-                                    audioQueue.add(AudioEvent.HIT_WOOD_ENV)
-                                }
+                                spawnSplinters(p.x, 0.78f, p.z, 5)
+                                spawnDustPuff(p.x, 0.78f, p.z, 2, 0.12f, 0.8f, 0.54f, 0.44f, 0.34f, 0.26f, 0.20f)
+                                audioQueue.add(AudioEvent.HIT_WOOD_ENV)
                             }
                             ObstacleMaterial.METAL -> {
                                 spawnSparks(p.x, 0.78f, p.z, nx, nz, 7, 5.0f)
@@ -2899,11 +3005,13 @@ class DungeonSimulation(
                 val b = braziers[i]
                 if (hypot(b.x - hero.x, b.z - hero.z) < 12.5f && rng.nextFloat() < 0.36f) {
                     val maxLife = 0.9f + rng.nextFloat() * 0.95f
+                    val tipX = b.x + b.wallNormalX * 0.14f
+                    val tipZ = b.z + b.wallNormalZ * 0.14f
                     particles.add(
                         ParticleSim(
-                            x = b.x + (rng.nextFloat() - 0.5f) * 0.24f,
-                            y = 0.72f + rng.nextFloat() * 0.16f,
-                            z = b.z + (rng.nextFloat() - 0.5f) * 0.24f,
+                            x = tipX + (rng.nextFloat() - 0.5f) * 0.14f,
+                            y = b.mountY + 0.26f + rng.nextFloat() * 0.12f,
+                            z = tipZ + (rng.nextFloat() - 0.5f) * 0.14f,
                             vx = (rng.nextFloat() - 0.5f) * 0.32f,
                             vy = 0.65f + rng.nextFloat() * 0.65f,
                             vz = (rng.nextFloat() - 0.5f) * 0.32f,
