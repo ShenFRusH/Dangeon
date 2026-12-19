@@ -493,6 +493,7 @@ private fun CategoryControls(
             FloatRow("Длит. боевого клича", c.warCryDurationSec, d.warCryDurationSec, 0.5f..20.0f, fivePctFloat(d.warCryDurationSec), "с", "c_cry_dur") { onUpdate(c.copy(warCryDurationSec = it)) }
             FloatRow("Бонус бега (клич)", c.warCryMoveBonusPct, d.warCryMoveBonusPct, 0f..100f, fivePctFloat(d.warCryMoveBonusPct), "%", "c_cry_mv") { onUpdate(c.copy(warCryMoveBonusPct = it)) }
             FloatRow("Бонус атаки (клич)", c.warCryAttackSpeedBonusPct, d.warCryAttackSpeedBonusPct, 0f..100f, fivePctFloat(d.warCryAttackSpeedBonusPct), "%", "c_cry_as") { onUpdate(c.copy(warCryAttackSpeedBonusPct = it)) }
+            FloatRow("Бонус урона (клич)", c.warCryDamageBonusPct, d.warCryDamageBonusPct, 0f..100f, fivePctFloat(d.warCryDamageBonusPct), "%", "c_cry_dmg", "В аддитивное ведро Урон%") { onUpdate(c.copy(warCryDamageBonusPct = it)) }
             IntRow("Дальность удара", c.meleeRangeUnits, d.meleeRangeUnits, 10..50, fivePctInt(d.meleeRangeUnits), u, "c_range") { onUpdate(c.copy(meleeRangeUnits = it)) }
             IntRow("Откаты умений", c.cooldownUnits, d.cooldownUnits, 2..60, fivePctInt(d.cooldownUnits), u, "c_cd") { onUpdate(c.copy(cooldownUnits = it)) }
         }

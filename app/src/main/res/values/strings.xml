@@ -88,7 +88,7 @@
     <string name="anvil_title">Полевая наковальня</string>
     <string name="anvil_subtitle">Короткая передышка среди сырых камней. Используйте золото забега.</string>
     <string name="anvil_rest_title">Перевязка у очага</string>
-    <string name="anvil_rest_desc">Восстанавливает 60% здоровья и +2 заряда фляги</string>
+    <string name="anvil_rest_desc">Восстанавливает 40% здоровья, +1 заряд фляги и всю выносливость</string>
     <string name="anvil_sharpen_title">Заточить оружие</string>
     <string name="anvil_sharpen_desc">+%1$d к урону текущего оружия на весь забег</string>
     <string name="anvil_forge_title">Выковать снаряжение</string>

@@ -145,7 +145,10 @@ class ProjectileSim(
     val armorPierce: Float = 0f,
     var pierceLeft: Int = 1,
     val hitIds: MutableSet<Int> = mutableSetOf(),
-    var life: Float = 2.0f
+    var life: Float = 2.0f,
+    val bonusCondPct: Float = 0f,
+    val cryActive: Boolean = false,
+    val isCrit: Boolean = false
 )
 
 enum class ParticleKind {
@@ -266,7 +269,11 @@ class HeroSim(
     var flaskAnimDuration: Float = 0.75f,
     var flaskHealPending: Boolean = false,
     var flaskGulpStage: Int = 0,
-    var staminaEmptySfxCooldown: Float = 0f
+    var staminaEmptySfxCooldown: Float = 0f,
+    var dashInvulnTimer: Float = 0f,
+    var postDashTimer: Float = 0f,
+    var evasiveBuffTimer: Float = 0f,
+    var evasiveCooldown: Float = 0f
 ) {
     var radius: Float = 0.25f
 }

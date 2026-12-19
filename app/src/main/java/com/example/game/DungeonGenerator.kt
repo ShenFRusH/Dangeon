@@ -405,11 +405,12 @@ object DungeonGenerator {
         rng: Random,
         tuning: DevTuningConfig = DevTuningConfig.DEFAULT
     ): EnemySim {
-        val hpScale = 1f + (floor - 1) * 0.26f
-        val dmgScale = 1f + (floor - 1) * 0.19f
+        val floorDelta = (floor - 1).coerceAtLeast(0)
+        val hpScale = if (kind.isBoss) 1f + floorDelta * 0.18f else 1f + floorDelta * 0.24f
+        val dmgScale = if (kind.isBoss) 1f + floorDelta * 0.14f else 1f + floorDelta * 0.26f
         val hp = (kind.baseHp * hpScale * tuning.enemyHpFactor).roundToInt().coerceAtLeast(1).toFloat()
         val dmg = (kind.baseDamage * dmgScale).roundToInt()
-        val armor = kind.armor + (floor - 1) * 2
+        val armor = kind.armor + (floorDelta * 1.5f).roundToInt()
         val name = if (kind.isBoss && floor >= 9) "${kind.title} (Тиран)" else kind.title
         return EnemySim(
             id = id,

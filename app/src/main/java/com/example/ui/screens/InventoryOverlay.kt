@@ -397,10 +397,12 @@ fun InventoryOverlay(
                     Text(stringResource(R.string.inventory_perks).uppercase(), style = MaterialTheme.typography.labelSmall, color = AshLinen)
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         state.perks.forEach { (perk, count) ->
+                            val inactiveWeapon = perk.weaponKind != null && state.weapon.weaponKind != perk.weaponKind
+                            val suffix = if (inactiveWeapon) " (треб.: ${perk.weaponKind!!.label.lowercase()})" else ""
                             Text(
-                                text = "• ${perk.title}${if (count > 1) " ×$count" else ""} — ${perk.description}",
+                                text = "• ${perk.title}${if (count > 1) " ×$count" else ""} — ${perk.description}$suffix",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ParchmentInk
+                                color = if (inactiveWeapon) AshLinen else ParchmentInk
                             )
                         }
                     }

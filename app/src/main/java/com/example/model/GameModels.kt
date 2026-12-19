@@ -103,11 +103,11 @@ enum class HeroOrigin(
 }
 
 enum class WeaponKind(val label: String, val range: Float, val arcDeg: Float, val speedMult: Float) {
-    SWORD("Меч", 1.2f, 70f, 1.0f),
-    AXE("Секира", 2.35f, 130f, 0.84f),
-    MACE("Булава", 1.95f, 105f, 0.92f),
-    SABER("Тесак", 1.90f, 110f, 1.16f),
-    HALBERD("Алебарда", 2.75f, 100f, 0.80f)
+    SWORD("Меч", 1.45f, 80f, 1.0f),
+    AXE("Секира", 2.05f, 130f, 0.84f),
+    MACE("Булава", 1.85f, 105f, 0.92f),
+    SABER("Тесак", 1.70f, 110f, 1.16f),
+    HALBERD("Алебарда", 2.60f, 90f, 0.80f)
 }
 
 enum class ArmorClass(
@@ -324,30 +324,62 @@ data class GearItem(
 }
 
 enum class StatAttribute(val label: String, val shortLabel: String, val summary: String) {
-    STR("Сила", "СИЛ", "+3 к урону и сильнее отбрасывание"),
-    AGI("Ловкость", "ЛОВ", "+2,5% шанс крита, +3% скорость атаки"),
-    VIT("Стойкость", "СТО", "+18 к макс. здоровью и крепче защита от ран"),
-    END("Выдержка", "ВЫД", "+12 к выносливости, быстрее восстановление, +2 брони")
+    STR("Сила", "СИЛ", "+2 к урону оружия за очко."),
+    AGI("Ловкость", "ЛОВ", "+5% к скорости атаки и +0.02 кл/с к бегу за каждое очко выше 4. +2% к шансу крита за очко."),
+    VIT("Стойкость", "СТО", "+4 к максимуму ОЗ за очко."),
+    END("Выдержка", "ВЫД", "+5 к максимуму выносливости и +1.0 к её восстановлению в секунду за очко.")
+}
+
+enum class PerkArchetype(val label: String) {
+    STEEL("Сталь / Урон"),
+    FORTITUDE("Стойкость / Защита"),
+    MOBILITY("Подвижность"),
+    BLOOD_CONTROL("Кровь и контроль"),
+    TACTICS("Тактика и оружие")
 }
 
 enum class PerkId(
     val title: String,
     val description: String,
     val tag: String,
-    val maxStacks: Int = 2
+    val maxStacks: Int = 2,
+    val archetype: PerkArchetype = PerkArchetype.STEEL,
+    val weaponKind: WeaponKind? = null,
+    val requiresEnemyBleed: Boolean = false
 ) {
-    KEEN_EDGE("Заточенное лезвие", "+18% ко всему физическому урону.", "Урон"),
-    DEEP_WOUND("Глубокая рана", "Удары накладывают кровотечение (урон в течение 3 с).", "Кровь"),
-    SECOND_WIND("Второе дыхание", "После рывка выносливость восстанавливается вдвое быстрее.", "Подвижность", 1),
-    TEMPERED_PLATE("Закалённые пластины", "+14 к броне и −10% получаемого урона.", "Защита"),
-    BLOOD_FERVOR("Боевой пыл", "Каждое убийство восстанавливает 8 ед. здоровья.", "Выживание"),
-    COLD_NERVE("Хладнокровие", "+12% к шансу критического удара.", "Крит"),
-    MORTAL_THRUST("Смертельный выпад", "Критические удары наносят на +40% больше урона.", "Крит"),
-    IRON_RESOLVE("Несокрушимость", "+25% к максимальному здоровью и мгновенное лечение.", "Здоровье"),
-    SPARE_FLASK("Запасная фляга", "+1 к макс. зарядам фляги и +2 заряда сейчас.", "Припасы", 2),
-    HEAVY_IMPACT("Тяжёлая поступь", "Удары сильнее отбрасывают и прерывают замах слабых врагов.", "Контроль", 1),
-    TIRELESS_MARCH("Неутомимый шаг", "+14% к скорости бега и −20% расход сил на рывок.", "Подвижность", 1),
-    WAR_VETERAN("Бывалый боец", "Боевой приём и клич перезаряжаются на 25% быстрее.", "Тактика", 1)
+    // 1–4: Steel / Damage
+    KEEN_EDGE("Заточенное лезвие", "+7% к урону. Складывается до 3 раз.", "Урон", 3, PerkArchetype.STEEL),
+    COLD_NERVE("Хладнокровие", "+8% к шансу крита (общий предел 50%).", "Крит", 2, PerkArchetype.STEEL),
+    MORTAL_THRUST("Смертельный выпад", "+25% к урону критических ударов (предел 250%).", "Крит", 2, PerkArchetype.STEEL),
+    EXECUTION("Добивание", "+20% урона по врагам с ОЗ ниже 35%.", "Урон", 2, PerkArchetype.STEEL),
+
+    // 5–8: Fortitude / Defense
+    TEMPERED_PLATE("Закалённые пластины", "+9 брони и +5 к максимуму ОЗ.", "Защита", 2, PerkArchetype.FORTITUDE),
+    IRON_RESOLVE("Несокрушимость", "+12% к максимуму ОЗ и мгновенное лечение 15%.", "Защита", 2, PerkArchetype.FORTITUDE),
+    SPARE_FLASK("Запасная фляга", "+1 к максимуму зарядов фляги и +1 заряд сейчас.", "Припасы", 2, PerkArchetype.FORTITUDE),
+    TIGHT_BANDAGE("Тугая повязка", "Фляга и бинт снимают кровотечение; оно слабее на 50%.", "Защита", 1, PerkArchetype.FORTITUDE, requiresEnemyBleed = true),
+
+    // 9–12: Mobility / Stamina
+    SECOND_WIND("Второе дыхание", "После рывка выносливость восстанавливается вдвое быстрее 2.5 с.", "Подвижность", 1, PerkArchetype.MOBILITY),
+    TIRELESS_MARCH("Неутомимый шаг", "+10% к бегу, рывок стоит на 15% меньше выносливости.", "Подвижность", 1, PerkArchetype.MOBILITY),
+    WAR_VETERAN("Бывалый боец", "−20% к откату приёма и боевого клича. Рывок не затронут.", "Тактика", 1, PerkArchetype.MOBILITY),
+    DASH_LUNGE("Выпад из рывка", "Первый удар в течение 1 с после рывка: +20% урона.", "Подвижность", 2, PerkArchetype.MOBILITY),
+
+    // 13–16: Blood / Control
+    DEEP_WOUND("Глубокая рана", "Удары вызывают кровотечение на 3 с (20% удара в секунду, боссам 50%).", "Кровь", 2, PerkArchetype.BLOOD_CONTROL),
+    BLOOD_TRAIL("Кровавый след", "+12% урона по кровоточащим врагам.", "Кровь", 2, PerkArchetype.BLOOD_CONTROL),
+    BLOOD_FERVOR("Боевой пыл", "Убийство лечит 2% макс. ОЗ (элитный враг — 6%).", "Выживание", 2, PerkArchetype.BLOOD_CONTROL),
+    HEAVY_IMPACT("Тяжёлая поступь", "Легче сбить замах (порог 20%, шанс 75%), +25% отдача. −8% к скорости атаки.", "Контроль", 1, PerkArchetype.BLOOD_CONTROL),
+
+    // 17–24: Tactics & Weapon Specialization
+    FENCER("Фехтовальщик", "Меч: окно комбо +0.15 с, 3-й удар комбо сильнее на 0.10.", "Меч", 2, PerkArchetype.TACTICS, WeaponKind.SWORD),
+    BUTCHER("Мясник", "Секира: +6% урона за каждого лишнего врага в дуге (до 3), −5% по одной цели.", "Секира", 2, PerkArchetype.TACTICS, WeaponKind.AXE),
+    CRUSHER("Крушитель", "Булава: игнорирует 18% брони, 3-й удар оглушает на 0.2 с. −8% к скорости атаки.", "Булава", 2, PerkArchetype.TACTICS, WeaponKind.MACE),
+    RAGGED_RHYTHM("Рваный ритм", "Тесак: +6% к скорости атаки; 3-й удар +20% крита, удары 1–2 −5% урона.", "Тесак", 2, PerkArchetype.TACTICS, WeaponKind.SABER),
+    POLEARM_BRACE("Упор древка", "Алебарда: +0.25 кл дальности; пронзает вторую цель, −15% ближе 1 кл.", "Алебарда", 2, PerkArchetype.TACTICS, WeaponKind.HALBERD),
+    BIG_GAME_HUNTER("Охотник на крупную дичь", "+10% урона по элитным и боссам, −5% по обычным врагам.", "Тактика", 2, PerkArchetype.TACTICS),
+    MEASURED_STEP("Выверенный шаг", "Рывок сквозь удар врага: следующий удар за 2 с наносит +40% урона.", "Тактика", 1, PerkArchetype.TACTICS),
+    FIELD_CRAFT("Полевая смекалка", "+20% золота, +1 руда с элитных и боссов, ящики чаще дают вещи.", "Добыча", 2, PerkArchetype.TACTICS)
 }
 
 enum class ForgeUpgradeType(
@@ -360,7 +392,7 @@ enum class ForgeUpgradeType(
 ) {
     TEMPER_STEEL(
         title = "Закалка стали",
-        description = "Увеличивает базовый урон всего оружия.",
+        description = "+8% к урону за уровень (до +64%).",
         maxLevel = 8,
         baseGold = 45,
         baseIron = 6,
@@ -368,7 +400,7 @@ enum class ForgeUpgradeType(
     ),
     FIT_ARMOR(
         title = "Подгонка лат",
-        description = "Повышает стартовую броню и запас здоровья.",
+        description = "+15 к максимуму ОЗ и +3 к броне за уровень.",
         maxLevel = 8,
         baseGold = 45,
         baseIron = 6,
@@ -376,7 +408,7 @@ enum class ForgeUpgradeType(
     ),
     DRILL_STAMINA(
         title = "Выучка бега",
-        description = "Повышает максимум и скорость восстановления выносливости.",
+        description = "+12 к выносливости и +8% к её восстановлению за уровень.",
         maxLevel = 6,
         baseGold = 40,
         baseIron = 5,
@@ -384,15 +416,15 @@ enum class ForgeUpgradeType(
     ),
     FIELD_SATCHEL(
         title = "Походная сумка",
-        description = "Добавляет заряды фляги и усиливает перевязку.",
+        description = "+1 заряд фляги на уровнях 1, 3 и 5. +6% к лечению фляги за уровень.",
         maxLevel = 5,
         baseGold = 60,
         baseIron = 8,
-        perLevelSummary = { lvl -> "+${lvl / 2 + (if (lvl > 0) 1 else 0)} заряд, +${lvl * 12}% лечения" }
+        perLevelSummary = { lvl -> "+${lvl / 2 + (if (lvl > 0) 1 else 0)} заряд, +${lvl * 6}% лечения" }
     ),
     KEEN_EYE(
         title = "Острый глаз",
-        description = "Увеличивает количество золота и железной руды с врагов.",
+        description = "+15% к золоту и руде из добычи за уровень (до +90%).",
         maxLevel = 6,
         baseGold = 50,
         baseIron = 5,
@@ -400,11 +432,11 @@ enum class ForgeUpgradeType(
     ),
     MASTER_HEARTH(
         title = "Именная кузня",
-        description = "Повышает шанс найти кованое, мастерское и именное снаряжение.",
+        description = "+9% к качеству добычи за уровень: выше шанс Мастерских и Именных вещей.",
         maxLevel = 6,
         baseGold = 70,
         baseIron = 10,
-        perLevelSummary = { lvl -> "+${lvl * 10}% шанс качества" }
+        perLevelSummary = { lvl -> "+${lvl * 9}% шанс качества" }
     );
 
     fun goldCostFor(nextLevel: Int): Int = (baseGold * (1.0 + (nextLevel - 1) * 0.65)).toInt()
@@ -470,14 +502,15 @@ enum class EnemyKind(
     val isElite: Boolean = false,
     val inflictsBleed: Boolean = false
 ) {
-    LOOTER("Мародёр", 62, 12, 2, 2.55f, 1.35f, 0.48f, 1.15f, 0.36f, 0.95f, 30),
-    HOUND("Боевой пёс", 50, 13, 1, 3.65f, 1.20f, 0.38f, 0.95f, 0.32f, 0.78f, 26, inflictsBleed = true),
-    CROSSBOWMAN("Арбалетчик", 56, 17, 4, 2.05f, 6.8f, 0.90f, 2.15f, 0.35f, 0.96f, 40, isRanged = true),
-    ZEALOT("Фанатик", 82, 18, 4, 3.05f, 1.50f, 0.52f, 1.05f, 0.36f, 1.02f, 46, inflictsBleed = true),
-    SPEARMAN("Копейщик", 110, 21, 10, 2.25f, 2.25f, 0.65f, 1.35f, 0.40f, 1.05f, 56),
-    EXECUTIONER("Кат в латах", 198, 33, 16, 1.85f, 2.05f, 0.95f, 1.85f, 0.48f, 1.30f, 108, isElite = true),
-    BOSS_WARDEN("Варден Корвус", 505, 35, 18, 2.15f, 2.35f, 0.85f, 1.55f, 0.62f, 1.58f, 360, isBoss = true),
-    BOSS_INQUISITOR("Грегор Кровавый", 820, 46, 22, 2.35f, 2.75f, 0.80f, 1.40f, 0.68f, 1.72f, 590, isBoss = true, inflictsBleed = true)
+    LOOTER("Мародёр", 44, 9, 2, 2.55f, 1.35f, 0.50f, 1.20f, 0.36f, 0.95f, 18),
+    HOUND("Боевой пёс", 34, 8, 1, 3.65f, 1.20f, 0.40f, 1.05f, 0.32f, 0.78f, 16, inflictsBleed = true),
+    CROSSBOWMAN("Арбалетчик", 36, 12, 2, 2.05f, 6.8f, 0.95f, 2.30f, 0.35f, 0.96f, 24, isRanged = true),
+    ZEALOT("Фанатик", 56, 12, 3, 3.05f, 1.50f, 0.55f, 1.15f, 0.36f, 1.02f, 28, inflictsBleed = true),
+    SPEARMAN("Копейщик", 76, 14, 8, 2.25f, 2.25f, 0.70f, 1.40f, 0.40f, 1.05f, 34),
+    EXECUTIONER("Кат в латах", 220, 19, 12, 1.85f, 2.05f, 1.00f, 1.90f, 0.48f, 1.30f, 80, isElite = true),
+    // Boss base HP preserved (505 / 820) because decision 5.4 was not confirmed
+    BOSS_WARDEN("Варден Корвус", 505, 21, 14, 2.15f, 2.35f, 0.90f, 1.60f, 0.62f, 1.58f, 260, isBoss = true),
+    BOSS_INQUISITOR("Грегор Кровавый", 820, 27, 18, 2.35f, 2.75f, 0.85f, 1.50f, 0.68f, 1.72f, 400, isBoss = true, inflictsBleed = true)
 }
 
 @JsonClass(generateAdapter = true)
@@ -611,7 +644,20 @@ data class ComputedHeroStats(
     val activeSetBonuses: List<String> = emptyList(),
     val damageTakenMult: Float = 1f,
     val dashCostMult: Float = 1f,
-    val breakdown: StatBreakdown = StatBreakdown()
+    val breakdown: StatBreakdown = StatBreakdown(),
+    val baseDamageBucketPct: Float = 0f,
+    val healOnKillPct: Float = 0f,
+    val executionStacks: Int = 0,
+    val dashLungeStacks: Int = 0,
+    val bloodTrailStacks: Int = 0,
+    val fencerStacks: Int = 0,
+    val butcherStacks: Int = 0,
+    val crusherStacks: Int = 0,
+    val raggedRhythmStacks: Int = 0,
+    val polearmBraceStacks: Int = 0,
+    val bigGameHunterStacks: Int = 0,
+    val measuredStep: Boolean = false,
+    val fieldCraftStacks: Int = 0
 )
 
 data class HudSnapshot(

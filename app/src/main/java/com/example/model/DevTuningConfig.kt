@@ -43,21 +43,21 @@ data class DevTuningConfig(
 
     // 3. Hero concrete stats (from Section 2)
     val godMode: Boolean = false,
-    val baseHp: Int = 15,
-    val hpPerVit: Int = 2,
-    val baseStamina: Int = 20,
+    val baseHp: Int = 20,
+    val hpPerVit: Int = 4,
+    val baseStamina: Int = 40,
     val staminaPerEnd: Int = 5,
-    val baseStaminaRegen: Float = 5.0f,
-    val staminaRegenPerEnd: Float = 1.5f,
+    val baseStaminaRegen: Float = 4.0f,
+    val staminaRegenPerEnd: Float = 1.0f,
     val damagePerStr: Int = 2,
     val damageSpreadMinPct: Int = 85,
     val damageSpreadMaxPct: Int = 100,
     val baseCritChancePct: Float = 5.0f,
-    val critPerAgiPct: Float = 2.5f,
+    val critPerAgiPct: Float = 2.0f,
     val baseCritDamagePct: Float = 150.0f,
     val attackSpeedPerAgiPct: Float = 5.0f,
     val baseFlasks: Int = 3,
-    val flaskHealPct: Float = 25.0f,
+    val flaskHealPct: Float = 35.0f,
     val hitInvulnSec: Float = 0.20f,
 
     // 4. Combat concrete timings & distances
@@ -73,10 +73,11 @@ data class DevTuningConfig(
     val knockbackDistStep12: Float = 0.20f,
     val knockbackDistStep3: Float = 0.40f,
     val attackMoveSpeedRatio: Float = 0.15f,
-    val warCryCooldownSec: Float = 15.0f,
+    val warCryCooldownSec: Float = 16.0f,
     val warCryDurationSec: Float = 4.0f,
-    val warCryMoveBonusPct: Float = 15.0f,
-    val warCryAttackSpeedBonusPct: Float = 20.0f,
+    val warCryMoveBonusPct: Float = 12.0f,
+    val warCryAttackSpeedBonusPct: Float = 15.0f,
+    val warCryDamageBonusPct: Float = 20.0f,
     val meleeRangeUnits: Int = BASE_UNITS,
     val cooldownUnits: Int = BASE_UNITS,
 
@@ -192,6 +193,7 @@ data class DevTuningConfig(
             warCryDurationSec = clean(warCryDurationSec, DEFAULT.warCryDurationSec, 0.5f, 20.0f),
             warCryMoveBonusPct = clean(warCryMoveBonusPct, DEFAULT.warCryMoveBonusPct, 0f, 100f),
             warCryAttackSpeedBonusPct = clean(warCryAttackSpeedBonusPct, DEFAULT.warCryAttackSpeedBonusPct, 0f, 100f),
+            warCryDamageBonusPct = clean(warCryDamageBonusPct, DEFAULT.warCryDamageBonusPct, 0f, 100f),
             meleeRangeUnits = meleeRangeUnits.coerceIn(10, 50),
             cooldownUnits = cooldownUnits.coerceIn(2, 60),
 
@@ -280,6 +282,7 @@ data class DevTuningConfig(
             warCryDurationSec = DEFAULT.warCryDurationSec,
             warCryMoveBonusPct = DEFAULT.warCryMoveBonusPct,
             warCryAttackSpeedBonusPct = DEFAULT.warCryAttackSpeedBonusPct,
+            warCryDamageBonusPct = DEFAULT.warCryDamageBonusPct,
             meleeRangeUnits = DEFAULT.meleeRangeUnits,
             cooldownUnits = DEFAULT.cooldownUnits
         )
@@ -405,6 +408,7 @@ data class DevTuningConfig(
                 f("Длит. боевого клича", warCryDurationSec, DEFAULT.warCryDurationSec, "с")
                 f("Бонус бега (клич)", warCryMoveBonusPct, DEFAULT.warCryMoveBonusPct, "%")
                 f("Бонус атаки (клич)", warCryAttackSpeedBonusPct, DEFAULT.warCryAttackSpeedBonusPct, "%")
+                f("Бонус урона (клич)", warCryDamageBonusPct, DEFAULT.warCryDamageBonusPct, "%")
                 i("Дальность удара", meleeRangeUnits, DEFAULT.meleeRangeUnits, UNIT_LABEL)
                 i("Откаты умений", cooldownUnits, DEFAULT.cooldownUnits, UNIT_LABEL)
             }

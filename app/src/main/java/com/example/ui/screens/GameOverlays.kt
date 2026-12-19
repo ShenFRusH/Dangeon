@@ -187,7 +187,12 @@ fun LevelUpOverlay(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(perk.title, style = MaterialTheme.typography.titleLarge, color = if (sel) BrassBright else ParchmentInk)
+                                Text(
+                                    text = perk.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (sel) BrassBright else ParchmentInk,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
                                 Text(perk.tag.uppercase(), style = MaterialTheme.typography.labelSmall, color = TorchEmber)
                             }
                             Spacer(Modifier.height(2.dp))

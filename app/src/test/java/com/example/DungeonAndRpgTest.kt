@@ -204,18 +204,18 @@ class DungeonAndRpgTest {
             origin.baseStr, origin.baseAgi, origin.baseVit, origin.baseEnd,
             wpn, off, null, null, emptyList(), emptyMap(), DevTuningConfig.DEFAULT
         )
-        assertEquals(31, baseStats.maxHp) // 15 + 4*2 + 8 shield bonus HP
-        assertEquals(45f, baseStats.maxStamina, 0.01f) // 20 + 5*5
-        assertEquals(12.5f, baseStats.staminaRegen, 0.01f) // 5 + 5*1.5
+        assertEquals(44, baseStats.maxHp) // 20 + 4*4 + 8 shield bonus HP
+        assertEquals(65f, baseStats.maxStamina, 0.01f) // 40 + 5*5
+        assertEquals(9.0f, baseStats.staminaRegen, 0.01f) // 4 + 5*1.0
         assertEquals(4, baseStats.armor) // Shield only, no armor from END
         assertEquals(13, baseStats.damageMin) // (7 + 4*2) * 0.85 rounded = 13
         assertEquals(15, baseStats.damageMax) // 7 + 4*2 = 15
-        assertEquals(20f, baseStats.critChancePct, 0.01f) // 5 + 6*2.5
+        assertEquals(17f, baseStats.critChancePct, 0.01f) // 5 + 6*2.0
         assertEquals(1.5f, baseStats.critMult, 0.01f)
         assertEquals(2.24f, baseStats.moveSpeed, 0.01f) // 2.2 + (6-4)*0.02
         assertEquals(1.10f, baseStats.attackSpeedMult, 0.01f) // 1.0 * (1 + (6-4)*0.05)
         assertEquals(3, baseStats.maxFlasks)
-        assertEquals(8, baseStats.flaskHealAmount) // 25% of 31 rounded = 8
+        assertEquals(15, baseStats.flaskHealAmount) // 35% of 44 rounded = 15
 
         // Verify EXECUTIONER has 0 armor (no armor from END)
         val exec = HeroOrigin.EXECUTIONER
@@ -280,7 +280,7 @@ class DungeonAndRpgTest {
 
         val sharpened = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS).copy(sharpenCount = 2)
         assertEquals(7f * 1.03f, sharpened.rawTotalDamage, 0.001f)
-        assertEquals(1.2f, com.example.model.WeaponKind.SWORD.range, 0.001f)
+        assertEquals(1.45f, com.example.model.WeaponKind.SWORD.range, 0.001f)
         assertEquals(0.50f, DevTuningConfig.DEFAULT.attackDurStep12Sec, 0.001f)
         assertEquals(0.85f, DevTuningConfig.DEFAULT.attackDurStep3Sec, 0.001f)
     }
@@ -492,8 +492,8 @@ class DungeonAndRpgTest {
 
     @Test
     fun rebalancedEnemiesAndAudioCatalog() {
-        assertEquals(62, com.example.model.EnemyKind.LOOTER.baseHp)
-        assertEquals(198, com.example.model.EnemyKind.EXECUTIONER.baseHp)
+        assertEquals(44, com.example.model.EnemyKind.LOOTER.baseHp)
+        assertEquals(220, com.example.model.EnemyKind.EXECUTIONER.baseHp)
         assertEquals(505, com.example.model.EnemyKind.BOSS_WARDEN.baseHp)
         assertEquals(820, com.example.model.EnemyKind.BOSS_INQUISITOR.baseHp)
 
@@ -509,5 +509,127 @@ class DungeonAndRpgTest {
 
         assertEquals(6, com.example.model.ArmorSetId.entries.size)
         assertEquals(39, com.example.model.AudioEvent.entries.size)
+    }
+
+    @Test
+    fun balanceV2PerksCapsAndDecisionsRespected() {
+        val allWeapons = com.example.model.WeaponKind.entries.toSet()
+        assertEquals(24, PerkId.entries.size)
+
+        val rng = Random(2026)
+        repeat(150) {
+            val offer = LootAndPerks.rollPerkChoices(
+                currentPerks = emptyList(),
+                rng = rng,
+                ownedWeaponKinds = allWeapons,
+                enemyBleedEnabled = false
+            )
+            assertEquals(3, offer.size)
+            assertTrue("TIGHT_BANDAGE must stay excluded when enemy bleed is off", PerkId.TIGHT_BANDAGE !in offer)
+            assertTrue("At most 1 weapon perk per offer: $offer", offer.count { it.weaponKind != null } <= 1)
+        }
+
+        val taken = listOf(PerkId.KEEN_EDGE, PerkId.TEMPERED_PLATE)
+        val takenArchetypes = taken.map { it.archetype }.toSet()
+        repeat(100) {
+            val offer = LootAndPerks.rollPerkChoices(
+                currentPerks = taken,
+                rng = rng,
+                ownedWeaponKinds = setOf(com.example.model.WeaponKind.SWORD),
+                enemyBleedEnabled = false
+            )
+            assertTrue(offer.none { it.weaponKind != null && it.weaponKind != com.example.model.WeaponKind.SWORD })
+            assertTrue(
+                "Offer must include at least one untaken archetype: $offer",
+                offer.any { it.archetype !in takenArchetypes }
+            )
+        }
+
+        val sword = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS)
+        val saber = LootAndPerks.startingWeapon(HeroOrigin.RANGER)
+        val lvl1 = LootAndPerks.computeHeroStats(4, 6, 4, 5, sword, null, null, null, emptyList(), emptyMap(), level = 1)
+        val lvl5 = LootAndPerks.computeHeroStats(4, 6, 4, 5, sword, null, null, null, emptyList(), emptyMap(), level = 5)
+        assertEquals(lvl1.maxHp + 12, lvl5.maxHp) // +3 HP per level above 1
+
+        // Caps: crit 50%, crit mult 2.5x, attack speed 2.5x
+        val capped = LootAndPerks.computeHeroStats(
+            str = 10, agi = 80, vit = 5, end = 5,
+            weapon = saber, offhand = null, armor = null, helm = null,
+            perks = listOf(
+                PerkId.COLD_NERVE, PerkId.COLD_NERVE,
+                PerkId.MORTAL_THRUST, PerkId.MORTAL_THRUST,
+                PerkId.RAGGED_RHYTHM, PerkId.RAGGED_RHYTHM
+            ),
+            forgeLevels = emptyMap(),
+            tuning = DevTuningConfig.DEFAULT.copy(baseCritDamagePct = 230f)
+        )
+        assertEquals(50f, capped.critChancePct, 0.001f)
+        assertEquals(2.5f, capped.critMult, 0.001f)
+        assertEquals(2.5f, capped.attackSpeedMult, 0.001f)
+
+        // TIRELESS_MARCH: dash cost 15 -> 13 (ceil(12.75)) and +10% move speed
+        assertEquals(15f, DevTuningConfig.DEFAULT.dashStaminaCost, 0.001f)
+        assertEquals(20f, DevTuningConfig.DEFAULT.warCryDamageBonusPct, 0.001f)
+        val tireless = LootAndPerks.computeHeroStats(
+            4, 6, 4, 5, sword, null, null, null,
+            listOf(PerkId.TIRELESS_MARCH), emptyMap()
+        )
+        assertEquals(13f, tireless.dashCost, 0.001f)
+        assertEquals(lvl1.moveSpeed * 1.10f, tireless.moveSpeed, 0.001f)
+
+        // TEMPERED_PLATE (+9 armor, +5 HP/stack) and additive KEEN_EDGE (+7%) + TEMPER_STEEL (+8%)
+        val plateAndEdge = LootAndPerks.computeHeroStats(
+            4, 6, 4, 5, sword, null, null, null,
+            listOf(PerkId.TEMPERED_PLATE, PerkId.TEMPERED_PLATE, PerkId.KEEN_EDGE),
+            mapOf(ForgeUpgradeType.TEMPER_STEEL to 1)
+        )
+        assertEquals(lvl1.armor + 18, plateAndEdge.armor)
+        assertEquals(lvl1.maxHp + 10, plateAndEdge.maxHp)
+        assertEquals(0.15f, plateAndEdge.baseDamageBucketPct, 0.0001f)
+
+        // WAR_VETERAN: cooldownMult 0.80, must NOT reduce dash cooldown
+        val veteranStats = LootAndPerks.computeHeroStats(
+            4, 6, 4, 5, sword, null, null, null,
+            listOf(PerkId.WAR_VETERAN), emptyMap()
+        )
+        assertEquals(0.80f, veteranStats.cooldownMult, 0.001f)
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val cfg = DevTuningConfig.DEFAULT
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val snapshot = sim.exportSnapshot().copy(perks = listOf(PerkId.WAR_VETERAN))
+        sim.restoreRun(snapshot, emptyMap())
+        assertEquals(0.80f, sim.stats.cooldownMult, 0.001f)
+        sim.hero.dashCooldown = 0f
+        input.triggerDash()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue(
+            "WAR_VETERAN must not reduce dashCooldown (expected ~${cfg.dashCooldown}, got ${sim.hero.dashCooldown})",
+            sim.hero.dashCooldown >= cfg.dashCooldown - 0.02f && sim.hero.dashCooldown <= cfg.dashCooldown + 0.001f
+        )
+
+        // Rejected Section 5 items stay intact
+        assertEquals(9, HeroOrigin.RANGER.baseAgi)
+        assertEquals(12, HeroOrigin.RANGER.startingWeaponDmg)
+        val testBlade = com.example.model.GearItem(
+            id = "t", name = "Клинок", slot = com.example.model.EquipSlot.WEAPON,
+            rarity = ItemRarity.WORN, weaponKind = com.example.model.WeaponKind.SWORD,
+            damage = 100, sharpenCount = 2
+        )
+        assertEquals(103f, testBlade.rawTotalDamage, 0.001f)
+        assertEquals(1.15f, cfg.comboDmgStep3, 0.001f)
+        assertTrue(ForgeUpgradeType.FIELD_SATCHEL.perLevelSummary(2).contains("+12%"))
+        assertTrue(ForgeUpgradeType.MASTER_HEARTH.perLevelSummary(2).contains("+18%"))
+
+        // Split floor scaling on floor 3 (delta = 2, armor +3)
+        val looterF3 = DungeonGenerator.spawnEnemy(1, com.example.model.EnemyKind.LOOTER, 5f, 5f, 3, Random(1))
+        assertEquals(14, looterF3.damage) // round(9 * 1.52)
+        assertEquals(5, looterF3.armor)   // 2 + 3
+        val wardenF3 = DungeonGenerator.spawnEnemy(2, com.example.model.EnemyKind.BOSS_WARDEN, 8f, 8f, 3, Random(1))
+        assertEquals(687f, wardenF3.maxHp, 0.01f) // round(505 * 1.36)
+        assertEquals(27, wardenF3.damage)         // round(21 * 1.28)
+        assertEquals(17, wardenF3.armor)          // 14 + 3
     }
 }

@@ -14,6 +14,7 @@ import com.example.model.PerkId
 import com.example.model.StatBreakdown
 import com.example.model.WeaponKind
 import java.util.UUID
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -194,9 +195,27 @@ object LootAndPerks {
 
         val baseArmor = when (slot) {
             EquipSlot.ARMOR -> when (cls) {
+                ArmorClass.LIGHT -> 3f
+                ArmorClass.MEDIUM -> 8f
+                ArmorClass.HEAVY -> 13f
+            }
+            EquipSlot.HELM -> when (cls) {
+                ArmorClass.LIGHT -> 2f
+                ArmorClass.MEDIUM -> 4f
+                ArmorClass.HEAVY -> 6f
+            }
+            EquipSlot.OFFHAND -> when (cls) {
+                ArmorClass.LIGHT -> 2f
+                ArmorClass.MEDIUM -> 5f
+                ArmorClass.HEAVY -> 8f
+            }
+            EquipSlot.WEAPON -> 0f
+        }
+        val baseHp = when (slot) {
+            EquipSlot.ARMOR -> when (cls) {
                 ArmorClass.LIGHT -> 4f
-                ArmorClass.MEDIUM -> 9f
-                ArmorClass.HEAVY -> 15f
+                ArmorClass.MEDIUM -> 8f
+                ArmorClass.HEAVY -> 14f
             }
             EquipSlot.HELM -> when (cls) {
                 ArmorClass.LIGHT -> 2f
@@ -204,27 +223,9 @@ object LootAndPerks {
                 ArmorClass.HEAVY -> 7f
             }
             EquipSlot.OFFHAND -> when (cls) {
-                ArmorClass.LIGHT -> 3f
-                ArmorClass.MEDIUM -> 6f
-                ArmorClass.HEAVY -> 10f
-            }
-            EquipSlot.WEAPON -> 0f
-        }
-        val baseHp = when (slot) {
-            EquipSlot.ARMOR -> when (cls) {
-                ArmorClass.LIGHT -> 6f
-                ArmorClass.MEDIUM -> 12f
-                ArmorClass.HEAVY -> 20f
-            }
-            EquipSlot.HELM -> when (cls) {
-                ArmorClass.LIGHT -> 3f
-                ArmorClass.MEDIUM -> 6f
-                ArmorClass.HEAVY -> 10f
-            }
-            EquipSlot.OFFHAND -> when (cls) {
                 ArmorClass.LIGHT -> 2f
-                ArmorClass.MEDIUM -> 7f
-                ArmorClass.HEAVY -> 12f
+                ArmorClass.MEDIUM -> 5f
+                ArmorClass.HEAVY -> 8f
             }
             EquipSlot.WEAPON -> 0f
         }
@@ -351,14 +352,14 @@ object LootAndPerks {
         val kind = WeaponKind.entries.random(rng)
         val base = weaponBaseNames[kind]!!.random(rng)
         val baseDmg = when (kind) {
-            WeaponKind.SWORD -> 8f
+            WeaponKind.SWORD -> 9f
             WeaponKind.AXE -> 11f
             WeaponKind.MACE -> 10f
-            WeaponKind.SABER -> 9f
+            WeaponKind.SABER -> 8f
             WeaponKind.HALBERD -> 11f
         }
         val crit = when (kind) {
-            WeaponKind.SABER -> 5 + rarity.ordinal * 3
+            WeaponKind.SABER -> 4 + rarity.ordinal * 2
             WeaponKind.HALBERD -> 3 + rarity.ordinal * 2
             else -> when (rarity) {
                 ItemRarity.MASTERWORK -> 4
@@ -407,9 +408,10 @@ object LootAndPerks {
         helm: GearItem?,
         perks: List<PerkId>,
         forgeLevels: Map<ForgeUpgradeType, Int>,
-        tuning: DevTuningConfig = DevTuningConfig.DEFAULT
+        tuning: DevTuningConfig = DevTuningConfig.DEFAULT,
+        level: Int = 1
     ): ComputedHeroStats {
-        fun stacks(p: PerkId) = perks.count { it == p }
+        fun stacks(p: PerkId) = perks.count { it == p }.coerceAtMost(p.maxStacks)
         fun forge(f: ForgeUpgradeType) = forgeLevels[f] ?: 0
 
         val gear = listOfNotNull(weapon, offhand, armor, helm)
@@ -450,29 +452,43 @@ object LootAndPerks {
             }
         }
 
-        val ironResolveMult = 1f + stacks(PerkId.IRON_RESOLVE) * 0.25f
-        val keenEdgeMult = 1f + stacks(PerkId.KEEN_EDGE) * 0.18f
-        val temperSteelMult = 1f + forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f
-        val dmgMult = keenEdgeMult * temperSteelMult
+        val levelHpBonus = (level - 1).coerceAtLeast(0) * 3
+        val plateStacks = stacks(PerkId.TEMPERED_PLATE)
+        val plateHpBonus = plateStacks * 5
+        val ironResolveMult = 1f + stacks(PerkId.IRON_RESOLVE) * 0.12f
+        // Additive "Урон%" bucket (forge TEMPER_STEEL kept at +8%/lvl per rejected decision 5.5)
+        val baseDamageBucketPct = forge(ForgeUpgradeType.TEMPER_STEEL) * 0.08f + stacks(PerkId.KEEN_EDGE) * 0.07f
+        val dmgMult = 1f + baseDamageBucketPct
         val dmgMinFrac = tuning.damageSpreadMinPct / 100f
         val dmgMaxFrac = tuning.damageSpreadMaxPct / 100f
         val tireless = stacks(PerkId.TIRELESS_MARCH) > 0
+        val heavyImpact = stacks(PerkId.HEAVY_IMPACT) > 0
+        val heavyAtkSpeedMult = if (heavyImpact) 0.92f else 1f
+        val fencerActive = if (weapon.weaponKind == WeaponKind.SWORD) stacks(PerkId.FENCER) else 0
+        val butcherActive = if (weapon.weaponKind == WeaponKind.AXE) stacks(PerkId.BUTCHER) else 0
+        val crusherActive = if (weapon.weaponKind == WeaponKind.MACE) stacks(PerkId.CRUSHER) else 0
+        val raggedActive = if (weapon.weaponKind == WeaponKind.SABER) stacks(PerkId.RAGGED_RHYTHM) else 0
+        val polearmActive = if (weapon.weaponKind == WeaponKind.HALBERD) stacks(PerkId.POLEARM_BRACE) else 0
 
         // --- Pure BASE stats (level + attributes + perks + permanent forge, NO gear/weight/class) ---
-        val baseMaxHpRaw = tuning.baseHp + vit * tuning.hpPerVit + forge(ForgeUpgradeType.FIT_ARMOR) * 15
+        val baseMaxHpRaw = tuning.baseHp + vit * tuning.hpPerVit + levelHpBonus + plateHpBonus +
+            forge(ForgeUpgradeType.FIT_ARMOR) * 15
         val baseMaxHp = (baseMaxHpRaw * ironResolveMult).roundToInt().coerceAtLeast(1)
         val baseMaxStamina = (tuning.baseStamina.toFloat() + end * tuning.staminaPerEnd +
             forge(ForgeUpgradeType.DRILL_STAMINA) * 12f).coerceAtLeast(5f)
-        val baseArmor = (forge(ForgeUpgradeType.FIT_ARMOR) * 3 + stacks(PerkId.TEMPERED_PLATE) * 14).coerceAtLeast(0)
+        val baseArmor = (forge(ForgeUpgradeType.FIT_ARMOR) * 3 + plateStacks * 9).coerceAtLeast(0)
         val baseRawDmg = str * tuning.damagePerStr
         val baseDmgMin = (baseRawDmg * dmgMult * dmgMinFrac).roundToInt().coerceAtLeast(0)
         val baseDmgMax = (baseRawDmg * dmgMult * dmgMaxFrac).roundToInt().coerceAtLeast(baseDmgMin)
         val baseDmgAvg = ((baseDmgMin + baseDmgMax) * 0.5f).roundToInt()
-        val baseCritChance = (tuning.baseCritChancePct + agi * tuning.critPerAgiPct + stacks(PerkId.COLD_NERVE) * 12f).coerceIn(0f, 100f)
-        val baseCritDmgPct = (tuning.baseCritDamagePct + stacks(PerkId.MORTAL_THRUST) * 40f).roundToInt().coerceAtLeast(100)
-        val baseAttackSpeed = (1f + (agi - 4) * (tuning.attackSpeedPerAgiPct / 100f)).coerceIn(0.5f, 2.5f)
+        val baseCritChance = (tuning.baseCritChancePct + agi * tuning.critPerAgiPct +
+            stacks(PerkId.COLD_NERVE) * 8f).coerceIn(0f, 50f)
+        val baseCritDmgPct = (tuning.baseCritDamagePct + stacks(PerkId.MORTAL_THRUST) * 25f)
+            .roundToInt().coerceIn(100, 250)
+        val baseAttackSpeed = ((1f + (agi - 4) * (tuning.attackSpeedPerAgiPct / 100f)).coerceIn(0.5f, 2.5f) *
+            heavyAtkSpeedMult).coerceIn(0.3f, 2.5f)
         val baseMoveSpeed = ((tuning.moveSpeed + (agi - 4) * tuning.moveSpeedPerAgi) *
-            (if (tireless) 1.14f else 1f)).coerceIn(1.0f, 14.0f)
+            (if (tireless) 1.10f else 1f)).coerceIn(1.0f, 14.0f)
 
         // --- FULL stats (with gear, durability scaling, armor class buffs/debuffs, set bonuses & weight) ---
         val gearArmorRaw = gear.sumOf { it.effectiveArmor } + setArmor
@@ -481,7 +497,8 @@ object LootAndPerks {
 
         val gearHpRaw = gear.sumOf { it.effectiveBonusHp } + setHp
         val classHpMult = dominantArmorClass?.hpMult ?: 1.0f
-        val totalHpPreMult = tuning.baseHp + tVit * tuning.hpPerVit + gearHpRaw + forge(ForgeUpgradeType.FIT_ARMOR) * 15
+        val totalHpPreMult = tuning.baseHp + tVit * tuning.hpPerVit + levelHpBonus + plateHpBonus +
+            gearHpRaw + forge(ForgeUpgradeType.FIT_ARMOR) * 15
         val maxHp = (totalHpPreMult * ironResolveMult * classHpMult).roundToInt().coerceAtLeast(1)
 
         val maxStamina = (tuning.baseStamina.toFloat() + tEnd * tuning.staminaPerEnd +
@@ -500,15 +517,16 @@ object LootAndPerks {
         val classCritBonus = dominantArmorClass?.critBonusPct ?: 0
         val critChance = (tuning.baseCritChancePct + tAgi * tuning.critPerAgiPct +
             gear.sumOf { it.effectiveCritBonusPct } + setCritPct + classCritBonus +
-            stacks(PerkId.COLD_NERVE) * 12f).coerceIn(0f, 100f)
-        val critDmgPct = (baseCritDmgPct + setCritDmgPct).coerceAtLeast(100)
+            stacks(PerkId.COLD_NERVE) * 8f).coerceIn(0f, 50f)
+        val critDmgPct = (baseCritDmgPct + setCritDmgPct).coerceIn(100, 250)
         val critMult = critDmgPct / 100f
 
         val wpnSpeed = weapon.weaponKind?.speedMult ?: 1f
         val classAtkSpeedMult = dominantArmorClass?.attackSpeedMult ?: 1.0f
-        val attackSpeedMult = (wpnSpeed * classAtkSpeedMult *
+        val wpnPerkAtkSpeedMult = (if (crusherActive > 0) 0.92f else 1f) * (1f + raggedActive * 0.06f)
+        val attackSpeedMult = (wpnSpeed * classAtkSpeedMult * heavyAtkSpeedMult * wpnPerkAtkSpeedMult *
             (1f + (tAgi - 4) * (tuning.attackSpeedPerAgiPct / 100f)).coerceIn(0.5f, 2.5f) + setAttackSpeed)
-            .coerceIn(0.3f, 4.0f)
+            .coerceIn(0.3f, 2.5f)
 
         val classMoveMult = dominantArmorClass?.moveSpeedMult ?: 1.0f
         val excessKg = when (loadTier) {
@@ -518,7 +536,7 @@ object LootAndPerks {
         }
         val weightPenalty = excessKg * loadTier.speedPenaltyPerKg
         val moveSpeed = (((tuning.moveSpeed + (tAgi - 4) * tuning.moveSpeedPerAgi) *
-            (if (tireless) 1.14f else 1f) * classMoveMult) + setMoveSpeed - weightPenalty)
+            (if (tireless) 1.10f else 1f) * classMoveMult) + setMoveSpeed - weightPenalty)
             .coerceIn(1.0f, 14.0f)
 
         val satchel = forge(ForgeUpgradeType.FIELD_SATCHEL)
@@ -526,13 +544,16 @@ object LootAndPerks {
         val maxFlasks = (tuning.baseFlasks + extraFlask + stacks(PerkId.SPARE_FLASK)).coerceIn(0, 15)
         val flaskHealAmount = (maxHp * (tuning.flaskHealPct / 100f + satchel * 0.06f)).roundToInt().coerceAtLeast(1)
 
-        val cooldownMult = ((if (stacks(PerkId.WAR_VETERAN) > 0) 0.75f else 1f) * tuning.cooldownFactor)
-            .coerceIn(0.05f, 5.0f)
+        // Cooldown reduction applies only to skill & war cry (never dash); perk floor is 50% of base.
+        val perkCdMult = (if (stacks(PerkId.WAR_VETERAN) > 0) 0.80f else 1f).coerceAtLeast(0.5f)
+        val cooldownMult = (perkCdMult * tuning.cooldownFactor).coerceIn(0.05f, 5.0f)
         val classDashMult = dominantArmorClass?.dashCostMult ?: 1.0f
-        val dashCost = (tuning.dashStaminaCost * (if (tireless) 0.8f else 1f) * classDashMult)
-            .coerceAtLeast(0f)
+        val rawDashCost = tuning.dashStaminaCost * (if (tireless) 0.85f else 1f) * classDashMult
+        val dashCost = (if (tireless) ceil(rawDashCost) else rawDashCost).coerceAtLeast(0f)
         val lootMult = 1f + forge(ForgeUpgradeType.KEEN_EYE) * 0.15f
         val qualityBonus = forge(ForgeUpgradeType.MASTER_HEARTH) * 0.09f
+        val healOnKillPct = stacks(PerkId.BLOOD_FERVOR) * 0.02f
+        val healOnKill = if (healOnKillPct > 0f) (maxHp * healOnKillPct).roundToInt().coerceAtLeast(1) else 0
 
         val breakdown = StatBreakdown(
             baseHp = baseMaxHp,
@@ -573,8 +594,8 @@ object LootAndPerks {
             lootMult = lootMult,
             qualityBonus = qualityBonus,
             bleedOnHit = stacks(PerkId.DEEP_WOUND),
-            healOnKill = stacks(PerkId.BLOOD_FERVOR) * 8,
-            heavyImpact = stacks(PerkId.HEAVY_IMPACT) > 0,
+            healOnKill = healOnKill,
+            heavyImpact = heavyImpact,
             secondWind = stacks(PerkId.SECOND_WIND) > 0,
             str = tStr,
             agi = tAgi,
@@ -586,15 +607,60 @@ object LootAndPerks {
             activeSetBonuses = activeSetBonuses,
             damageTakenMult = dominantArmorClass?.damageTakenMult ?: 1.0f,
             dashCostMult = classDashMult,
-            breakdown = breakdown
+            breakdown = breakdown,
+            baseDamageBucketPct = baseDamageBucketPct,
+            healOnKillPct = healOnKillPct,
+            executionStacks = stacks(PerkId.EXECUTION),
+            dashLungeStacks = stacks(PerkId.DASH_LUNGE),
+            bloodTrailStacks = stacks(PerkId.BLOOD_TRAIL),
+            fencerStacks = fencerActive,
+            butcherStacks = butcherActive,
+            crusherStacks = crusherActive,
+            raggedRhythmStacks = raggedActive,
+            polearmBraceStacks = polearmActive,
+            bigGameHunterStacks = stacks(PerkId.BIG_GAME_HUNTER),
+            measuredStep = stacks(PerkId.MEASURED_STEP) > 0,
+            fieldCraftStacks = stacks(PerkId.FIELD_CRAFT)
         )
     }
 
-    fun rollPerkChoices(currentPerks: List<PerkId>, rng: Random): List<PerkId> {
+    fun rollPerkChoices(
+        currentPerks: List<PerkId>,
+        rng: Random,
+        ownedWeaponKinds: Set<WeaponKind> = emptySet(),
+        enemyBleedEnabled: Boolean = false
+    ): List<PerkId> {
         val available = PerkId.entries.filter { perk ->
-            currentPerks.count { it == perk } < perk.maxStacks
+            currentPerks.count { it == perk } < perk.maxStacks &&
+                (!perk.requiresEnemyBleed || enemyBleedEnabled) &&
+                (perk.weaponKind == null || perk.weaponKind in ownedWeaponKinds)
         }.shuffled(rng)
-        if (available.size >= 3) return available.take(3)
-        return (available + PerkId.entries.shuffled(rng)).distinct().take(3)
+        if (available.isEmpty()) return emptyList()
+
+        val result = ArrayList<PerkId>(3)
+        val takenArchetypes = currentPerks.map { it.archetype }.toSet()
+
+        // Guarantee at least one perk from an archetype the player has not picked yet, if available
+        val unseen = available.firstOrNull { it.archetype !in takenArchetypes }
+        if (unseen != null) {
+            result.add(unseen)
+        }
+
+        // Fill up to 3 with at most one weapon-specific perk per offer
+        for (perk in available) {
+            if (result.size >= 3) break
+            if (perk in result) continue
+            if (perk.weaponKind != null && result.any { it.weaponKind != null }) continue
+            result.add(perk)
+        }
+
+        // Relax the single-weapon-perk cap only if fewer than 3 choices remain
+        if (result.size < 3) {
+            for (perk in available) {
+                if (result.size >= 3) break
+                if (perk !in result) result.add(perk)
+            }
+        }
+        return result
     }
 }
