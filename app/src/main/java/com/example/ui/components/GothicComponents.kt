@@ -511,23 +511,26 @@ fun CombatActionButton(
     cooldownFraction: Float = 0f,
     activeFraction: Float = 0f,
     enabled: Boolean = true,
+    dimOnCooldown: Boolean = true,
     badge: String? = null,
     tag: String = ""
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val ready = cooldownFraction <= 0.01f && enabled
+    val ready = (!dimOnCooldown || cooldownFraction <= 0.01f) && enabled
+    val currentOnPress = androidx.compose.runtime.rememberUpdatedState(onPress)
+    val currentOnHoldChanged = androidx.compose.runtime.rememberUpdatedState(onHoldChanged)
 
     Box(
         modifier = modifier
             .size(sizeDp.coerceAtLeast(48.dp))
             .semantics { contentDescription = contentDesc }
             .then(if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier)
-            .pointerInput(onPress, onHoldChanged) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     pressed = true
-                    onPress()
-                    onHoldChanged?.invoke(true)
+                    currentOnPress.value()
+                    currentOnHoldChanged.value?.invoke(true)
                     down.consume()
                     while (true) {
                         val ev = awaitPointerEvent()
@@ -535,7 +538,7 @@ fun CombatActionButton(
                         if (!ch.pressed) break
                     }
                     pressed = false
-                    onHoldChanged?.invoke(false)
+                    currentOnHoldChanged.value?.invoke(false)
                 }
             },
         contentAlignment = Alignment.Center
@@ -564,7 +567,7 @@ fun CombatActionButton(
         if (cooldownFraction > 0.01f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawArc(
-                    color = ObsidianVoid.copy(alpha = 0.72f),
+                    color = ObsidianVoid.copy(alpha = if (dimOnCooldown) 0.72f else 0.42f),
                     startAngle = -90f,
                     sweepAngle = 360f * cooldownFraction.coerceIn(0f, 1f),
                     useCenter = true

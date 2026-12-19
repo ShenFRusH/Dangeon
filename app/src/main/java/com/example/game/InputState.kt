@@ -18,6 +18,9 @@ class InputState(
     var attackHeld: Boolean = false
 
     @Volatile
+    var blockHeld: Boolean = false
+
+    @Volatile
     private var attackPressedAt: Long = 0L
 
     @Volatile
@@ -25,6 +28,9 @@ class InputState(
 
     @Volatile
     private var skillPressedAt: Long = 0L
+
+    @Volatile
+    private var blockPressedAt: Long = 0L
 
     @Volatile
     private var cryPressedAt: Long = 0L
@@ -47,6 +53,16 @@ class InputState(
 
     fun triggerSkill() {
         skillPressedAt = clockMs()
+    }
+
+    fun setSkillHeld(held: Boolean) {
+        if (held && !blockHeld) {
+            blockPressedAt = clockMs()
+        }
+        blockHeld = held
+        if (!held) {
+            blockPressedAt = 0L
+        }
     }
 
     fun triggerCry() {
@@ -73,6 +89,7 @@ class InputState(
 
     fun consumeDash(): Boolean = consume(dashPressedAt) { dashPressedAt = 0L }
     fun consumeSkill(): Boolean = consume(skillPressedAt) { skillPressedAt = 0L }
+    fun consumeBlockStart(): Boolean = consume(blockPressedAt) { blockPressedAt = 0L }
     fun consumeCry(): Boolean = consume(cryPressedAt) { cryPressedAt = 0L }
     fun consumeFlask(): Boolean = consume(flaskPressedAt) { flaskPressedAt = 0L }
 
@@ -87,9 +104,11 @@ class InputState(
         moveScreenX = 0f
         moveScreenY = 0f
         attackHeld = false
+        blockHeld = false
         attackPressedAt = 0L
         dashPressedAt = 0L
         skillPressedAt = 0L
+        blockPressedAt = 0L
         cryPressedAt = 0L
         flaskPressedAt = 0L
     }

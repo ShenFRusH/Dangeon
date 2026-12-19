@@ -798,4 +798,172 @@ class DungeonAndRpgTest {
         assertTrue("Expected stone chips when bolt hits wall", ParticleKind.STONE in seenParticles)
         assertTrue("Expected sparks when bolt hits wall", ParticleKind.SPARK in seenParticles)
     }
+
+    @Test
+    fun enemyAttackShapesAndDirectionalHitboxes() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+
+        // 1. LOOTER & ZEALOT never pick CIRCLE; HOUND/SPEARMAN use LINE; EXECUTIONER has rare CIRCLE; Boss SWEEP is CONE
+        val looterShapes = mutableSetOf<com.example.game.EnemyAttackShape>()
+        val eliteShapes = mutableSetOf<com.example.game.EnemyAttackShape>()
+        val bossSweepShapes = mutableSetOf<com.example.game.EnemyAttackShape>()
+
+        fun triggerWindupFor(kind: com.example.model.EnemyKind, count: Int, out: MutableSet<com.example.game.EnemyAttackShape>, onlyBossSweep: Boolean = false) {
+            repeat(count) { i ->
+                sim.floor.enemies.clear()
+                val e = DungeonGenerator.spawnEnemy(i + 1, kind, sim.hero.x, sim.hero.z + 1.0f, 1, Random(i + 100))
+                e.aggroed = true
+                e.attackCooldown = 0f
+                e.state = com.example.game.EnemyAiState.CHASE
+                sim.floor.enemies.add(e)
+                sim.hero.hp = sim.stats.maxHp.toFloat()
+                sim.hero.invulnTimer = 0f
+                nowMs += 16L
+                sim.step(0.016f)
+                if (e.telegraphActive) {
+                    if (!onlyBossSweep || e.bossPattern == com.example.game.BossAttackPattern.SWEEP) {
+                        out.add(e.attackShape)
+                    }
+                }
+            }
+        }
+
+        triggerWindupFor(com.example.model.EnemyKind.LOOTER, 40, looterShapes)
+        assertTrue("LOOTER must never use circular AoE: $looterShapes", com.example.game.EnemyAttackShape.CIRCLE !in looterShapes)
+        assertTrue("LOOTER should have both CONE and LINE attacks: $looterShapes", com.example.game.EnemyAttackShape.CONE in looterShapes && com.example.game.EnemyAttackShape.LINE in looterShapes)
+
+        val houndShapes = mutableSetOf<com.example.game.EnemyAttackShape>()
+        triggerWindupFor(com.example.model.EnemyKind.HOUND, 12, houndShapes)
+        assertEquals(setOf(com.example.game.EnemyAttackShape.LINE), houndShapes)
+
+        triggerWindupFor(com.example.model.EnemyKind.EXECUTIONER, 80, eliteShapes)
+        assertTrue("EXECUTIONER should include CIRCLE as unique attack: $eliteShapes", com.example.game.EnemyAttackShape.CIRCLE in eliteShapes)
+        assertTrue("EXECUTIONER should include LINE and CONE: $eliteShapes", com.example.game.EnemyAttackShape.LINE in eliteShapes && com.example.game.EnemyAttackShape.CONE in eliteShapes)
+
+        triggerWindupFor(com.example.model.EnemyKind.BOSS_WARDEN, 40, bossSweepShapes, onlyBossSweep = true)
+        assertTrue("Boss SWEEP must be a frontal CONE, not CIRCLE: $bossSweepShapes", bossSweepShapes.all { it == com.example.game.EnemyAttackShape.CONE })
+
+        // 2. Standing behind a LOOTER's frontal CONE attack takes 0 damage
+        sim.floor.enemies.clear()
+        val looter = DungeonGenerator.spawnEnemy(99, com.example.model.EnemyKind.LOOTER, sim.hero.x, sim.hero.z + 1.1f, 1, Random(7))
+        looter.aggroed = true
+        looter.state = com.example.game.EnemyAiState.WINDUP
+        looter.stateTimer = 0.01f
+        looter.aimDirX = 0f
+        looter.aimDirZ = 1f // Facing AWAY from hero (+Z while hero is at -Z)
+        looter.attackShape = com.example.game.EnemyAttackShape.CONE
+        looter.telegraphIsCone = true
+        looter.telegraphRadius = 1.6f
+        looter.telegraphArcDeg = 105f
+        looter.telegraphActive = true
+        sim.floor.enemies.add(looter)
+        val hpBeforeBehind = sim.hero.hp
+        sim.hero.invulnTimer = 0f
+        nowMs += 30L
+        sim.step(0.03f)
+        assertEquals("Hero behind enemy cone must take no damage", hpBeforeBehind, sim.hero.hp, 0.01f)
+    }
+
+    @Test
+    fun shieldParryAndBlockDuringCooldown() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val audio = captureAudio(sim)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        sim.floor.enemies.clear()
+
+        // Measure unblocked baseline hit damage
+        val baseHp = sim.stats.maxHp.toFloat()
+        fun spawnStrikeAtHero(id: Int): com.example.game.EnemySim {
+            sim.floor.enemies.clear()
+            val e = DungeonGenerator.spawnEnemy(id, com.example.model.EnemyKind.LOOTER, sim.hero.x, sim.hero.z + 0.9f, 1, Random(id))
+            e.aggroed = true
+            e.state = com.example.game.EnemyAiState.WINDUP
+            e.stateTimer = 0.02f
+            e.aimDirX = 0f
+            e.aimDirZ = -1f
+            e.attackShape = com.example.game.EnemyAttackShape.CONE
+            e.telegraphIsCone = true
+            e.telegraphRadius = 1.6f
+            e.telegraphArcDeg = 105f
+            e.telegraphActive = true
+            sim.floor.enemies.add(e)
+            return e
+        }
+
+        // Trigger Shield Bash to put skill on cooldown so Parry replaces it
+        sim.hero.stamina = sim.stats.maxStamina
+        input.triggerSkill()
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue("Skill must be on cooldown after Shield Bash", sim.hero.skillCooldown > 1f)
+        assertTrue("Parry mode must replace Shield Bash while on cooldown", sim.buildHudSnapshot { _, _, _ -> null }.parryModeActive)
+
+        // Wait for bash animation to finish
+        repeat(25) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+
+        // Unblocked hit baseline
+        sim.hero.hp = baseHp
+        sim.hero.invulnTimer = 0f
+        sim.hero.stamina = sim.stats.maxStamina
+        spawnStrikeAtHero(1)
+        nowMs += 30L
+        sim.step(0.03f)
+        val unblockedLoss = baseHp - sim.hero.hp
+        assertTrue("Expected positive unblocked damage, got $unblockedLoss", unblockedLoss >= 4f)
+
+        // Perfect Parry (within 0.2s window): blocks ~80% damage & refunds 10 stamina & staggers attacker
+        sim.hero.hp = baseHp
+        sim.hero.invulnTimer = 0f
+        val stamBeforeParry = 50f
+        sim.hero.stamina = stamBeforeParry
+        audio.clear()
+        val parryEnemy = spawnStrikeAtHero(2)
+        input.setSkillHeld(true)
+        nowMs += 16L
+        sim.step(0.016f)
+        assertTrue("Hero must enter blocking stance", sim.hero.isBlocking)
+        assertTrue("Parry window (0.2s) must be active", sim.hero.parryWindowTimer > 0.1f)
+        // Next frame enemy strikes inside the 0.2s window
+        nowMs += 16L
+        sim.step(0.016f)
+        val parryLoss = baseHp - sim.hero.hp
+        assertTrue("Perfect parry must block ~80% (loss=$parryLoss vs unblocked=$unblockedLoss)", parryLoss <= unblockedLoss * 0.30f + 0.5f)
+        assertTrue("Perfect parry must refund the 10 stamina cost (stamina=${sim.hero.stamina})", sim.hero.stamina >= stamBeforeParry - 0.5f)
+        assertTrue("Expected ANVIL clang on perfect parry, got $audio", AudioEvent.ANVIL in audio)
+        assertEquals("Perfect parry should stagger normal melee attacker", com.example.game.EnemyAiState.STUNNED, parryEnemy.state)
+
+        // Regular Block (held past 0.2s window): blocks ~30% damage, does NOT refund 10 stamina
+        input.setSkillHeld(false)
+        nowMs += 16L
+        sim.step(0.016f)
+        sim.hero.hp = baseHp
+        sim.hero.invulnTimer = 0f
+        sim.hero.stamina = stamBeforeParry
+        audio.clear()
+        input.setSkillHeld(true)
+        // Hold past 0.2s parry window (0.30s)
+        repeat(19) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertTrue("Hero must still be blocking", sim.hero.isBlocking)
+        assertEquals("Parry window must have expired", 0f, sim.hero.parryWindowTimer, 0.001f)
+        val stamRightBeforeBlockHit = sim.hero.stamina
+        spawnStrikeAtHero(3)
+        nowMs += 30L
+        sim.step(0.03f)
+        val blockLoss = baseHp - sim.hero.hp
+        assertTrue("Regular block must reduce damage (~30%, loss=$blockLoss vs unblocked=$unblockedLoss)", blockLoss < unblockedLoss && blockLoss >= unblockedLoss * 0.55f - 1f)
+        assertTrue("Regular block must NOT refund 10 stamina", sim.hero.stamina <= stamRightBeforeBlockHit + 1.5f)
+        assertTrue("Expected HIT_ARMOR sound on regular block, got $audio", AudioEvent.HIT_ARMOR in audio)
+    }
 }

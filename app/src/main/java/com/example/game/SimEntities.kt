@@ -80,6 +80,12 @@ enum class BossAttackPattern {
     LUNGE
 }
 
+enum class EnemyAttackShape {
+    CIRCLE, // Unique heavy AoE (Executioner rare slam, Boss SLAM)
+    CONE,   // Frontal sector sweep (basic slashing attacks, Boss SWEEP)
+    LINE    // Narrow forward strip (overhead chop, spear thrust, hound lunge, crossbow bolt, Boss LUNGE)
+}
+
 class EnemySim(
     val id: Int,
     val kind: EnemyKind,
@@ -111,8 +117,12 @@ class EnemySim(
     var telegraphProgress: Float = 0f,
     var telegraphRadius: Float = 1.6f,
     var telegraphLength: Float = 2.0f,
+    var telegraphArcDeg: Float = 110f,
     var telegraphIsLine: Boolean = false,
-    var telegraphIsCircle: Boolean = false
+    var telegraphIsCircle: Boolean = false,
+    var telegraphIsCone: Boolean = false,
+    var telegraphIsOverhead: Boolean = false,
+    var attackShape: EnemyAttackShape = EnemyAttackShape.CONE
 )
 
 enum class LootKind {
@@ -275,7 +285,11 @@ class HeroSim(
     var postDashTimer: Float = 0f,
     var evasiveBuffTimer: Float = 0f,
     var evasiveCooldown: Float = 0f,
-    var swordComboVariant: Int = 0
+    var swordComboVariant: Int = 0,
+    var isBlocking: Boolean = false,
+    var parryWindowTimer: Float = 0f,
+    var parryRefundReady: Boolean = false,
+    var parryFlashTimer: Float = 0f
 ) {
     var radius: Float = 0.25f
 }

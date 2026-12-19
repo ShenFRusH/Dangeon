@@ -345,4 +345,55 @@ object MeshBuilder {
         }
         return GlMesh(acc.toArray())
     }
+
+    /** Filled horizontal ground fan facing +Z, radius 1.0, total angle spanDeg (centered on +Z). */
+    fun buildSectorFan(segments: Int = 18, spanDeg: Float = 110f): GlMesh {
+        val acc = VertexAcc(segments * 3 * 8)
+        val span = spanDeg * (PI.toFloat() / 180f)
+        val start = -span * 0.5f
+        for (i in 0 until segments) {
+            val t0 = i.toFloat() / segments
+            val t1 = (i + 1).toFloat() / segments
+            val a0 = start + span * t0
+            val a1 = start + span * t1
+            acc.vert(0f, 0f, 0f, 0f, 1f, 0f, 0.5f, 0f)
+            acc.vert(sin(a0), 0f, cos(a0), 0f, 1f, 0f, t0, 1f)
+            acc.vert(sin(a1), 0f, cos(a1), 0f, 1f, 0f, t1, 1f)
+        }
+        return GlMesh(acc.toArray())
+    }
+
+    /** Crisp outer arc + side edge outline for a ground attack cone facing +Z. */
+    fun buildSectorOutline(segments: Int = 18, spanDeg: Float = 110f, rimWidth: Float = 0.06f): GlMesh {
+        val acc = VertexAcc((segments + 2) * 6 * 8)
+        val span = spanDeg * (PI.toFloat() / 180f)
+        val start = -span * 0.5f
+        val innerR = (1f - rimWidth).coerceAtLeast(0.75f)
+        for (i in 0 until segments) {
+            val a0 = start + span * (i.toFloat() / segments)
+            val a1 = start + span * ((i + 1).toFloat() / segments)
+            val x0 = sin(a0); val z0 = cos(a0)
+            val x1 = sin(a1); val z1 = cos(a1)
+            acc.vert(x0 * innerR, 0f, z0 * innerR, 0f, 1f, 0f, 0f, 0f)
+            acc.vert(x0, 0f, z0, 0f, 1f, 0f, 0f, 1f)
+            acc.vert(x1, 0f, z1, 0f, 1f, 0f, 1f, 1f)
+            acc.vert(x0 * innerR, 0f, z0 * innerR, 0f, 1f, 0f, 0f, 0f)
+            acc.vert(x1, 0f, z1, 0f, 1f, 0f, 1f, 1f)
+            acc.vert(x1 * innerR, 0f, z1 * innerR, 0f, 1f, 0f, 1f, 0f)
+        }
+        // Left & right radial boundary ribs from origin to rim
+        for (sign in listOf(-1f, 1f)) {
+            val ang = sign * span * 0.5f
+            val dx = sin(ang); val dz = cos(ang)
+            val nx = -dz * (rimWidth * 0.45f)
+            val nz = dx * (rimWidth * 0.45f)
+            acc.vert(-nx, 0f, -nz, 0f, 1f, 0f, 0f, 0f)
+            acc.vert(nx, 0f, nz, 0f, 1f, 0f, 1f, 0f)
+            acc.vert(dx + nx, 0f, dz + nz, 0f, 1f, 0f, 1f, 1f)
+            acc.vert(-nx, 0f, -nz, 0f, 1f, 0f, 0f, 0f)
+            acc.vert(dx + nx, 0f, dz + nz, 0f, 1f, 0f, 1f, 1f)
+            acc.vert(dx - nx, 0f, dz - nz, 0f, 1f, 0f, 0f, 1f)
+        }
+        return GlMesh(acc.toArray())
+    }
 }

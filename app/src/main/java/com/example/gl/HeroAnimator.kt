@@ -403,6 +403,33 @@ class HeroAnimator {
             applyFlaskDrink(p, hasShield)
         }
 
+        // 5b. Shield Block / Parry Braced Guard (right shield raised forward, left weapon ready edge-forward)
+        if (h.isBlocking && hasShield && h.dashTimer <= 0f && h.flaskAnimTimer <= 0f && h.skillAnimTimer <= 0f) {
+            val parryPulse = if (h.parryFlashTimer > 0f) sin((h.parryFlashTimer / 0.28f).coerceIn(0f, 1f) * PI.toFloat()) else 0f
+            val windowPulse = if (h.parryWindowTimer > 0f) 1f else 0f
+            pose.rootY -= 0.065f
+            pose.pelvisYaw = -12f
+            pose.spineYaw = -22f + parryPulse * 8f
+            pose.spinePitch = 10f - parryPulse * 10f
+            pose.headYaw = 24f
+            pose.headPitch = -6f
+            pose.rightThighPitch = -18f; pose.rightKneePitch = 28f; pose.rightAnklePitch = -10f
+            pose.leftThighPitch = 16f; pose.leftKneePitch = 22f; pose.leftAnklePitch = -22f
+            pose.rightArmPitch = -68f - windowPulse * 8f + parryPulse * 14f
+            pose.rightArmRoll = 12f
+            pose.rightArmYaw = 18f
+            pose.rightElbowPitch = -76f
+            pose.shieldPushZ = 0.16f + windowPulse * 0.06f + parryPulse * 0.08f
+            pose.shieldYaw = -10f - parryPulse * 12f
+            pose.shieldRoll = 6f + windowPulse * 4f
+            // Keep weapon coiled at side with sharp edge facing forward (weaponRoll = 0)
+            pose.leftArmPitch = -24f
+            pose.leftArmRoll = -22f
+            pose.leftElbowPitch = -62f
+            pose.weaponPitch = 10f
+            pose.weaponRoll = 0f
+        }
+
         // 6. War Cry Defiant Roar (raises LEFT weapon arm)
         val cryElapsed = (sim.tuning.warCryDurationSec - h.cryActiveTimer)
         if (h.cryActiveTimer > 0f && cryElapsed in 0f..0.55f) {
@@ -527,12 +554,17 @@ class HeroAnimator {
                 val raw = (p - windEnd) / (hitEnd - windEnd).coerceAtLeast(0.01f)
                 val k = if (step == 2) easeInOut(raw) * 0.25f + easeOutCubic(raw) * 0.75f else easeOutCubic(raw)
                 blendSwordFrame(wind, hit, k, hasShield)
+                // Lead sharply with the cutting edge through the entire strike arc (align = 1.00)
+                val edgeK = easeOutCubic((raw / 0.24f).coerceIn(0f, 1f))
+                pose.weaponRoll = lerp(wind.weaponRoll, hit.weaponRoll, edgeK)
             }
             else -> {
                 val k = easeInOut((p - hitEnd) / (1f - hitEnd).coerceAtLeast(0.01f))
                 // Hold the follow-through pose firmly through early recovery so rapid combo chains start right from it
                 val returnFrac = if (step < 2) (k * 0.22f) else k
                 blendSwordFrame(hit, idle, returnFrac, hasShield)
+                // Return wrist smoothly to natural edge-forward grip during recovery
+                pose.weaponRoll = lerp(hit.weaponRoll, 0f, if (step < 2) k * 0.80f else k)
             }
         }
     }
@@ -583,24 +615,24 @@ class HeroAnimator {
         when (wpn) {
             WeaponKind.SWORD -> Unit // Handled by applySwordVariation
             WeaponKind.SABER -> when (step) {
-                0 -> applyForehandSlash(p, windEnd = 0.22f, hitEnd = 0.44f, yawSpan = 46f, armPitchHi = -84f, armRoll = 56f, weaponRoll = 12f, drop = 0.04f, hasShield = hasShield)
-                1 -> applyBackhandSlash(p, windEnd = 0.21f, hitEnd = 0.44f, yawSpan = 52f, armPitchHi = -102f, weaponRoll = -26f, drop = 0.04f, hasShield = hasShield)
+                0 -> applyForehandSlash(p, windEnd = 0.22f, hitEnd = 0.44f, yawSpan = 46f, armPitchHi = -84f, armRoll = 56f, weaponRoll = 106f, drop = 0.04f, hasShield = hasShield)
+                1 -> applyBackhandSlash(p, windEnd = 0.21f, hitEnd = 0.44f, yawSpan = 52f, armPitchHi = -102f, weaponRoll = -60f, drop = 0.04f, hasShield = hasShield)
                 else -> applySpinRiposte(p, hasShield = hasShield)
             }
             WeaponKind.MACE -> when (step) {
-                0 -> applyForehandSlash(p, windEnd = 0.32f, hitEnd = 0.56f, yawSpan = 52f, armPitchHi = -82f, armRoll = 66f, weaponRoll = -10f, drop = 0.07f, hasShield = hasShield)
-                1 -> applyBackhandSlash(p, windEnd = 0.30f, hitEnd = 0.54f, yawSpan = 50f, armPitchHi = -106f, weaponRoll = 24f, drop = 0.065f, hasShield = hasShield)
-                else -> applyOverheadSlam(p, windEnd = 0.38f, slamEnd = 0.54f, coilPitch = -162f, drop = 0.17f, hasShield = hasShield)
+                0 -> applyForehandSlash(p, windEnd = 0.32f, hitEnd = 0.56f, yawSpan = 52f, armPitchHi = -82f, armRoll = 66f, weaponRoll = 112f, drop = 0.07f, hasShield = hasShield)
+                1 -> applyBackhandSlash(p, windEnd = 0.30f, hitEnd = 0.54f, yawSpan = 50f, armPitchHi = -106f, weaponRoll = -62f, drop = 0.065f, hasShield = hasShield)
+                else -> applyOverheadSlam(p, windEnd = 0.38f, slamEnd = 0.54f, coilPitch = -162f, drop = 0.17f, weaponRoll = 18f, hasShield = hasShield)
             }
             WeaponKind.AXE -> when (step) {
-                0 -> applyForehandSlash(p, windEnd = 0.33f, hitEnd = 0.58f, yawSpan = 56f, armPitchHi = -112f, armRoll = 62f, weaponRoll = -24f, drop = 0.08f, hasShield = hasShield)
-                1 -> applyBackhandSlash(p, windEnd = 0.31f, hitEnd = 0.56f, yawSpan = 60f, armPitchHi = -90f, weaponRoll = -6f, drop = 0.08f, hasShield = hasShield)
-                else -> applyOverheadSlam(p, windEnd = 0.40f, slamEnd = 0.56f, coilPitch = -170f, drop = 0.19f, hasShield = hasShield)
+                0 -> applyForehandSlash(p, windEnd = 0.33f, hitEnd = 0.58f, yawSpan = 56f, armPitchHi = -112f, armRoll = 62f, weaponRoll = 110f, drop = 0.08f, hasShield = hasShield)
+                1 -> applyBackhandSlash(p, windEnd = 0.31f, hitEnd = 0.56f, yawSpan = 60f, armPitchHi = -90f, weaponRoll = -58f, drop = 0.08f, hasShield = hasShield)
+                else -> applyOverheadSlam(p, windEnd = 0.40f, slamEnd = 0.56f, coilPitch = -170f, drop = 0.19f, weaponRoll = 18f, hasShield = hasShield)
             }
             WeaponKind.HALBERD -> when (step) {
                 0 -> applyThrust(p, windEnd = 0.28f, hitEnd = 0.52f, deep = false, hasShield = hasShield)
-                1 -> applyBackhandSlash(p, windEnd = 0.34f, hitEnd = 0.58f, yawSpan = 58f, armPitchHi = -88f, weaponRoll = -6f, drop = 0.07f, hasShield = hasShield)
-                else -> applyOverheadSlam(p, windEnd = 0.40f, slamEnd = 0.56f, coilPitch = -166f, drop = 0.18f, hasShield = hasShield)
+                1 -> applyBackhandSlash(p, windEnd = 0.34f, hitEnd = 0.58f, yawSpan = 58f, armPitchHi = -88f, weaponRoll = -60f, drop = 0.07f, hasShield = hasShield)
+                else -> applyOverheadSlam(p, windEnd = 0.40f, slamEnd = 0.56f, coilPitch = -166f, drop = 0.18f, weaponRoll = 18f, hasShield = hasShield)
             }
         }
     }
@@ -625,12 +657,14 @@ class HeroAnimator {
             pose.leftArmPitch = lerp(-18f, -54f, k)
             pose.leftArmRoll = lerp(-14f, -(armRoll + 14f), k)
             pose.leftElbowPitch = lerp(-44f, -36f, k)
-            pose.weaponRoll = lerp(0f, weaponRoll * 0.5f, k)
+            // Keep blade in natural edge-forward position during windup
+            pose.weaponRoll = 0f
             pose.leftThighPitch += 14f * k; pose.leftKneePitch += 18f * k; pose.leftAnklePitch -= 18f * k
             pose.rightThighPitch -= 12f * k; pose.rightKneePitch += 16f * k; pose.rightAnklePitch -= 4f * k
             if (hasShield) pose.rightArmYaw -= 18f * k else pose.rightArmPitch -= 18f * k
         } else if (p < hitEnd) {
-            val k = easeOutCubic((p - windEnd) / (hitEnd - windEnd))
+            val raw = (p - windEnd) / (hitEnd - windEnd)
+            val k = easeOutCubic(raw)
             pose.rootY -= drop * k
             pose.pelvisYaw = lerp(-yawSpan * 0.45f, yawSpan * 0.55f, k)
             pose.spineYaw = lerp(-yawSpan * 0.85f, yawSpan * 1.05f, k)
@@ -641,7 +675,7 @@ class HeroAnimator {
             pose.leftArmYaw = lerp(0f, 58f, k)
             pose.leftElbowPitch = lerp(-36f, -14f, k)
             pose.weaponPitch = lerp(0f, 86f, k)
-            pose.weaponRoll = lerp(weaponRoll * 0.5f, weaponRoll, k)
+            pose.weaponRoll = lerp(0f, weaponRoll, easeOutCubic((raw / 0.22f).coerceIn(0f, 1f)))
             pose.rightThighPitch -= 18f * k; pose.rightKneePitch += 24f * k; pose.rightAnklePitch -= 6f * k
             pose.leftThighPitch += 10f * k; pose.leftAnklePitch -= 12f * k
             if (!hasShield) pose.rightArmPitch += 22f * k
@@ -683,7 +717,8 @@ class HeroAnimator {
             pose.leftElbowPitch = lerp(-44f, -52f, k)
             pose.rightThighPitch -= 10f * k
         } else if (p < hitEnd) {
-            val k = easeOutCubic((p - windEnd) / (hitEnd - windEnd))
+            val raw = (p - windEnd) / (hitEnd - windEnd)
+            val k = easeOutCubic(raw)
             pose.rootY -= drop * k
             pose.pelvisYaw = lerp(yawSpan * 0.45f, -yawSpan * 0.58f, k)
             pose.spineYaw = lerp(yawSpan * 0.85f, -yawSpan * 1.08f, k)
@@ -694,7 +729,7 @@ class HeroAnimator {
             pose.leftArmRoll = lerp(-22f, -60f, k)
             pose.leftElbowPitch = lerp(-52f, -14f, k)
             pose.weaponPitch = lerp(0f, 90f, k)
-            pose.weaponRoll = lerp(0f, weaponRoll, k)
+            pose.weaponRoll = lerp(0f, weaponRoll, easeOutCubic((raw / 0.22f).coerceIn(0f, 1f)))
             pose.leftThighPitch -= 20f * k; pose.leftKneePitch += 24f * k; pose.leftAnklePitch -= 4f * k
             if (!hasShield) pose.rightArmPitch -= 18f * k
         } else {
@@ -802,6 +837,7 @@ class HeroAnimator {
             pose.leftArmRoll = -68f
             pose.leftElbowPitch = -10f
             pose.weaponPitch = 84f * env
+            pose.weaponRoll = 90f * env
             if (hasShield) {
                 pose.rightArmPitch = -46f
                 pose.rightArmRoll = 22f
@@ -826,6 +862,7 @@ class HeroAnimator {
         slamEnd: Float,
         coilPitch: Float,
         drop: Float,
+        weaponRoll: Float,
         hasShield: Boolean
     ) {
         if (p < windEnd) {
@@ -838,12 +875,14 @@ class HeroAnimator {
             pose.leftArmRoll = lerp(-14f, -22f, k)
             pose.leftElbowPitch = lerp(-44f, -38f, k)
             pose.weaponPitch = lerp(0f, 48f, k)
+            pose.weaponRoll = 0f
             pose.rightArmPitch = lerp(if (hasShield) -28f else -10f, -96f, k)
             pose.rightElbowPitch = lerp(-52f, -48f, k)
             pose.leftThighPitch += 16f * k; pose.leftKneePitch += 20f * k; pose.leftAnklePitch -= 20f * k
             pose.rightThighPitch -= 16f * k; pose.rightKneePitch += 22f * k; pose.rightAnklePitch -= 6f * k
         } else if (p < slamEnd) {
-            val k = easeOutCubic((p - windEnd) / (slamEnd - windEnd))
+            val raw = (p - windEnd) / (slamEnd - windEnd)
+            val k = easeOutCubic(raw)
             pose.rootY = lerp(0.04f, -drop, k)
             pose.pelvisPitch += 12f * k
             pose.spinePitch = lerp(-20f, 34f, k)
@@ -853,6 +892,7 @@ class HeroAnimator {
             pose.leftArmRoll = lerp(-22f, -10f, k)
             pose.leftElbowPitch = lerp(-38f, -12f, k)
             pose.weaponPitch = lerp(48f, 80f, k)
+            pose.weaponRoll = lerp(0f, weaponRoll, easeOutCubic((raw / 0.25f).coerceIn(0f, 1f)))
             pose.rightArmPitch = lerp(-96f, -32f, k)
             pose.rightThighPitch = lerp(-16f, -38f, k); pose.rightKneePitch = lerp(22f, 52f, k); pose.rightAnklePitch = lerp(-6f, -16f, k)
             pose.leftThighPitch = lerp(16f, 28f, k); pose.leftKneePitch = lerp(20f, 32f, k); pose.leftAnklePitch = lerp(-20f, -38f, k)
@@ -867,6 +907,7 @@ class HeroAnimator {
             pose.leftArmRoll = lerp(-10f, -14f, k)
             pose.leftElbowPitch = lerp(-12f, -44f, k)
             pose.weaponPitch = lerp(80f, 0f, k)
+            pose.weaponRoll = lerp(weaponRoll, 0f, k)
             pose.rightArmPitch = lerp(-32f, -24f, k)
             pose.rightThighPitch = lerp(-38f, -4f, k); pose.rightKneePitch = lerp(52f, 10f, k); pose.rightAnklePitch = lerp(-16f, -6f, k)
             pose.leftThighPitch = lerp(28f, 4f, k); pose.leftKneePitch = lerp(32f, 10f, k); pose.leftAnklePitch = lerp(-38f, -14f, k)
@@ -953,6 +994,7 @@ class HeroAnimator {
         pose.leftArmRoll = lerp(-14f, -68f, env)
         pose.leftElbowPitch = lerp(-44f, -12f, env)
         pose.weaponPitch = 82f * env
+        pose.weaponRoll = -90f * env
         pose.rightArmRoll = lerp(18f, 52f, env)
         pose.rightThighPitch -= 18f * env
         pose.rightKneePitch += 28f * env
@@ -1002,26 +1044,26 @@ class HeroAnimator {
                 h1WindEnd = 0.26f, h1HitEnd = 0.50f,
                 h1Wind = SwordKeyframe(
                     rootY = -0.02f, pelvisYaw = -16f, spineYaw = -32f, spinePitch = -5f, headYaw = 34f, headPitch = -2f,
-                    armPitch = -76f, armRoll = -46f, armYaw = -22f, elbowPitch = -40f, weaponPitch = 96f, weaponRoll = 16f,
+                    armPitch = -76f, armRoll = -46f, armYaw = -22f, elbowPitch = -40f, weaponPitch = 96f, weaponRoll = 0f,
                     lThigh = 12f, lKnee = 16f, lAnkle = -18f, rThigh = -12f, rKnee = 16f, rAnkle = -6f,
                     shdPitch = -32f, shdRoll = 16f, shdYaw = -24f, shdElbow = -64f
                 ),
                 h1Hit = SwordKeyframe(
                     rootY = -0.055f, pelvisYaw = 18f, spineYaw = 36f, spinePitch = 14f, headYaw = -36f, headPitch = -8f,
-                    armPitch = -46f, armRoll = 28f, armYaw = 54f, elbowPitch = -14f, weaponPitch = 58f, weaponRoll = 20f,
+                    armPitch = -46f, armRoll = 28f, armYaw = 54f, elbowPitch = -14f, weaponPitch = 58f, weaponRoll = 98f,
                     lThigh = 8f, lKnee = 12f, lAnkle = -12f, rThigh = -18f, rKnee = 24f, rAnkle = -8f,
                     shdPitch = -20f, shdRoll = 20f, shdYaw = -10f, shdElbow = -56f
                 ),
                 h2WindEnd = 0.25f, h2HitEnd = 0.49f,
                 h2Wind = SwordKeyframe(
                     rootY = -0.03f, pelvisYaw = 24f, spineYaw = 40f, spinePitch = 8f, headYaw = -40f, headPitch = -6f,
-                    armPitch = -82f, armRoll = 42f, armYaw = 58f, elbowPitch = -50f, weaponPitch = 104f, weaponRoll = -14f,
+                    armPitch = -82f, armRoll = 42f, armYaw = 58f, elbowPitch = -50f, weaponPitch = 104f, weaponRoll = 0f,
                     lThigh = 6f, lKnee = 14f, lAnkle = -12f, rThigh = -14f, rKnee = 20f, rAnkle = -8f,
                     shdPitch = -24f, shdRoll = 24f, shdYaw = -8f, shdElbow = -58f
                 ),
                 h2Hit = SwordKeyframe(
                     rootY = -0.06f, pelvisYaw = -20f, spineYaw = -38f, spinePitch = 15f, headYaw = 38f, headPitch = -9f,
-                    armPitch = -42f, armRoll = -44f, armYaw = -48f, elbowPitch = -16f, weaponPitch = 54f, weaponRoll = -20f,
+                    armPitch = -42f, armRoll = -44f, armYaw = -48f, elbowPitch = -16f, weaponPitch = 54f, weaponRoll = -78f,
                     lThigh = -20f, lKnee = 24f, lAnkle = -6f, rThigh = 10f, rKnee = 14f, rAnkle = -14f,
                     shdPitch = -36f, shdRoll = 14f, shdYaw = -26f, shdElbow = -64f
                 ),
@@ -1034,7 +1076,7 @@ class HeroAnimator {
                 ),
                 h3Hit = SwordKeyframe(
                     rootY = -0.155f, pelvisYaw = 12f, pelvisPitch = 10f, spineYaw = 20f, spinePitch = 32f, headYaw = -18f, headPitch = -20f,
-                    armPitch = -42f, armRoll = 6f, armYaw = 12f, elbowPitch = -10f, weaponPitch = 78f, weaponRoll = 0f,
+                    armPitch = -42f, armRoll = 6f, armYaw = 12f, elbowPitch = -10f, weaponPitch = 78f, weaponRoll = 26f,
                     lThigh = 26f, lKnee = 30f, lAnkle = -34f, rThigh = -36f, rKnee = 50f, rAnkle = -16f,
                     shdPitch = -18f, shdRoll = 24f, shdYaw = -8f, shdElbow = -48f
                 )
@@ -1044,39 +1086,39 @@ class HeroAnimator {
                 h1WindEnd = 0.28f, h1HitEnd = 0.52f,
                 h1Wind = SwordKeyframe(
                     rootY = -0.025f, pelvisYaw = -22f, spineYaw = -42f, spinePitch = -6f, headYaw = 42f, headPitch = -2f,
-                    armPitch = -84f, armRoll = -62f, armYaw = -30f, elbowPitch = -34f, weaponPitch = 102f, weaponRoll = 22f,
+                    armPitch = -84f, armRoll = -62f, armYaw = -30f, elbowPitch = -34f, weaponPitch = 102f, weaponRoll = 0f,
                     lThigh = 16f, lKnee = 20f, lAnkle = -20f, rThigh = -16f, rKnee = 18f, rAnkle = -6f,
                     shdPitch = -36f, shdRoll = 18f, shdYaw = -28f, shdElbow = -66f
                 ),
                 h1Hit = SwordKeyframe(
                     rootY = -0.07f, pelvisYaw = 24f, spineYaw = 44f, spinePitch = 16f, spineRoll = 6f, headYaw = -44f, headPitch = -10f,
-                    armPitch = -40f, armRoll = 34f, armYaw = 62f, elbowPitch = -12f, weaponPitch = 52f, weaponRoll = 26f,
+                    armPitch = -40f, armRoll = 34f, armYaw = 62f, elbowPitch = -12f, weaponPitch = 52f, weaponRoll = 100f,
                     lThigh = 12f, lKnee = 14f, lAnkle = -14f, rThigh = -22f, rKnee = 28f, rAnkle = -8f,
                     shdPitch = -16f, shdRoll = 26f, shdYaw = -6f, shdElbow = -50f
                 ),
                 h2WindEnd = 0.27f, h2HitEnd = 0.51f,
                 h2Wind = SwordKeyframe(
                     rootY = -0.035f, pelvisYaw = 26f, spineYaw = 46f, spinePitch = 10f, headYaw = -44f, headPitch = -6f,
-                    armPitch = -88f, armRoll = 48f, armYaw = 66f, elbowPitch = -56f, weaponPitch = 108f, weaponRoll = -20f,
+                    armPitch = -88f, armRoll = 48f, armYaw = 66f, elbowPitch = -56f, weaponPitch = 108f, weaponRoll = 0f,
                     lThigh = 8f, lKnee = 16f, lAnkle = -14f, rThigh = -16f, rKnee = 22f, rAnkle = -8f,
                     shdPitch = -22f, shdRoll = 28f, shdYaw = -4f, shdElbow = -56f
                 ),
                 h2Hit = SwordKeyframe(
                     rootY = -0.075f, pelvisYaw = -24f, spineYaw = -44f, spinePitch = 16f, spineRoll = -6f, headYaw = 44f, headPitch = -10f,
-                    armPitch = -38f, armRoll = -54f, armYaw = -56f, elbowPitch = -14f, weaponPitch = 50f, weaponRoll = -24f,
+                    armPitch = -38f, armRoll = -54f, armYaw = -56f, elbowPitch = -14f, weaponPitch = 50f, weaponRoll = -76f,
                     lThigh = -24f, lKnee = 28f, lAnkle = -6f, rThigh = 14f, rKnee = 16f, rAnkle = -16f,
                     shdPitch = -38f, shdRoll = 12f, shdYaw = -30f, shdElbow = -66f
                 ),
                 h3WindEnd = 0.38f, h3HitEnd = 0.58f,
                 h3Wind = SwordKeyframe(
                     rootY = 0.045f, pelvisYaw = 14f, spineYaw = 22f, spinePitch = -22f, spineRoll = 6f, headYaw = -18f, headPitch = 15f,
-                    armPitch = -170f, armRoll = 18f, armYaw = 20f, elbowPitch = -36f, weaponPitch = 44f, weaponRoll = -12f,
+                    armPitch = -170f, armRoll = 18f, armYaw = 20f, elbowPitch = -36f, weaponPitch = 44f, weaponRoll = 0f,
                     lThigh = 16f, lKnee = 22f, lAnkle = -22f, rThigh = -16f, rKnee = 24f, rAnkle = -6f,
                     shdPitch = -58f, shdRoll = 24f, shdYaw = -14f, shdElbow = -54f
                 ),
                 h3Hit = SwordKeyframe(
                     rootY = -0.18f, pelvisYaw = -16f, pelvisPitch = 12f, spineYaw = -24f, spinePitch = 35f, spineRoll = -6f, headYaw = 22f, headPitch = -22f,
-                    armPitch = -40f, armRoll = -18f, armYaw = -16f, elbowPitch = -10f, weaponPitch = 82f, weaponRoll = -10f,
+                    armPitch = -40f, armRoll = -18f, armYaw = -16f, elbowPitch = -10f, weaponPitch = 82f, weaponRoll = -28f,
                     lThigh = 28f, lKnee = 34f, lAnkle = -36f, rThigh = -40f, rKnee = 54f, rAnkle = -16f,
                     shdPitch = -14f, shdRoll = 28f, shdYaw = -6f, shdElbow = -44f
                 )
@@ -1086,26 +1128,26 @@ class HeroAnimator {
                 h1WindEnd = 0.23f, h1HitEnd = 0.46f,
                 h1Wind = SwordKeyframe(
                     rootY = -0.015f, pelvisYaw = -12f, spineYaw = -24f, spinePitch = -2f, headYaw = 26f, headPitch = -2f,
-                    armPitch = -78f, armRoll = -34f, armYaw = -16f, elbowPitch = -60f, weaponPitch = 94f, weaponRoll = 10f,
+                    armPitch = -78f, armRoll = -34f, armYaw = -16f, elbowPitch = -60f, weaponPitch = 94f, weaponRoll = 0f,
                     lThigh = 10f, lKnee = 14f, lAnkle = -14f, rThigh = -10f, rKnee = 14f, rAnkle = -6f,
                     shdPitch = -30f, shdRoll = 14f, shdYaw = -20f, shdElbow = -62f
                 ),
                 h1Hit = SwordKeyframe(
                     rootY = -0.045f, pelvisYaw = 14f, spineYaw = 28f, spinePitch = 12f, headYaw = -28f, headPitch = -6f,
-                    armPitch = -48f, armRoll = 22f, armYaw = 46f, elbowPitch = -12f, weaponPitch = 62f, weaponRoll = 14f,
+                    armPitch = -48f, armRoll = 22f, armYaw = 46f, elbowPitch = -12f, weaponPitch = 62f, weaponRoll = 86f,
                     lThigh = 6f, lKnee = 10f, lAnkle = -10f, rThigh = -16f, rKnee = 20f, rAnkle = -6f,
                     shdPitch = -24f, shdRoll = 18f, shdYaw = -14f, shdElbow = -58f
                 ),
                 h2WindEnd = 0.22f, h2HitEnd = 0.45f,
                 h2Wind = SwordKeyframe(
                     rootY = -0.02f, pelvisYaw = 16f, spineYaw = 30f, spinePitch = 6f, headYaw = -30f, headPitch = -4f,
-                    armPitch = -76f, armRoll = 36f, armYaw = 48f, elbowPitch = -58f, weaponPitch = 96f, weaponRoll = -10f,
+                    armPitch = -76f, armRoll = 36f, armYaw = 48f, elbowPitch = -58f, weaponPitch = 96f, weaponRoll = 0f,
                     lThigh = 6f, lKnee = 12f, lAnkle = -10f, rThigh = -12f, rKnee = 16f, rAnkle = -6f,
                     shdPitch = -26f, shdRoll = 22f, shdYaw = -10f, shdElbow = -60f
                 ),
                 h2Hit = SwordKeyframe(
                     rootY = -0.05f, pelvisYaw = -16f, spineYaw = -30f, spinePitch = 13f, headYaw = 30f, headPitch = -7f,
-                    armPitch = -46f, armRoll = -38f, armYaw = -42f, elbowPitch = -12f, weaponPitch = 58f, weaponRoll = -14f,
+                    armPitch = -46f, armRoll = -38f, armYaw = -42f, elbowPitch = -12f, weaponPitch = 58f, weaponRoll = -76f,
                     lThigh = -18f, lKnee = 22f, lAnkle = -6f, rThigh = 8f, rKnee = 12f, rAnkle = -12f,
                     shdPitch = -34f, shdRoll = 14f, shdYaw = -22f, shdElbow = -62f
                 ),
@@ -1118,7 +1160,7 @@ class HeroAnimator {
                 ),
                 h3Hit = SwordKeyframe(
                     rootY = -0.20f, pelvisYaw = 6f, pelvisPitch = 14f, spineYaw = 10f, spinePitch = 36f, headYaw = -10f, headPitch = -24f,
-                    armPitch = -38f, armRoll = 4f, armYaw = 6f, elbowPitch = -8f, weaponPitch = 84f, weaponRoll = 0f,
+                    armPitch = -38f, armRoll = 4f, armYaw = 6f, elbowPitch = -8f, weaponPitch = 84f, weaponRoll = 14f,
                     lThigh = 30f, lKnee = 34f, lAnkle = -38f, rThigh = -42f, rKnee = 56f, rAnkle = -18f,
                     shdPitch = -18f, shdRoll = 22f, shdYaw = -10f, shdElbow = -46f
                 )

@@ -102,6 +102,7 @@ fun GameScreen(
     onAttackHold: (Boolean) -> Unit,
     onDash: () -> Unit,
     onSkill: () -> Unit,
+    onSkillHold: (Boolean) -> Unit,
     onCry: () -> Unit,
     onFlask: () -> Unit,
     onInteract: () -> Unit,
@@ -533,16 +534,23 @@ fun GameScreen(
                         tag = "hud_cry_button",
                         modifier = Modifier.align(Alignment.TopStart).offset(x = 118.dp, y = 48.dp)
                     )
-                    // Class Martial Skill (mid-left)
+                    // Class Martial Skill (becomes Shield Parry/Block while Shield Bash is on cooldown)
                     CombatActionButton(
                         icon = skillIcon,
-                        label = hud.origin.skillShort,
-                        contentDesc = stringResource(R.string.hud_skill_cd),
+                        label = if (hud.parryModeActive) "Парир." else hud.origin.skillShort,
+                        contentDesc = if (hud.parryModeActive) "Парирование и блок щитом" else stringResource(R.string.hud_skill_cd),
                         sizeDp = 60.dp,
-                        onPress = onSkill,
-                        accentColor = BrassBright,
+                        onPress = { if (!hud.parryModeActive) onSkill() },
+                        onHoldChanged = onSkillHold,
+                        accentColor = if (hud.parryWindowActive) ParchmentInk else BrassBright,
                         cooldownFraction = hud.skillCooldownFrac,
-                        enabled = hud.canAffordSkill,
+                        activeFraction = when {
+                            hud.parryWindowActive -> 1f
+                            hud.isBlocking -> 0.55f
+                            else -> 0f
+                        },
+                        enabled = if (hud.parryModeActive) (hud.isBlocking || hud.canAffordParry) else hud.canAffordSkill,
+                        dimOnCooldown = !hud.parryModeActive,
                         tag = "hud_skill_button",
                         modifier = Modifier.align(Alignment.TopStart).offset(x = 48.dp, y = 66.dp)
                     )

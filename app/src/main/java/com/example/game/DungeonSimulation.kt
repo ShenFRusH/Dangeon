@@ -48,6 +48,8 @@ class DungeonSimulation(
 
     companion object {
         const val BAG_CAPACITY = 8
+        const val PARRY_STAMINA_COST = 10f
+        const val PARRY_WINDOW_SEC = 0.2f
         const val BASE_MOVE_SPEED = 2.2f
         const val MOVE_ACCEL = 10.0f
         const val MOVE_DECEL = 9.0f
@@ -304,6 +306,10 @@ class DungeonSimulation(
         hero.evasiveBuffTimer = 0f
         hero.evasiveCooldown = 0f
         hero.swordComboVariant = 0
+        hero.isBlocking = false
+        hero.parryWindowTimer = 0f
+        hero.parryRefundReady = false
+        hero.parryFlashTimer = 0f
         attackBlockedOnHold = false
         hero.wasDashing = false
         hero.dashDustTimer = 0f
@@ -429,6 +435,10 @@ class DungeonSimulation(
         hero.evasiveBuffTimer = 0f
         hero.evasiveCooldown = 0f
         hero.swordComboVariant = 0
+        hero.isBlocking = false
+        hero.parryWindowTimer = 0f
+        hero.parryRefundReady = false
+        hero.parryFlashTimer = 0f
         attackBlockedOnHold = false
         hero.wasDashing = false
         hero.dashDustTimer = 0f
@@ -847,11 +857,17 @@ class DungeonSimulation(
             hero.cryActiveTimer = (hero.cryActiveTimer - dt).coerceAtLeast(0f)
             hero.hitFlash = (hero.hitFlash - dt * 5f).coerceAtLeast(0f)
             hero.staminaEmptySfxCooldown = (hero.staminaEmptySfxCooldown - dt).coerceAtLeast(0f)
+            hero.parryWindowTimer = (hero.parryWindowTimer - dt).coerceAtLeast(0f)
+            hero.parryFlashTimer = (hero.parryFlashTimer - dt).coerceAtLeast(0f)
             if (!input.attackHeld) attackBlockedOnHold = false
 
             // Regenerate stamina
             val regenMult = (if (hero.secondWindTimer > 0f) 2.0f else 1.0f) *
-                (if (hero.attackTimer > 0f || hero.dashTimer > 0f) 0.25f else 1.0f)
+                (when {
+                    hero.attackTimer > 0f || hero.dashTimer > 0f -> 0.25f
+                    hero.isBlocking -> 0.35f
+                    else -> 1.0f
+                })
             hero.stamina = (hero.stamina + stats.staminaRegen * regenMult * dt).coerceAtMost(stats.maxStamina)
 
             // Isometric move mapping: camera at (+X, +Y, +Z) -> screen right = (+X, -Z), screen up = (-X, -Z)
@@ -1148,8 +1164,31 @@ class DungeonSimulation(
                 }
             }
 
+            // Shield Parry / Block during Shield Bash cooldown (MAN_AT_ARMS with equipped shield)
+            val canParry = origin == HeroOrigin.MAN_AT_ARMS && hero.skillCooldown > 0f && equippedOffhand != null
+            if (!canParry || hero.dashTimer > 0f || hero.flaskAnimTimer > 0f || hero.skillAnimTimer > 0f) {
+                hero.isBlocking = false
+            } else {
+                if (input.consumeBlockStart()) {
+                    if (hero.stamina >= PARRY_STAMINA_COST - 0.001f) {
+                        hero.stamina = (hero.stamina - PARRY_STAMINA_COST).coerceAtLeast(0f)
+                        hero.isBlocking = true
+                        hero.parryWindowTimer = PARRY_WINDOW_SEC
+                        hero.parryRefundReady = true
+                    } else {
+                        hero.isBlocking = false
+                        if (hero.staminaEmptySfxCooldown <= 0f) {
+                            audioQueue.add(AudioEvent.STAMINA_EMPTY)
+                            hero.staminaEmptySfxCooldown = 0.6f
+                        }
+                    }
+                } else if (!input.blockHeld) {
+                    hero.isBlocking = false
+                }
+            }
+
             // Stamina-gated 3-hit Melee Combo with per-weapon choreography, VFX & synced audio
-            if (hero.dashTimer <= 0f && hero.attackTimer <= 0f && hero.flaskAnimTimer <= 0f && input.consumeAttack()) {
+            if (hero.dashTimer <= 0f && hero.attackTimer <= 0f && hero.flaskAnimTimer <= 0f && !hero.isBlocking && input.consumeAttack()) {
                 val step = hero.comboStep
                 val stamCost = attackStaminaCostFor(step, cfg)
                 if (hero.stamina < stamCost - 0.001f) {
@@ -1303,6 +1342,7 @@ class DungeonSimulation(
                 val cryMove = if (hero.cryActiveTimer > 0f) 1f + cfg.warCryMoveBonusPct / 100f else 1.0f
                 val slow = when {
                     hero.attackTimer > 0f -> cfg.attackMoveSpeedRatio
+                    hero.isBlocking -> 0.48f
                     hero.flaskAnimTimer > 0f -> 0.60f
                     else -> 1.0f
                 }
@@ -1959,8 +1999,10 @@ class DungeonSimulation(
                         e.swingAnim = 1f
                         val hit = executeEnemyAttack(e, audioQueue)
                         if (hit) lastKiller = e.displayName
-                        e.state = EnemyAiState.RECOVER
-                        e.stateTimer = 0.32f
+                        if (e.state == EnemyAiState.WINDUP) {
+                            e.state = EnemyAiState.RECOVER
+                            e.stateTimer = 0.32f
+                        }
                         e.attackCooldown = e.kind.cooldownSec * tuning.enemyCooldownFactor * (0.85f + rng.nextFloat() * 0.3f)
                     }
                 }
@@ -2006,46 +2048,102 @@ class DungeonSimulation(
         e.yaw = atan2(dirX, dirZ)
         e.telegraphActive = true
         e.telegraphProgress = 0f
+        e.telegraphIsCircle = false
+        e.telegraphIsLine = false
+        e.telegraphIsCone = false
+        e.telegraphIsOverhead = false
 
-        if (e.kind.isBoss) {
-            e.bossPattern = when (rng.nextInt(3)) {
-                0 -> BossAttackPattern.SLAM
-                1 -> BossAttackPattern.LUNGE
-                else -> BossAttackPattern.SWEEP
-            }
-            when (e.bossPattern) {
-                BossAttackPattern.SLAM -> {
-                    e.telegraphIsCircle = true
-                    e.telegraphIsLine = false
-                    e.telegraphRadius = 3.1f
-                    e.stateTimer = baseWindup * 1.15f
+        when {
+            e.kind.isBoss -> {
+                e.bossPattern = when (rng.nextInt(3)) {
+                    0 -> BossAttackPattern.SLAM
+                    1 -> BossAttackPattern.LUNGE
+                    else -> BossAttackPattern.SWEEP
                 }
-                BossAttackPattern.LUNGE -> {
-                    e.telegraphIsCircle = false
+                when (e.bossPattern) {
+                    BossAttackPattern.SLAM -> {
+                        // Unique circular heavy slam AoE
+                        e.attackShape = EnemyAttackShape.CIRCLE
+                        e.telegraphIsCircle = true
+                        e.telegraphRadius = 3.1f
+                        e.stateTimer = baseWindup * 1.15f
+                    }
+                    BossAttackPattern.LUNGE -> {
+                        e.attackShape = EnemyAttackShape.LINE
+                        e.telegraphIsLine = true
+                        e.telegraphLength = 4.5f
+                        e.telegraphRadius = 0.95f
+                    }
+                    BossAttackPattern.SWEEP -> {
+                        // Frontal wide cone cleave (not full 360 circle)
+                        e.attackShape = EnemyAttackShape.CONE
+                        e.telegraphIsCone = true
+                        e.telegraphRadius = e.kind.attackRange + 0.55f
+                        e.telegraphArcDeg = 135f
+                    }
+                }
+            }
+            e.kind.isRanged -> {
+                e.attackShape = EnemyAttackShape.LINE
+                e.telegraphIsLine = true
+                e.telegraphLength = 7.2f
+                e.telegraphRadius = 0.22f
+            }
+            e.kind == EnemyKind.SPEARMAN -> {
+                e.attackShape = EnemyAttackShape.LINE
+                e.telegraphIsLine = true
+                e.telegraphLength = e.kind.attackRange + 0.45f
+                e.telegraphRadius = 0.52f
+            }
+            e.kind == EnemyKind.HOUND -> {
+                e.attackShape = EnemyAttackShape.LINE
+                e.telegraphIsLine = true
+                e.telegraphLength = e.kind.attackRange + 0.45f
+                e.telegraphRadius = 0.42f
+            }
+            e.kind.isElite -> {
+                val roll = rng.nextFloat()
+                when {
+                    roll < 0.25f -> {
+                        // Unique heavy circular slam for the elite Executioner
+                        e.attackShape = EnemyAttackShape.CIRCLE
+                        e.telegraphIsCircle = true
+                        e.telegraphRadius = e.kind.attackRange + 0.55f
+                        e.stateTimer = baseWindup * 1.18f
+                    }
+                    roll < 0.65f -> {
+                        // Heavy overhead chop (narrow forward strip)
+                        e.attackShape = EnemyAttackShape.LINE
+                        e.telegraphIsLine = true
+                        e.telegraphIsOverhead = true
+                        e.telegraphLength = e.kind.attackRange + 0.60f
+                        e.telegraphRadius = 0.62f
+                    }
+                    else -> {
+                        // Wide frontal cleave (cone)
+                        e.attackShape = EnemyAttackShape.CONE
+                        e.telegraphIsCone = true
+                        e.telegraphRadius = e.kind.attackRange + 0.45f
+                        e.telegraphArcDeg = 140f
+                    }
+                }
+            }
+            else -> {
+                // Normal melee mobs (LOOTER, ZEALOT): alternate overhead chop (line) and frontal sweep (cone)
+                val overheadChance = if (e.kind == EnemyKind.ZEALOT) 0.45f else 0.50f
+                if (rng.nextFloat() < overheadChance) {
+                    e.attackShape = EnemyAttackShape.LINE
                     e.telegraphIsLine = true
-                    e.telegraphLength = 4.5f
-                    e.telegraphRadius = 1.0f
-                }
-                BossAttackPattern.SWEEP -> {
-                    e.telegraphIsCircle = true
-                    e.telegraphIsLine = false
-                    e.telegraphRadius = e.kind.attackRange + 0.5f
+                    e.telegraphIsOverhead = true
+                    e.telegraphLength = e.kind.attackRange + (if (e.kind == EnemyKind.ZEALOT) 0.40f else 0.35f)
+                    e.telegraphRadius = if (e.kind == EnemyKind.ZEALOT) 0.50f else 0.48f
+                } else {
+                    e.attackShape = EnemyAttackShape.CONE
+                    e.telegraphIsCone = true
+                    e.telegraphRadius = e.kind.attackRange + (if (e.kind == EnemyKind.ZEALOT) 0.30f else 0.25f)
+                    e.telegraphArcDeg = if (e.kind == EnemyKind.ZEALOT) 115f else 105f
                 }
             }
-        } else if (e.kind.isRanged) {
-            e.telegraphIsLine = true
-            e.telegraphIsCircle = false
-            e.telegraphLength = 7.2f
-            e.telegraphRadius = 0.25f
-        } else if (e.kind == EnemyKind.SPEARMAN) {
-            e.telegraphIsLine = true
-            e.telegraphIsCircle = false
-            e.telegraphLength = e.kind.attackRange + 0.45f
-            e.telegraphRadius = 0.65f
-        } else {
-            e.telegraphIsCircle = true
-            e.telegraphIsLine = false
-            e.telegraphRadius = e.kind.attackRange + (if (e.kind.isElite) 0.55f else 0.2f)
         }
     }
 
@@ -2067,13 +2165,34 @@ class DungeonSimulation(
             return false
         }
 
+        val aimYaw = atan2(e.aimDirX, e.aimDirZ)
+        val hitByShape = when (e.attackShape) {
+            EnemyAttackShape.CIRCLE -> hypot(hero.x - e.x, hero.z - e.z) <= e.telegraphRadius + 0.10f
+            EnemyAttackShape.LINE -> pointNearSegment(
+                hero.x, hero.z,
+                e.x, e.z,
+                e.x + e.aimDirX * e.telegraphLength,
+                e.z + e.aimDirZ * e.telegraphLength
+            ) <= e.telegraphRadius + 0.12f
+            EnemyAttackShape.CONE -> {
+                val dist = hypot(hero.x - e.x, hero.z - e.z)
+                if (dist > e.telegraphRadius + 0.10f) {
+                    false
+                } else {
+                    val toHero = atan2(hero.x - e.x, hero.z - e.z)
+                    val delta = abs(normalizeAngle(toHero - aimYaw))
+                    delta <= (e.telegraphArcDeg * 0.5f + 5f) * (PI.toFloat() / 180f)
+                }
+            }
+        }
+
         if (e.kind.isBoss) {
             when (e.bossPattern) {
                 BossAttackPattern.SLAM -> {
                     shakeIntensity = maxOf(shakeIntensity, 0.28f)
                     slashEffects.add(
                         SlashEffectSim(
-                            e.x, e.z, 0f, 3.0f, true,
+                            e.x, e.z, 0f, e.telegraphRadius - 0.1f, true,
                             0.62f, 0.52f, 0.42f,
                             0.30f, 0.30f, height = 0.12f, alpha = 0.38f, additive = false
                         )
@@ -2081,74 +2200,114 @@ class DungeonSimulation(
                     spawnDustPuff(e.x, 0.16f, e.z, 12, 0.85f, 2.8f, 0.52f, 0.46f, 0.38f, 0.36f, 0.42f)
                     spawnGroundDecal(e.x, e.z, 0.92f, 0.10f, 0.09f, 0.08f, 0.28f, 7.0f)
                     audioQueue.add(AudioEvent.BOSS_SLAM)
-                    if (hypot(hero.x - e.x, hero.z - e.z) <= 3.1f) {
-                        return damageHero((e.damage * 1.25f).roundToInt(), e.x, e.z, audioQueue)
-                    }
-                    return false
+                    return if (hitByShape) damageHero((e.damage * 1.25f).roundToInt(), e.x, e.z, audioQueue, e) else false
                 }
                 BossAttackPattern.LUNGE -> {
                     e.vx += e.aimDirX * 11.5f
                     e.vz += e.aimDirZ * 11.5f
                     audioQueue.add(AudioEvent.SHIELD_BASH)
                     spawnDustPuff(e.x, 0.16f, e.z, 6, 0.30f, 1.8f, 0.52f, 0.46f, 0.40f, 0.30f, 0.30f)
-                    if (pointNearSegment(hero.x, hero.z, e.x, e.z, e.x + e.aimDirX * 3.8f, e.z + e.aimDirZ * 3.8f) <= 1.05f) {
-                        return damageHero(e.damage, e.x, e.z, audioQueue)
-                    }
-                    return false
+                    slashEffects.add(
+                        SlashEffectSim(
+                            e.x, e.z, aimYaw, e.telegraphLength * 0.85f, false,
+                            0.80f, 0.42f, 0.32f,
+                            0.18f, 0.18f, height = 0.90f, alpha = 0.36f, additive = false, isThrust = true
+                        )
+                    )
+                    return if (hitByShape) damageHero(e.damage, e.x, e.z, audioQueue, e) else false
                 }
                 BossAttackPattern.SWEEP -> {
                     slashEffects.add(
                         SlashEffectSim(
-                            e.x, e.z, e.yaw, e.kind.attackRange + 0.35f, false,
+                            e.x, e.z, aimYaw, e.telegraphRadius - 0.15f, false,
                             0.78f, 0.34f, 0.26f,
                             0.22f, 0.22f, height = 1.02f, tiltDeg = 8f, alpha = 0.44f, additive = false
                         )
                     )
                     audioQueue.add(AudioEvent.SLASH)
-                    if (hypot(hero.x - e.x, hero.z - e.z) <= e.kind.attackRange + 0.45f) {
-                        return damageHero(e.damage, e.x, e.z, audioQueue)
-                    }
-                    return false
+                    return if (hitByShape) damageHero(e.damage, e.x, e.z, audioQueue, e) else false
                 }
             }
         }
 
-        // Standard melee / spearman / executioner
-        if (e.kind == EnemyKind.SPEARMAN) {
-            if (pointNearSegment(hero.x, hero.z, e.x, e.z, e.x + e.aimDirX * (e.kind.attackRange + 0.4f), e.z + e.aimDirZ * (e.kind.attackRange + 0.4f)) <= 0.72f) {
-                return damageHero(e.damage, e.x, e.z, audioQueue)
-            }
-            return false
+        // Hound forward lunge hop
+        if (e.kind == EnemyKind.HOUND) {
+            e.vx += e.aimDirX * 6.8f
+            e.vz += e.aimDirZ * 6.8f
+            slashEffects.add(
+                SlashEffectSim(
+                    e.x, e.z, aimYaw, e.telegraphLength * 0.85f, false,
+                    0.82f, 0.72f, 0.64f,
+                    0.14f, 0.14f, height = 0.50f, alpha = 0.32f, additive = false, isThrust = true
+                )
+            )
+            audioQueue.add(AudioEvent.SWING_SWORD)
+            return if (hitByShape) damageHero(e.damage, e.x, e.z, audioQueue, e) else false
         }
 
-        if (e.kind.isElite) {
-            shakeIntensity = maxOf(shakeIntensity, 0.18f)
+        // Spearman thrust
+        if (e.kind == EnemyKind.SPEARMAN) {
             slashEffects.add(
                 SlashEffectSim(
-                    e.x, e.z, e.yaw, e.telegraphRadius, true,
-                    0.70f, 0.48f, 0.38f,
-                    0.24f, 0.24f, height = 0.18f, alpha = 0.36f, additive = false
+                    e.x, e.z, aimYaw, e.telegraphLength * 0.92f, false,
+                    0.84f, 0.82f, 0.78f,
+                    0.16f, 0.16f, height = 0.92f, alpha = 0.38f, additive = false, isThrust = true
                 )
             )
-            spawnDustPuff(e.x, 0.16f, e.z, 7, 0.55f, 2.0f, 0.52f, 0.46f, 0.40f, 0.30f, 0.34f)
-            audioQueue.add(AudioEvent.BOSS_SLAM)
-        } else {
-            slashEffects.add(
-                SlashEffectSim(
-                    e.x, e.z, e.yaw, e.kind.attackRange, false,
-                    0.78f, 0.72f, 0.68f,
-                    0.15f, 0.15f, height = 0.85f * e.kind.scale, tiltDeg = 10f, alpha = 0.34f, additive = false
+            audioQueue.add(AudioEvent.SWING_SWORD)
+            return if (hitByShape) damageHero(e.damage, e.x, e.z, audioQueue, e) else false
+        }
+
+        // Elite Executioner & standard melee mobs
+        val dmgMult: Float
+        when (e.attackShape) {
+            EnemyAttackShape.CIRCLE -> {
+                dmgMult = 1.25f
+                shakeIntensity = maxOf(shakeIntensity, 0.18f)
+                slashEffects.add(
+                    SlashEffectSim(
+                        e.x, e.z, aimYaw, e.telegraphRadius, true,
+                        0.70f, 0.48f, 0.38f,
+                        0.24f, 0.24f, height = 0.18f, alpha = 0.36f, additive = false
+                    )
                 )
-            )
+                spawnDustPuff(e.x, 0.16f, e.z, 7, 0.55f, 2.0f, 0.52f, 0.46f, 0.40f, 0.30f, 0.34f)
+                audioQueue.add(AudioEvent.BOSS_SLAM)
+            }
+            EnemyAttackShape.LINE -> {
+                dmgMult = if (e.kind.isElite) 1.15f else 1.0f
+                slashEffects.add(
+                    SlashEffectSim(
+                        e.x, e.z, aimYaw, e.telegraphLength * 0.88f, false,
+                        0.80f, 0.74f, 0.68f,
+                        0.18f, 0.18f, height = 0.98f * e.kind.scale, tiltDeg = 82f, reverse = true, alpha = 0.40f, additive = false
+                    )
+                )
+                spawnDustPuff(e.x + e.aimDirX * (e.telegraphLength * 0.7f), 0.12f, e.z + e.aimDirZ * (e.telegraphLength * 0.7f), 4, 0.20f, 1.3f, 0.52f, 0.48f, 0.42f, 0.28f, 0.26f)
+                audioQueue.add(if (e.kind.isElite) AudioEvent.SWING_AXE else AudioEvent.SWING_SWORD)
+            }
+            EnemyAttackShape.CONE -> {
+                dmgMult = 1.0f
+                slashEffects.add(
+                    SlashEffectSim(
+                        e.x, e.z, aimYaw, e.telegraphRadius - 0.12f, false,
+                        0.78f, 0.72f, 0.68f,
+                        0.16f, 0.16f, height = 0.88f * e.kind.scale, tiltDeg = -10f, alpha = 0.36f, additive = false
+                    )
+                )
+                audioQueue.add(AudioEvent.SLASH)
+            }
         }
-        val d = hypot(hero.x - e.x, hero.z - e.z)
-        if (d <= e.telegraphRadius + 0.12f) {
-            return damageHero(e.damage, e.x, e.z, audioQueue)
-        }
-        return false
+        return if (hitByShape) damageHero((e.damage * dmgMult).roundToInt(), e.x, e.z, audioQueue, e) else false
     }
 
-    private fun damageHero(raw: Int, srcX: Float, srcZ: Float, audioQueue: MutableList<AudioEvent>): Boolean {
+    private fun damageHero(
+        raw: Int,
+        srcX: Float,
+        srcZ: Float,
+        audioQueue: MutableList<AudioEvent>,
+        attacker: EnemySim? = null
+    ): Boolean {
         if (tuning.godMode || runEnded) return false
         if (hero.invulnTimer > 0f) {
             if (hero.dashInvulnTimer > 0f && stats.measuredStep && hero.evasiveCooldown <= 0f) {
@@ -2160,22 +2319,84 @@ class DungeonSimulation(
         }
         // Armor formula kept at 100/(100 + 2.5*armor) per rejected decision 5.1; TEMPERED_PLATE -10% removed per 2.1/3.2
         val mitigation = (100f / (100f + stats.armor * 2.5f)) * stats.damageTakenMult
-        val dmg = (raw * tuning.enemyDamageFactor * mitigation).roundToInt().coerceAtLeast(1)
-        hero.hp -= dmg
-        hero.invulnTimer = tuning.hitInvulnSec
-        hero.hitFlash = 1f
-        damageFlashAlpha = 0.48f
-        shakeIntensity = maxOf(shakeIntensity, 0.18f)
-        wearEquippedDefense(if (dmg >= stats.maxHp * 0.22f) 2 else 1)
+        val baseDmg = raw * tuning.enemyDamageFactor * mitigation
         val dx = hero.x - srcX
         val dz = hero.z - srcZ
         val d = hypot(dx, dz).coerceAtLeast(0.01f)
-        hero.vx += (dx / d) * 4.0f
-        hero.vz += (dz / d) * 4.0f
-        spawnText(hero.x, 1.5f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 1.15f)
-        spawnBloodSpray(hero.x, 1.0f, hero.z, dx / d, dz / d, 5, 3.0f)
-        spawnSparks(hero.x, 1.05f, hero.z, -dx / d, -dz / d, 4, 4.4f)
-        audioQueue.add(AudioEvent.PLAYER_HURT)
+
+        val isPerfectParry = hero.isBlocking && hero.parryWindowTimer > 0f
+        val isRegularBlock = hero.isBlocking && !isPerfectParry
+
+        val dmg: Int = when {
+            isPerfectParry -> (baseDmg * 0.20f).roundToInt().coerceAtLeast(0)
+            isRegularBlock -> (baseDmg * 0.70f).roundToInt().coerceAtLeast(1)
+            else -> baseDmg.roundToInt().coerceAtLeast(1)
+        }
+
+        hero.hp -= dmg
+        hero.invulnTimer = tuning.hitInvulnSec
+        hero.hitFlash = if (isPerfectParry) 0.2f else 1f
+        damageFlashAlpha = when {
+            isPerfectParry -> 0.12f
+            isRegularBlock -> 0.24f
+            else -> 0.48f
+        }
+        shakeIntensity = maxOf(
+            shakeIntensity,
+            when {
+                isPerfectParry -> 0.14f
+                isRegularBlock -> 0.10f
+                else -> 0.18f
+            }
+        )
+        wearEquippedDefense(
+            when {
+                isPerfectParry -> 1
+                dmg >= stats.maxHp * 0.22f -> 2
+                else -> 1
+            }
+        )
+
+        val kbScale = when {
+            isPerfectParry -> 0.20f
+            isRegularBlock -> 0.45f
+            else -> 1.0f
+        }
+        hero.vx += (dx / d) * 4.0f * kbScale
+        hero.vz += (dz / d) * 4.0f * kbScale
+
+        if (isPerfectParry) {
+            if (hero.parryRefundReady) {
+                hero.stamina = (hero.stamina + PARRY_STAMINA_COST).coerceAtMost(stats.maxStamina)
+                hero.parryRefundReady = false
+            }
+            hero.parryFlashTimer = 0.28f
+            spawnText(hero.x, 1.72f, hero.z, "ПАРИРОВАНИЕ!", FloatingTextKind.STATUS, 1.15f)
+            if (dmg > 0) spawnText(hero.x, 1.44f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 0.92f)
+            spawnSparks(hero.x - (dx / d) * 0.22f, 1.05f, hero.z - (dz / d) * 0.22f, -dx / d, -dz / d, 12, 6.2f)
+            audioQueue.add(AudioEvent.ANVIL)
+            if (attacker != null && attacker.hp > 0f && !attacker.kind.isBoss) {
+                if (attacker.kind.isElite) {
+                    attacker.state = EnemyAiState.RECOVER
+                    attacker.stateTimer = 0.55f
+                } else {
+                    attacker.state = EnemyAiState.STUNNED
+                    attacker.stateTimer = maxOf(attacker.stateTimer, 0.50f)
+                }
+                attacker.telegraphActive = false
+            }
+        } else if (isRegularBlock) {
+            hero.parryFlashTimer = 0.14f
+            spawnText(hero.x, 1.66f, hero.z, "БЛОК", FloatingTextKind.STATUS, 0.95f)
+            spawnText(hero.x, 1.42f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 1.00f)
+            spawnSparks(hero.x - (dx / d) * 0.22f, 1.02f, hero.z - (dz / d) * 0.22f, -dx / d, -dz / d, 6, 4.6f)
+            audioQueue.add(AudioEvent.HIT_ARMOR)
+        } else {
+            spawnText(hero.x, 1.5f, hero.z, "-$dmg", FloatingTextKind.PLAYER_HIT, 1.15f)
+            spawnBloodSpray(hero.x, 1.0f, hero.z, dx / d, dz / d, 5, 3.0f)
+            spawnSparks(hero.x, 1.05f, hero.z, -dx / d, -dz / d, 4, 4.4f)
+            audioQueue.add(AudioEvent.PLAYER_HURT)
+        }
         return true
     }
 
@@ -2925,7 +3146,11 @@ class DungeonSimulation(
             cryActiveFrac = (hero.cryActiveTimer / cryDurMax).coerceIn(0f, 1f),
             canAffordDash = hero.stamina >= stats.dashCost,
             canAffordSkill = hero.stamina >= origin.skillStaminaCost,
-            canAffordAttack = hero.stamina >= attackStaminaCostFor(hero.comboStep, tuning) && hero.flaskAnimTimer <= 0f,
+            canAffordAttack = hero.stamina >= attackStaminaCostFor(hero.comboStep, tuning) && hero.flaskAnimTimer <= 0f && !hero.isBlocking,
+            parryModeActive = origin == HeroOrigin.MAN_AT_ARMS && hero.skillCooldown > 0f && equippedOffhand != null,
+            isBlocking = hero.isBlocking,
+            parryWindowActive = hero.isBlocking && hero.parryWindowTimer > 0f,
+            canAffordParry = hero.stamina >= PARRY_STAMINA_COST,
             bossName = boss?.displayName,
             bossHpFrac = boss?.let { (it.hp / it.maxHp).coerceIn(0f, 1f) } ?: 0f,
             bossMaxHp = boss?.maxHp?.roundToInt() ?: 0,

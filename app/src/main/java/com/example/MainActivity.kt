@@ -138,6 +138,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onAttackHold = { viewModel.inputState.attackHeld = it },
                 onDash = viewModel.inputState::triggerDash,
                 onSkill = viewModel.inputState::triggerSkill,
+                onSkillHold = viewModel.inputState::setSkillHeld,
                 onCry = viewModel.inputState::triggerCry,
                 onFlask = viewModel.inputState::triggerFlask,
                 onInteract = viewModel.simulation::triggerInteract,

@@ -50,6 +50,12 @@ class IsometricGLRenderer(
     private lateinit var verticalQuad: GlMesh
     private lateinit var slashArc: GlMesh
     private lateinit var fullRing: GlMesh
+    private lateinit var coneFill105: GlMesh
+    private lateinit var coneRim105: GlMesh
+    private lateinit var coneFill115: GlMesh
+    private lateinit var coneRim115: GlMesh
+    private lateinit var coneFill138: GlMesh
+    private lateinit var coneRim138: GlMesh
     private lateinit var heroMeshes: HeroMeshSet
     private lateinit var heroTextures: HeroTextures
     private lateinit var heroRenderer: HeroRenderer
@@ -101,6 +107,12 @@ class IsometricGLRenderer(
         verticalQuad = MeshBuilder.buildVerticalQuad()
         slashArc = MeshBuilder.buildSlashArc(16, 0.42f, 1.0f, 130f)
         fullRing = MeshBuilder.buildSlashArc(28, 0.72f, 1.0f, 360f)
+        coneFill105 = MeshBuilder.buildSectorFan(16, 105f)
+        coneRim105 = MeshBuilder.buildSectorOutline(16, 105f, 0.06f)
+        coneFill115 = MeshBuilder.buildSectorFan(16, 115f)
+        coneRim115 = MeshBuilder.buildSectorOutline(16, 115f, 0.06f)
+        coneFill138 = MeshBuilder.buildSectorFan(20, 138f)
+        coneRim138 = MeshBuilder.buildSectorOutline(20, 138f, 0.055f)
         heroMeshes = HeroMeshSet.build()
         heroTextures = HeroTextures()
         heroRenderer = HeroRenderer(heroMeshes, heroTextures)
@@ -393,23 +405,48 @@ class IsometricGLRenderer(
                 drawGroundSprite(floor.stairsX, 0.03f, floor.stairsZ, 1.55f, 1.55f, 0f, textures.radialGlow, 0.92f, 0.66f, 0.28f, pulse)
             }
 
-            // Enemy ground telegraphs
+            // Enemy ground telegraphs (matched exactly to attack hitbox shape)
             for (e in floor.enemies) {
                 if (!e.telegraphActive) continue
                 val p = e.telegraphProgress.coerceIn(0f, 1f)
-                if (e.telegraphIsCircle) {
-                    val outer = e.telegraphRadius * 2f
-                    drawGroundSprite(e.x, 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
-                    val inner = outer * (0.25f + p * 0.75f)
-                    drawGroundSprite(e.x, 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
-                    drawRing(e.x, 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
-                } else if (e.telegraphIsLine) {
-                    val len = e.telegraphLength
-                    val w = e.telegraphRadius * 1.4f
-                    val yaw = atan2(e.aimDirX, e.aimDirZ)
-                    val cx = e.x + e.aimDirX * (len * 0.5f)
-                    val cz = e.z + e.aimDirZ * (len * 0.5f)
-                    drawGroundSprite(cx, 0.04f, cz, w, len, yaw, textures.white, 0.95f, 0.20f, 0.14f, 0.24f + p * 0.42f)
+                val yaw = atan2(e.aimDirX, e.aimDirZ)
+                when {
+                    e.telegraphIsCircle -> {
+                        val outer = e.telegraphRadius * 2f
+                        drawGroundSprite(e.x, 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
+                        val inner = outer * (0.25f + p * 0.75f)
+                        drawGroundSprite(e.x, 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
+                        drawRing(e.x, 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
+                    }
+                    e.telegraphIsCone -> {
+                        val r = e.telegraphRadius
+                        val fillMesh: GlMesh
+                        val rimMesh: GlMesh
+                        when {
+                            e.telegraphArcDeg >= 126f -> { fillMesh = coneFill138; rimMesh = coneRim138 }
+                            e.telegraphArcDeg >= 110f -> { fillMesh = coneFill115; rimMesh = coneRim115 }
+                            else -> { fillMesh = coneFill105; rimMesh = coneRim105 }
+                        }
+                        drawSector(fillMesh, e.x, 0.035f, e.z, r, yaw, 0.78f, 0.14f, 0.10f, 0.20f + p * 0.16f)
+                        val innerR = r * (0.22f + p * 0.78f)
+                        drawSector(fillMesh, e.x, 0.040f, e.z, innerR, yaw, 0.98f, 0.28f, 0.16f, 0.24f + p * 0.36f)
+                        drawSector(rimMesh, e.x, 0.045f, e.z, r, yaw, 0.98f, 0.24f, 0.14f, 0.74f)
+                    }
+                    e.telegraphIsLine -> {
+                        val len = e.telegraphLength
+                        val w = (e.telegraphRadius * 2f).coerceAtLeast(0.28f)
+                        val cx = e.x + e.aimDirX * (len * 0.5f)
+                        val cz = e.z + e.aimDirZ * (len * 0.5f)
+                        drawGroundSprite(cx, 0.035f, cz, w, len, yaw, textures.white, 0.78f, 0.14f, 0.10f, 0.18f + p * 0.14f)
+                        val fillLen = len * (0.18f + p * 0.82f)
+                        val fx = e.x + e.aimDirX * (fillLen * 0.5f)
+                        val fz = e.z + e.aimDirZ * (fillLen * 0.5f)
+                        drawGroundSprite(fx, 0.040f, fz, w * 0.94f, fillLen, yaw, textures.white, 0.98f, 0.26f, 0.15f, 0.26f + p * 0.40f)
+                        // Bright forward tip bar for crisp timing read
+                        val tx = e.x + e.aimDirX * (len - 0.05f)
+                        val tz = e.z + e.aimDirZ * (len - 0.05f)
+                        drawGroundSprite(tx, 0.045f, tz, w, 0.09f, yaw, textures.white, 0.98f, 0.22f, 0.14f, 0.76f)
+                    }
                 }
             }
 
@@ -586,8 +623,7 @@ class IsometricGLRenderer(
             drawPart(e.x, 0f, e.z, e.yaw, 0f, 0.58f * sc, -0.18f * sc, 0f, 0.48f * sc, 0.68f * sc, 0.10f * sc, 0.48f, 0.10f, 0.10f, 0.05f, flash)
         }
 
-        // Weapon silhouette
-        val wYaw = e.yaw - windupLift + swing
+        // Weapon silhouette (overhead chop lifts vertically; cone sweep coils sideways)
         val wLen = when (e.kind) {
             EnemyKind.SPEARMAN -> 1.55f * sc
             EnemyKind.CROSSBOWMAN -> 0.55f * sc
@@ -595,12 +631,18 @@ class IsometricGLRenderer(
             EnemyKind.BOSS_WARDEN -> 1.15f * sc
             else -> 0.78f * sc
         }
+        val isOverhead = e.telegraphActive && e.telegraphIsOverhead
+        val wYaw = if (isOverhead) e.yaw else (e.yaw - windupLift * 2.2f + swing)
+        val wOy = if (isOverhead) (0.98f + e.telegraphProgress * 0.42f) * sc else (0.72f + windupLift) * sc
+        val wOz = if (isOverhead) (0.28f - e.telegraphProgress * 0.22f) * sc else 0.42f * sc
+        val wSy = if (isOverhead) wLen * 0.85f else 0.12f * sc
+        val wSz = if (isOverhead) 0.12f * sc else wLen
         drawPart(
             e.x, 0f, e.z, wYaw,
-            0.34f * sc, (0.72f + windupLift) * sc, 0.42f * sc, 0f,
+            0.34f * sc, wOy, wOz, 0f,
             (if (e.kind == EnemyKind.CROSSBOWMAN) 0.46f else 0.10f) * sc,
-            0.12f * sc,
-            wLen,
+            wSy,
+            wSz,
             0.76f, 0.78f, 0.80f, 0.7f, flash
         )
     }
@@ -703,6 +745,23 @@ class IsometricGLRenderer(
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
         fullRing.drawUnlit(unlit)
+    }
+
+    private fun drawSector(
+        mesh: GlMesh,
+        x: Float, y: Float, z: Float,
+        radius: Float, yawRad: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x, y, z)
+        Matrix.rotateM(modelMatrix, 0, yawRad * (180f / PI.toFloat()), 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, radius, 1f, radius)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+        GLES20.glUniform4f(unlit.uColor, r, g, b, a)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
+        mesh.drawUnlit(unlit)
     }
 
     private fun drawSoftParticles(camBillboardYaw: Float) {

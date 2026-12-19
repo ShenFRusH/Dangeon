@@ -638,6 +638,10 @@ class HeroRenderer(
         rotX(pose.weaponPitch)
         rotZ(pose.weaponRoll)
         rotY(pose.weaponYaw)
+        // Unified edge-forward alignment: all weapon meshes author their sharp cutting edge along +X
+        // and shaft along +Z. Rotating -90 deg around Z maps +X -> -Y (forward/down from the forearm),
+        // keeping the sharp edge facing straight ahead in guard and leading overhead chops cleanly.
+        rotZ(-90f)
 
         val bladeR = 0.90f * wear; val bladeG = 0.92f * wear; val bladeB = 0.95f * wear
         val bladeSpec = 0.92f * wear
@@ -657,7 +661,6 @@ class HeroRenderer(
                 emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0f, 0f, 0.84f, 0.090f, 0.090f, 0.15f, trimR, trimG, trimB, 0.70f * wear, flash)
                 push()
                 translate(0f, 0f, 0.84f)
-                rotZ(90f)
                 emit(lit, vpMatrix, meshes.axeBlade, heroTex.bladeSteel, bladeR * 0.95f, bladeG * 0.95f, bladeB * 0.97f, bladeSpec, flash)
                 pop()
             }
@@ -671,7 +674,8 @@ class HeroRenderer(
             }
             WeaponKind.SABER -> {
                 emitScaled(lit, vpMatrix, meshes.cube, heroTex.leather, 0f, 0f, -0.09f, 0.038f, 0.042f, 0.20f, 0.34f, 0.22f, 0.15f, 0.14f, flash)
-                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, -0.055f, 0f, 0.00f, 0.13f, 0.040f, 0.15f, trimR, trimG, trimB, 0.76f * wear, flash)
+                // Knuckle bow guards the leading (+X -> forward -Y) cutting-edge side of the hand
+                emitScaled(lit, vpMatrix, meshes.cube, heroTex.plateSteel, 0.055f, 0f, 0.00f, 0.13f, 0.040f, 0.15f, trimR, trimG, trimB, 0.76f * wear, flash)
                 push()
                 translate(0f, 0f, 0.02f)
                 emit(lit, vpMatrix, meshes.saberBlade, heroTex.bladeSteel, bladeR, bladeG, bladeB, bladeSpec, flash)
