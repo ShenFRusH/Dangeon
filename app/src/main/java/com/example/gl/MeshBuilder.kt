@@ -299,7 +299,7 @@ object MeshBuilder {
         val crypt = level1.crypt
         val stairMinY = min(crypt.stairTopY, crypt.stairBottomY) - 0.12f
         val stairMaxY = max(crypt.stairTopY, crypt.stairBottomY) + 0.15f
-        val stairHalfW = (crypt.stairWidth * 0.5f).coerceAtLeast(1.4f)
+        val stairHalfW = crypt.stairWidth * 0.5f
         val holeMinX = crypt.doorX - stairHalfW
         val holeMaxX = crypt.doorX + stairHalfW
 
@@ -450,11 +450,12 @@ object MeshBuilder {
         val topY = fY + c.wallHeight
         val baseY = fY - 0.85f
         val wt = 0.52f
-        val doorHalf = 2.02f // 4m double gate opening
+        val cellSize = (maxX - minX) / c.widthCells
+        val doorHalf = cellSize * 1.0f + 0.02f // 2 cells = 2m opening
 
         val stairMinZ = min(c.stairTopY, c.stairBottomY) - 0.10f
         val stairMaxZ = max(c.stairTopY, c.stairBottomY) + 0.16f
-        val stairHalfW = (c.stairWidth * 0.5f).coerceAtLeast(1.4f)
+        val stairHalfW = c.stairWidth * 0.5f
         val holeMinX = c.doorX - stairHalfW
         val holeMaxX = c.doorX + stairHalfW
         val pitFloorY = fY - 1.75f
@@ -525,7 +526,8 @@ object MeshBuilder {
         val topY = fY + s.wallHeight
         val baseY = fY - 0.80f
         val wt = 0.44f
-        val doorHalf = 1.02f // 2m single door opening
+        val cellSize = (maxX - minX) / s.widthCells
+        val doorHalf = 0.5f * cellSize + 0.02f // 1m single door opening
 
         addSolidBox(floor, minX, fY - 0.18f, minZ, maxX, fY + 0.02f, maxZ, uvScale = 0.45f)
 

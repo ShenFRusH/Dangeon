@@ -11,7 +11,7 @@ package com.example.game
  * inside the rendering layer (`gl/`).
  */
 data class Level1Config(
-    val cellSizeMeters: Float = 2.0f,
+    val cellSizeMeters: Float = 1.0f,
 
     // 16x16 Sector Grid (map dimensions always multiples of 16)
     val sectorSizeCells: Int = 16,
@@ -29,7 +29,7 @@ data class Level1Config(
     val mapMaxCells: Int = 80,
     val heightAmplitudeMeters: Float = 0.40f,
     val maxSlopeDeg: Float = 25.0f,
-    val outerSkirtCells: Int = 6,
+    val outerSkirtCells: Int = 12,
 
     // Landmarks (in grid cells)
     val cryptWidthCells: Int = 4,

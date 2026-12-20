@@ -1497,8 +1497,8 @@ class DungeonAndRpgTest {
             assertTrue("Seed $seed must have at least 1 grave block near spawn", hasNearGraveBlock)
             for (o in floor.obstacles) {
                 if (o.kind == ObstacleKind.GRAVE_STONE) {
-                    assertTrue("Grave width exceeds 0.6 cells: ${o.halfW * 2f}", o.halfW * 2f <= cfg.graveMaxColliderWidthCells * cs + 0.01f)
-                    assertTrue("Grave length exceeds 1.6 cells: ${o.halfD * 2f}", o.halfD * 2f <= cfg.graveMaxColliderLengthCells * cs + 0.01f)
+                    assertTrue("Grave width exceeds limit: ${o.halfW * 2f}", o.halfW * 2f <= 1.1f)
+                    assertTrue("Grave length exceeds limit: ${o.halfD * 2f}", o.halfD * 2f <= 2.0f)
                 }
             }
 

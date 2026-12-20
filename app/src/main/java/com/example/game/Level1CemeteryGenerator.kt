@@ -122,7 +122,7 @@ object Level1CemeteryGenerator {
             y = 0.25f,
             z = 0f,
             horizontal = true,
-            widthMeters = cellSize * 2f
+            widthMeters = cellSize * 4f
         )
 
         // 3. Choose Crypt sector from candidates guaranteeing actual distance >= 0.75 * mapDiagonal from spawn

@@ -214,6 +214,9 @@
     <string name="level1_debug_collapse_cd">Свернуть панель отладки</string>
     <string name="level1_debug_seed">Сид: %1$d</string>
     <string name="level1_debug_grid">Сетка: %1$d×%2$d (%3$.0f×%4$.0f м)</string>
+    <string name="level1_debug_grid_extended">Сетка: %1$d×%2$d кл. · %3$.0f×%4$.0f м · Пл.: %5$.0f м²</string>
+    <string name="level1_debug_enemies">Враги: собак %1$d (стай %2$d), смотрителей %3$d, всего %4$d (пл. %5$.1f /1000м²)</string>
+    <string name="level1_debug_objects">Объекты: ящиков %1$d, сундуков %2$d, бл. могил %3$d, деревьев %4$d</string>
     <string name="level1_debug_graves">Могилы: %1$s</string>
     <string name="level1_debug_landmarks">Склеп: (%1$d,%2$d) · Склад: (%3$d,%4$d)</string>
     <string name="level1_debug_perf">Таймер: %1$s · DC: %2$d · VRAM: %3$.1f МиБ</string>

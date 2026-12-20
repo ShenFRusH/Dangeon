@@ -144,9 +144,29 @@ fun Level1DebugPanel(
                     )
                     Text(
                         text = stringResource(
-                            R.string.level1_debug_grid,
+                            R.string.level1_debug_grid_extended,
                             snapshot.gridWidth, snapshot.gridHeight,
-                            snapshot.mapMetersW, snapshot.mapMetersH
+                            snapshot.mapMetersW, snapshot.mapMetersH,
+                            snapshot.mapAreaM2
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AshLinen
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.level1_debug_enemies,
+                            snapshot.totalHounds, snapshot.houndPacksCount,
+                            snapshot.gravediggersCount, snapshot.totalEnemies,
+                            snapshot.enemyDensityPer1000m2
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AshLinen
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.level1_debug_objects,
+                            snapshot.cratesCount, snapshot.chestsCount,
+                            snapshot.graveBlocksCount, snapshot.treesCount
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = AshLinen

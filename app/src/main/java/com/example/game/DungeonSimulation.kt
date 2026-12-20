@@ -4261,17 +4261,33 @@ class DungeonSimulation(
         val debugSnap = if (includeLevel1Debug && l1 != null) {
             val horizCount = l1.graveBlocks.count { it.orientation == GraveOrientation.HORIZONTAL }
             val vertCount = l1.graveBlocks.size - horizCount
+            val houndsTotal = floor.enemies.count { it.kind == EnemyKind.HOUND }
+            val diggersTotal = floor.enemies.count { it.kind == EnemyKind.GRAVEDIGGER }
+            val totalEnemies = floor.enemies.size
+            val area = l1.mapMetersW * l1.mapMetersH
+            val density = if (area > 0f) (totalEnemies / (area / 1000f)) else 0f
+            val houndPacks = if (houndsTotal > 0) ((houndsTotal + 1) / 2).coerceAtLeast(1) else 0
             com.example.model.Level1DebugSnapshot(
                 seed = l1.seed,
                 gridWidth = l1.gridWidth,
                 gridHeight = l1.gridHeight,
                 mapMetersW = l1.mapMetersW,
                 mapMetersH = l1.mapMetersH,
+                mapAreaM2 = area,
                 graveOrientationsSummary = "H:$horizCount / V:$vertCount",
                 cryptCellX = l1.crypt.cellX,
                 cryptCellY = l1.crypt.cellY,
                 storehouseCellX = l1.storehouse.cellX,
                 storehouseCellY = l1.storehouse.cellY,
+                houndPacksCount = houndPacks,
+                totalHounds = houndsTotal,
+                gravediggersCount = diggersTotal,
+                totalEnemies = totalEnemies,
+                cratesCount = floor.props.size,
+                chestsCount = floor.chests.size,
+                graveBlocksCount = l1.graveBlocks.size,
+                treesCount = l1.trees.size,
+                enemyDensityPer1000m2 = density,
                 levelTimerSec = hero.level1ElapsedSec,
                 drawCalls = drawCalls,
                 vramMiB = vramMiB
