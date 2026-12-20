@@ -1622,18 +1622,20 @@ class IsometricGLRenderer(
         val cs = LEVEL1_CONFIG.cellSizeMeters
         if (dbg.showSectorGrid) {
             val sStep = l1.sectorSize * cs
+            val sectorOriginX = l1.sectorOriginXCells * cs
+            val sectorOriginY = l1.sectorOriginYCells * cs
             val worldW = l1.gridWidth * cs
             val worldH = l1.gridHeight * cs
-            // Outer 16x16 sector borders (amber)
+            // Outer sector borders (amber)
             for (sc in 0..l1.sectorCols) {
-                val x = sc * sStep
+                val x = sectorOriginX + sc * sStep
                 val yMid = floor.terrainHeightAtSim(x.coerceIn(0f, worldW), heroZ.coerceIn(0f, worldH)) + 0.08f
                 val zStart = (heroZ - 32f).coerceIn(0f, worldH)
                 val zEnd = (heroZ + 32f).coerceIn(0f, worldH)
                 if (zEnd > zStart) drawDebugLine(x, yMid, zStart, x, yMid, zEnd, 0.14f, 0.98f, 0.72f, 0.22f, 0.70f)
             }
             for (sr in 0..l1.sectorRows) {
-                val z = sr * sStep
+                val z = sectorOriginY + sr * sStep
                 val yMid = floor.terrainHeightAtSim(heroX.coerceIn(0f, worldW), z.coerceIn(0f, worldH)) + 0.08f
                 val xStart = (heroX - 32f).coerceIn(0f, worldW)
                 val xEnd = (heroX + 32f).coerceIn(0f, worldW)
@@ -1641,12 +1643,12 @@ class IsometricGLRenderer(
             }
             // Inner 14x14 sector interior borders (cyan)
             for (sc in 0 until l1.sectorCols) {
-                val x0 = sc * sStep + cs
-                val x1 = (sc + 1) * sStep - cs
+                val x0 = sectorOriginX + sc * sStep + cs
+                val x1 = sectorOriginX + (sc + 1) * sStep - cs
                 if (x0 < heroX - 36f || x1 > heroX + 36f) continue
                 for (sr in 0 until l1.sectorRows) {
-                    val z0 = sr * sStep + cs
-                    val z1 = (sr + 1) * sStep - cs
+                    val z0 = sectorOriginY + sr * sStep + cs
+                    val z1 = sectorOriginY + (sr + 1) * sStep - cs
                     if (z0 < heroZ - 36f || z1 > heroZ + 36f) continue
                     val y = floor.terrainHeightAtSim((x0 + x1) * 0.5f, (z0 + z1) * 0.5f) + 0.07f
                     drawDebugRect(x0, z0, x1, z1, y, 0.09f, 0.24f, 0.88f, 0.96f, 0.52f)
@@ -1662,7 +1664,7 @@ class IsometricGLRenderer(
                 val isFence = (o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE) && o.gridX >= 0
                 if (isFence) {
                     val postSize = o.fencePostHalf() * 2f
-                    val railThick = o.fenceRailHalf() * 2f
+                    val railThick = o.fenceCollisionHalfThickness() * 2f
                     drawDebugBox(o.x, y, o.z, 0f, postSize, postSize, 0.98f, 0.28f, 0.24f, 0.85f)
                     if ((o.fenceMask and ObstacleSim.FENCE_N) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z - o.cellHalfLen, railThick, 0.98f, 0.28f, 0.24f, 0.82f)
                     if ((o.fenceMask and ObstacleSim.FENCE_S) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z + o.cellHalfLen, railThick, 0.98f, 0.28f, 0.24f, 0.82f)

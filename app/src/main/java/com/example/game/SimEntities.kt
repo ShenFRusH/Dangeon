@@ -230,11 +230,17 @@ class ObstacleSim(
         if (kind == ObstacleKind.WOOD_FENCE) LEVEL1_CONFIG.woodFenceRailHalfThickness
         else LEVEL1_CONFIG.ironFenceRailHalfThickness
 
+    fun fenceCollisionHalfThickness(): Float =
+        max(
+            LEVEL1_CONFIG.cornerTorchPostHalf,
+            max(LEVEL1_CONFIG.woodFencePostHalf, max(LEVEL1_CONFIG.ironFencePostHalf, fenceRailHalf()))
+        )
+
     /** Conservative world-space AABB half-extents for spatial rasterization into the fine nav grid. */
     fun boundingHalfExtents(): Pair<Float, Float> {
         if ((kind == ObstacleKind.WOOD_FENCE || kind == ObstacleKind.IRON_FENCE) && gridX >= 0) {
             val pr = fencePostHalf()
-            val rt = fenceRailHalf()
+            val rt = fenceCollisionHalfThickness()
             val hx = if ((fenceMask and (FENCE_W or FENCE_E)) != 0) cellHalfLen else max(pr, rt)
             val hz = if ((fenceMask and (FENCE_N or FENCE_S)) != 0) cellHalfLen else max(pr, rt)
             return hx to hz
@@ -277,12 +283,12 @@ class ObstacleSim(
             return dx * dx + dz * dz < rr * rr
         }
         if ((kind == ObstacleKind.WOOD_FENCE || kind == ObstacleKind.IRON_FENCE) && gridX >= 0) {
-            // Exact rendered post + thin neighbor rail strips (whole cell is never blocked)
+            // Use one rail thickness across all fence segments to avoid collision steps.
             val lx = cx - x
             val lz = cz - z
             val postR = fencePostHalf()
             if (overlapsAabbLocal(lx, lz, -postR, postR, -postR, postR, r)) return true
-            val stripT = fenceRailHalf()
+            val stripT = fenceCollisionHalfThickness()
             val arm = cellHalfLen
             val m = fenceMask
             if ((m and FENCE_N) != 0 && overlapsAabbLocal(lx, lz, -stripT, stripT, -arm, 0f, r)) return true
@@ -510,6 +516,8 @@ data class Level1Data(
     val sectorSize: Int = 16,
     val sectorCols: Int = gridWidth / 16,
     val sectorRows: Int = gridHeight / 16,
+    val sectorOriginXCells: Int = 0,
+    val sectorOriginYCells: Int = 0,
     val sectorKinds: List<SectorKind> = emptyList(),
     val roadMask: BooleanArray = BooleanArray(gridWidth * gridHeight),
     val natureProps: List<NaturePropData> = emptyList()
