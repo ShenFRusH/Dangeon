@@ -13,20 +13,21 @@ package com.example.game
 data class Level1Config(
     val cellSizeMeters: Float = 1.0f,
 
-    // 16x16 Sector Grid (map dimensions always multiples of 16)
-    val sectorSizeCells: Int = 16,
+    // 14x14 Sector Grid on 64x64 Map
+    val sectorSizeCells: Int = 14,
     val sectorRoadRingCells: Int = 1,
-    val sectorWidthMin: Int = 3, // 48 cells
-    val sectorWidthMax: Int = 5, // 80 cells
-    val sectorHeightMin: Int = 4, // 64 cells
-    val sectorHeightMax: Int = 5, // 80 cells
-    val sectorPGraves: Float = 0.50f,
-    val sectorPTrees: Float = 0.35f,
-    val sectorPEmpty: Float = 0.15f,
+    val sectorWidthMin: Int = 4, // 4 cols * 14 = 56 cells (centered in 64x64)
+    val sectorWidthMax: Int = 4,
+    val sectorHeightMin: Int = 4, // 4 rows * 14 = 56 cells + 8 damper = 64
+    val sectorHeightMax: Int = 4,
+    val sectorPGraves: Float = 0.60f,
+    val sectorPTrees: Float = 0.30f,
+    val sectorPEmpty: Float = 0.10f,
     val nearSpawnGraveDistCells: Float = 25.0f,
+    val spawnDamperZoneCells: Int = 8,
 
-    val mapMinCells: Int = 48,
-    val mapMaxCells: Int = 80,
+    val mapMinCells: Int = 64,
+    val mapMaxCells: Int = 64,
     val heightAmplitudeMeters: Float = 0.40f,
     val maxSlopeDeg: Float = 25.0f,
     val outerSkirtCells: Int = 12,
@@ -35,7 +36,7 @@ data class Level1Config(
     val cryptWidthCells: Int = 4,
     val cryptDepthCells: Int = 6,
     val cryptGateWidthCells: Int = 2,
-    val cryptMinDistDiagFraction: Float = 0.75f,
+    val cryptMinDistDiagFraction: Float = 0.60f,
     val cryptGateHp: Float = 70f,
 
     val storehouseWidthCells: Int = 4,
@@ -44,11 +45,13 @@ data class Level1Config(
     val storehouseDoorHp: Float = 50f,
     val storehouseChestCount: Int = 2,
 
-    // Blocks (inside 14x14 sector interior)
-    val graveBlockShortMinCells: Int = 6,
-    val graveBlockShortMaxCells: Int = 8,
-    val graveBlockLongMinCells: Int = 8,
-    val graveBlockLongMaxCells: Int = 14,
+    // Blocks (14x14 single or 28x14 / 14x28 merged sectors)
+    val graveBlockShortMinCells: Int = 14,
+    val graveBlockShortMaxCells: Int = 14,
+    val graveBlockLongMinCells: Int = 14,
+    val graveBlockLongMaxCells: Int = 28,
+    val gravePlotShortCells: Int = 2,
+    val gravePlotLongCells: Int = 3,
     val graveFillProb: Float = 0.70f,
     val graveVariantCount: Int = 6,
     val graveMaxColliderWidthCells: Float = 0.6f,

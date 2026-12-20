@@ -1,0 +1,259 @@
+<resources>
+    <string name="app_name">Железный Обет</string>
+    <string name="app_subtitle">Чёрный Удел · Без магии</string>
+
+    <!-- Camp / Hub -->
+    <string name="camp_choose_origin">Выберите происхождение</string>
+    <string name="camp_descend_button">Спуститься в крепость</string>
+    <string name="camp_new_run_button">Новый спуск</string>
+    <string name="camp_continue_button">Продолжить (этаж %1$d)</string>
+    <string name="camp_forge_button">Кузница</string>
+    <string name="camp_chronicle_button">Хроника</string>
+    <string name="camp_settings_button">Настройки</string>
+    <string name="camp_overwrite_title">Начать новый спуск?</string>
+    <string name="camp_overwrite_body">Сохранённая контрольная точка на этаже %1$d будет потеряна. Золото и руда из лагеря останутся с вами.</string>
+    <string name="action_confirm">Подтвердить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_back">Назад</string>
+    <string name="action_close">Закрыть</string>
+
+    <!-- Currency -->
+    <string name="currency_gold">Золото</string>
+    <string name="currency_iron">Железная руда</string>
+
+    <!-- Forge -->
+    <string name="forge_title">Полевая кузница</string>
+    <string name="forge_subtitle">Постоянные улучшения действуют в каждом новом спуске</string>
+    <string name="forge_level_format">Ур. %1$d / %2$d</string>
+    <string name="forge_max_level">Предел</string>
+    <string name="forge_upgrade_button">Улучшить</string>
+    <string name="forge_not_enough">Не хватает ресурсов</string>
+
+    <!-- Chronicle -->
+    <string name="chronicle_title">Хроника спусков</string>
+    <string name="chronicle_best_floor">Рекордный этаж</string>
+    <string name="chronicle_total_runs">Всего спусков</string>
+    <string name="chronicle_total_kills">Повержено врагов</string>
+    <string name="chronicle_empty_title">Страницы хроники чисты</string>
+    <string name="chronicle_empty_body">Спуститесь в казематы Чёрного Удела. Каждый поход будет вписан сюда и сохранён на этом устройстве.</string>
+    <string name="chronicle_floor_format">Этаж %1$d</string>
+    <string name="chronicle_kills_format">Врагов: %1$d</string>
+    <string name="chronicle_damage_format">Урон: %1$d</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_audio_section">Звук и отклик</string>
+    <string name="settings_sfx_toggle">Звуковые эффекты</string>
+    <string name="settings_sfx_volume">Громкость эффектов</string>
+    <string name="settings_haptics_toggle">Виброотдача при ударах</string>
+    <string name="settings_storage_section">Локальные сохранения</string>
+    <string name="settings_storage_note">Весь прогресс, кузница, хроника и контрольная точка хранятся строго на этом устройстве без интернета и аккаунтов.</string>
+    <string name="settings_reset_button">Сбросить весь прогресс</string>
+    <string name="settings_reset_title">Стереть все сохранения?</string>
+    <string name="settings_reset_body">Золото, руда, улучшения кузницы, хроника и текущий спуск будут удалены без возможности восстановления.</string>
+
+    <!-- HUD & Controls -->
+    <string name="hud_floor_format">Этаж %1$d · %2$s</string>
+    <string name="hud_level_short">Ур. %1$d</string>
+    <string name="hud_bag_cd">Открыть снаряжение</string>
+    <string name="hud_pause_cd">Пауза</string>
+    <string name="hud_attack_cd">Быстрый удар</string>
+    <string name="hud_dash_cd">Рывок</string>
+    <string name="hud_skill_cd">Боевой приём</string>
+    <string name="hud_cry_cd">Боевой клич</string>
+    <string name="hud_flask_cd">Фляга с настойкой</string>
+    <string name="hud_boss_locked">Сначала повергните стража этажа</string>
+    <string name="hud_stairs_prompt">Спуститься на этаж %1$d</string>
+    <string name="hud_anvil_prompt">Полевая наковальня</string>
+    <string name="hud_pickup_prompt">Подобрать: %1$s</string>
+    <string name="hud_rack_weapon_prompt">Снять со стойки: %1$s</string>
+    <string name="hud_bag_full">Сумка полна — переплавьте лишнее</string>
+    <string name="hud_bag_counter">%1$d / %2$d</string>
+
+    <!-- Overlays -->
+    <string name="inventory_title">Снаряжение и статы</string>
+    <string name="inventory_equipped">Надето</string>
+    <string name="inventory_bag">Походная сумка</string>
+    <string name="inventory_perks">Взятые навыки</string>
+    <string name="inventory_empty_bag">В сумке пусто. Обыскивайте ящики и побеждайте врагов.</string>
+    <string name="inventory_empty_slot">Пусто</string>
+    <string name="inventory_equip">Надеть</string>
+    <string name="inventory_salvage">Переплавить</string>
+    <string name="inventory_unequip">Снять</string>
+    <string name="inventory_drop">Выбросить</string>
+    <string name="inventory_repair">Починить</string>
+    <string name="inventory_repair_all">Починить всё</string>
+    <string name="inventory_intact">Целое</string>
+    <string name="inventory_panel_title">Инвентарь</string>
+    <string name="inventory_stats_title">Характеристики</string>
+    <string name="inventory_stats_details">Подробнее о бойце</string>
+    <string name="inventory_item_level_short">Ур.%1$d</string>
+    <string name="inventory_item_level_label">Уровень %1$d</string>
+    <string name="inventory_rotate_hint">Повернуть</string>
+    <string name="inventory_weapon_locked_hint">Основное оружие нельзя снять — замените его из сумки.</string>
+    <string name="inventory_bag_full_unequip">Сумка полна — освободите ячейку.</string>
+    <string name="inventory_durability_format">Прочность: %1$d / %2$d (%3$d%%)</string>
+    <string name="inventory_durability_eff_format">Прочность: %1$d / %2$d (%3$d%%) · эфф. %4$d%%</string>
+    <string name="inventory_xp_format">%1$d / %2$d XP</string>
+    <string name="inventory_perks_button">Навыки (%1$d)</string>
+
+    <string name="levelup_title">Новый уровень %1$d</string>
+    <string name="levelup_stat_step">1. Усильте характеристику (+1)</string>
+    <string name="levelup_perk_step">2. Выберите боевой навык</string>
+    <string name="levelup_confirm">Применить и вернуться в бой</string>
+
+    <string name="anvil_title">Полевая наковальня</string>
+    <string name="anvil_subtitle">Короткая передышка среди сырых камней. Используйте золото забега.</string>
+    <string name="anvil_rest_title">Перевязка у очага</string>
+    <string name="anvil_rest_desc">Восстанавливает 40% здоровья, +1 заряд фляги и всю выносливость</string>
+    <string name="anvil_sharpen_title">Заточить оружие</string>
+    <string name="anvil_sharpen_desc">+%1$d к урону текущего оружия на весь забег</string>
+    <string name="anvil_forge_title">Выковать снаряжение</string>
+    <string name="anvil_forge_desc">Создать случайный предмет кованого или лучшего качества</string>
+    <string name="anvil_used">Использовано</string>
+    <string name="anvil_free">Бесплатно</string>
+
+    <string name="pause_title">Передышка</string>
+    <string name="pause_resume">Продолжить бой</string>
+    <string name="pause_save_camp">Сохранить и в лагерь</string>
+    <string name="pause_abandon">Завершить спуск</string>
+
+    <string name="summary_defeat_title">Вы пали в Чёрном Уделе</string>
+    <string name="summary_retreat_title">Спуск прерван</string>
+    <string name="summary_floor_reached">Достигнутый этаж</string>
+    <string name="summary_enemies_slain">Повержено врагов</string>
+    <string name="summary_damage_dealt">Нанесено урона</string>
+    <string name="summary_saved_loot">Вынесено в лагерь</string>
+    <string name="summary_cause_prefix">Причина: %1$s</string>
+    <string name="summary_to_camp">В лагерь и кузницу</string>
+    <string name="summary_retry">Новый спуск</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_camp_backdrop">Мрачные врата Чёрного Удела ночью у костра</string>
+    <string name="cd_forge_banner">Средневековая полевая кузница с наковальней и горном</string>
+
+    <!-- Stage 1 Greybox Sandbox Polygon -->
+    <string name="camp_sandbox_button">Полигон</string>
+    <string name="sandbox_badge">Полигон · Этап 1</string>
+    <string name="sandbox_state_idle">Стоит</string>
+    <string name="sandbox_state_run">Бег</string>
+    <string name="sandbox_state_dash">Рывок</string>
+    <string name="sandbox_wall_hit">Стена</string>
+    <string name="sandbox_dash_ready">Рывок готов</string>
+    <string name="sandbox_dash_cd">Перезарядка</string>
+    <string name="sandbox_reset_cd">Сбросить позицию в центр</string>
+    <string name="sandbox_params_cd">Показать текущие параметры</string>
+    <string name="sandbox_exit_camp">В лагерь</string>
+    <string name="sandbox_exit_camp_cd">Перейти к полной версии (Лагерь)</string>
+    <string name="sandbox_params_title">Базовые параметры</string>
+    <string name="sandbox_grid_hint">1 клетка = 1 м · 16×16</string>
+
+    <!-- Developer Tuning Menu -->
+    <string name="dev_menu_title">Меню разработчика</string>
+    <string name="dev_menu_open_button">Меню разработчика</string>
+    <string name="dev_menu_height_cd">Свернуть или развернуть панель</string>
+    <string name="dev_menu_copy_cd">Скопировать изменённые параметры</string>
+    <string name="dev_menu_copied">Изменения скопированы в буфер</string>
+    <string name="dev_menu_reset_all_cd">Сбросить все параметры</string>
+    <string name="dev_menu_reset_all_title">Сбросить все параметры?</string>
+    <string name="dev_menu_reset_all_body">Все настройки разработчика во всех категориях вернутся к базовым значениям. Игровые сохранения не изменятся.</string>
+    <string name="dev_menu_reset_cat">Сбросить раздел</string>
+    <string name="dev_menu_sandbox_note">На полигоне нет врагов и лута — изменения заработают в полном забеге.</string>
+    <string name="dev_menu_dec_cd">Уменьшить %1$s</string>
+    <string name="dev_menu_inc_cd">Увеличить %1$s</string>
+
+    <!-- In-App GitHub Updater -->
+    <string name="camp_update_button">Обновить</string>
+    <string name="camp_update_available_badge">Доступна v%1$s</string>
+    <string name="update_title">Обновление игры</string>
+    <string name="update_current_version">Текущая версия: %1$s</string>
+    <string name="update_repo_label">Репозиторий GitHub (владелец/репозиторий)</string>
+    <string name="update_repo_placeholder">ShenFRusH/Dangeon</string>
+    <string name="update_repo_hint">APK из раздела Releases (включая пререлизы) должен быть подписан тем же ключом, чтобы сохранения не пропали.</string>
+    <string name="update_check_button">Проверить</string>
+    <string name="update_checking">Проверка обновлений на GitHub…</string>
+    <string name="update_up_to_date">Установлена последняя версия (%1$s).</string>
+    <string name="update_found_title">Найдена новая версия: %1$s</string>
+    <string name="update_prerelease_badge">Пререлиз</string>
+    <string name="update_download_button">Скачать и обновить</string>
+    <string name="update_later_button">Позже</string>
+    <string name="update_close_button">Закрыть</string>
+    <string name="update_retry_button">Повторить</string>
+    <string name="update_cancel_button">Отменить</string>
+    <string name="update_downloading">Загрузка обновления…</string>
+    <string name="update_permission_title">Нужно разрешение системы</string>
+    <string name="update_permission_body">Разрешите «Железному Обету» установку неизвестных приложений, чтобы запустить обновление. После возврата установка продолжится.</string>
+    <string name="update_open_settings_button">Открыть настройки</string>
+    <string name="update_ready_title">Обновление скачано</string>
+    <string name="update_ready_body">Нажмите «Установить», чтобы открыть системный установщик Android поверх текущей версии.</string>
+    <string name="update_install_button">Установить</string>
+    <string name="update_err_invalid_repo">Укажите адрес в формате владелец/репозиторий.</string>
+    <string name="update_err_repo_not_found">Репозиторий не найден или он приватный. Проверьте имя и доступ.</string>
+    <string name="update_err_no_releases">В репозитории пока нет опубликованных сборок (релизов или пререлизов).</string>
+    <string name="update_err_no_apk">В последней сборке нет прикреплённого APK-файла.</string>
+    <string name="update_err_network">Не удалось связаться с GitHub. Проверьте интернет.</string>
+    <string name="update_err_download">Не удалось скачать APK. Попробуйте ещё раз.</string>
+    <string name="update_err_rate_limit">Превышен лимит запросов GitHub. Попробуйте позже.</string>
+    <string name="update_err_installer">Не удалось открыть системный установщик Android.</string>
+    <string name="update_no_notes">Описание изменений не указано.</string>
+
+    <!-- Level 1 Cemetery (v1.2.1) -->
+    <string name="hud_torch_on">Факел</string>
+    <string name="hud_torch_off">Убран</string>
+    <string name="hud_torch_cd">Переключить факел в левой руке</string>
+    <string name="hud_open_chest_prompt">Открыть сундук</string>
+    <string name="hud_open_next_level_chest_prompt">Открыть сундук хранилища</string>
+    <string name="hud_light_torch_prompt">Зажечь факел</string>
+    <string name="inventory_torch_active">Факел: в руке (щит недоступен)</string>
+    <string name="inventory_torch_sheathed">Факел: убран</string>
+    <string name="settings_debug_section">Отладка (прототип)</string>
+    <string name="settings_debug_level1_toggle">Отладочная панель кладбища</string>
+    <string name="settings_debug_level1_hint">Показывает сид, сетку, ползунки света/тумана, коллизии, сетку 16×16, радиус автонаведения и тесты генерации.</string>
+    <string name="level1_debug_title">Отладка · Кладбище</string>
+    <string name="level1_debug_expand_cd">Развернуть панель отладки</string>
+    <string name="level1_debug_collapse_cd">Свернуть панель отладки</string>
+    <string name="level1_debug_seed">Сид: %1$d</string>
+    <string name="level1_debug_grid">Сетка: %1$d×%2$d (%3$.0f×%4$.0f м)</string>
+    <string name="level1_debug_grid_extended">Сетка: %1$d×%2$d кл. · %3$.0f×%4$.0f м · Пл.: %5$.0f м²</string>
+    <string name="level1_debug_enemies">Враги: собак %1$d (стай %2$d), смотрителей %3$d, всего %4$d (пл. %5$.1f /1000м²)</string>
+    <string name="level1_debug_objects">Объекты: ящиков %1$d, сундуков %2$d, бл. могил %3$d, деревьев %4$d</string>
+    <string name="level1_debug_graves">Могилы: %1$s</string>
+    <string name="level1_debug_landmarks">Склеп: (%1$d,%2$d) · Склад: (%3$d,%4$d)</string>
+    <string name="level1_debug_perf">Таймер: %1$s · DC: %2$d · VRAM: %3$.1f МиБ</string>
+    <string name="level1_debug_regen">Перегенерировать</string>
+    <string name="level1_debug_stress_test">Тест 200 сидов</string>
+    <string name="level1_debug_stress_running">Проверка 200 сидов…</string>
+    <string name="level1_debug_stress_pass">200/200 OK · макс. склон %1$.1f° · %2$d мс</string>
+    <string name="level1_debug_stress_fail">Ошибок: %1$d/200 (см. %2$s)</string>
+    <string name="debug_moon_intensity">MOON_INTENSITY: %1$.2f</string>
+    <string name="debug_ambient_intensity">AMBIENT_INTENSITY: %1$.2f</string>
+    <string name="debug_exposure">EXPOSURE: %1$.2f</string>
+    <string name="debug_fog_section">Туман</string>
+    <string name="debug_fog_enabled_toggle">Приземный туман</string>
+    <string name="debug_ground_fog_density">FOG_GROUND_DENSITY: %1$.2f</string>
+    <string name="debug_ground_fog_height">Высота слоя тумана: %1$.2f м</string>
+    <string name="debug_hero_clear_radius">HERO_CLEAR_RADIUS: %1$.2f кл.</string>
+    <string name="debug_ground_mist_strength">Наземная дымка (gMist): %1$.2f</string>
+    <string name="debug_fog_drift_speed">Скорость дрейфа: %1$.2f×</string>
+    <string name="debug_dist_fog_density">Туман дальности: %1$.2f</string>
+    <string name="debug_player_torch_radius">Радиус факела героя: %1$.1f кл.</string>
+    <string name="debug_env_torch_radius">Радиус факелов карты: %1$.1f кл.</string>
+    <string name="debug_max_lights">MAX_DYNAMIC_LIGHTS: %1$d</string>
+    <string name="debug_ground_detail_toggle">GROUND_DETAIL (микро-нормаль)</string>
+    <string name="debug_show_collisions_toggle">Показать коллизии</string>
+    <string name="debug_show_sector_grid_toggle">Сетка секторов 16×16</string>
+    <string name="debug_show_auto_aim_toggle">Радиус автонаведения</string>
+    <string name="debug_copy_config">Скопировать конфиг</string>
+    <string name="debug_config_copied">Конфиг скопирован</string>
+    <string name="debug_reset_config">Сброс</string>
+    <string name="level1_end_title">Конец локации 1 (прототип)</string>
+    <string name="level1_end_subtitle">Вы спустились по ступеням склепа. Переход на следующую локацию будет добавлен позже.</string>
+    <string name="level1_end_restart">Перезапустить</string>
+
+    <!-- Compact Main Menu (v1.2.3) -->
+    <string name="menu_play_button">В бой</string>
+    <string name="menu_continue_button">В бой (этаж %1$d)</string>
+    <string name="menu_camp_button">Лагерь</string>
+    <string name="menu_settings_button">Настройки</string>
+    <string name="menu_version_tag">Мрачная осень · v%1$s</string>
+</resources>

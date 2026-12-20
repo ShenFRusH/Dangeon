@@ -316,7 +316,7 @@ class DungeonSimulation(
         hero.x = floor.spawnX
         hero.z = floor.spawnZ
         // Face directly up-screen in isometric view (-X, -Z) toward the obstacles
-        hero.yaw = (-3f * PI.toFloat()) / 4f
+        hero.yaw = kotlin.math.PI.toFloat()
         hero.vx = 0f
         hero.vz = 0f
         hero.currentSpeed = 0f
