@@ -217,4 +217,3 @@ jobs:
               --notes "$NOTES" \
               --prerelease || echo "::warning::Could not publish GitHub release (continuing successfully)."
           fi
-          fi
