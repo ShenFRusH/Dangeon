@@ -96,8 +96,8 @@ class HeroPose {
         spineYaw = 0f; spinePitch = 0f; spineRoll = 0f; breathScale = 1f
         headYaw = 0f; headPitch = 0f
 
-        leftThighPitch = 4f; leftThighRoll = -4f; leftKneePitch = 10f; leftAnklePitch = -14f
-        rightThighPitch = -4f; rightThighRoll = 4f; rightKneePitch = 10f; rightAnklePitch = -6f
+        leftThighPitch = 4f; leftThighRoll = -1.5f; leftKneePitch = 10f; leftAnklePitch = -14f
+        rightThighPitch = -4f; rightThighRoll = 1.5f; rightKneePitch = 10f; rightAnklePitch = -6f
 
         leftArmPitch = -16f; leftArmRoll = -14f; leftArmYaw = 6f; leftElbowPitch = -44f
         rightArmPitch = -22f; rightArmRoll = 14f; rightArmYaw = -10f; rightElbowPitch = -56f
@@ -326,7 +326,9 @@ class HeroAnimator {
             val lAnkleTarget = if (lForwardSwing > 0.1f) -4f else -lSwing * 16f
             val lAnkle = lAnkleTarget - (lThigh + lKnee) * 0.58f
 
+            // Keep thighs tracking straight in the sagittal plane (prevent outward splay)
             pose.leftThighPitch = lerp(pose.leftThighPitch, lThigh, w)
+            pose.leftThighRoll = lerp(pose.leftThighRoll, 0f, w)
             pose.leftKneePitch = lerp(pose.leftKneePitch, lKnee, w)
             pose.leftAnklePitch = lerp(pose.leftAnklePitch, lAnkle, w)
 
@@ -340,6 +342,7 @@ class HeroAnimator {
             val rAnkle = rAnkleTarget - (rThigh + rKnee) * 0.58f
 
             pose.rightThighPitch = lerp(pose.rightThighPitch, rThigh, w)
+            pose.rightThighRoll = lerp(pose.rightThighRoll, 0f, w)
             pose.rightKneePitch = lerp(pose.rightKneePitch, rKnee, w)
             pose.rightAnklePitch = lerp(pose.rightAnklePitch, rAnkle, w)
 
@@ -555,14 +558,17 @@ class HeroAnimator {
             if (forwardDot >= -0.2f) 58f else -24f
         } else 0f
         val spinFlare = if (abs(pose.extraSpinYaw) > 10f) 46f else 0f
+        val strideSway = sin(h.walkCycle) * walkBlend
+        val strideBounce = abs(cos(h.walkCycle)) * walkBlend
         val targetCloakUpper = (10f + walkBlend * 24f + forwardDashFactor + spinFlare +
-            sin(t * 3.1f) * (2f + walkBlend * 3f)).coerceIn(-22f, 74f)
+            strideBounce * 3.5f + sin(t * 2.4f) * (1.8f + walkBlend * 1.2f)).coerceIn(-22f, 74f)
         val springForce = (targetCloakUpper - cloakUpperAngle) * 34f - cloakUpperVel * 6.5f
         cloakUpperVel += springForce * dt
         cloakUpperAngle = (cloakUpperAngle + cloakUpperVel * dt).coerceIn(-24f, 78f)
-        val targetLower = (cloakUpperAngle * 0.42f + 4f + sin(t * 3.8f - 0.8f) * (2f + walkBlend * 4f)).coerceIn(-18f, 45f)
+        val targetLower = (cloakUpperAngle * 0.42f + 4f + strideBounce * 4.5f +
+            sin(t * 2.8f - 0.7f) * (1.6f + walkBlend * 2.0f)).coerceIn(-18f, 45f)
         cloakLowerAngle += (targetLower - cloakLowerAngle) * (9f * dt).coerceAtMost(1f)
-        val targetRoll = (-smoothedTurnRate * 4.5f).coerceIn(-24f, 24f)
+        val targetRoll = (-smoothedTurnRate * 4.5f + strideSway * 3.2f).coerceIn(-24f, 24f)
         cloakRollAngle += (targetRoll - cloakRollAngle) * (8f * dt).coerceAtMost(1f)
 
         pose.cloakUpperPitch = cloakUpperAngle

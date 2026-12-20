@@ -635,6 +635,9 @@ class TerrainProgram {
     val uMinBrightness: Int
     val uGroundDetail: Int
     val uFogGroundDensity: Int
+    val uGroundMistStrength: Int
+    val uHeroClearRadius: Int
+    val uFogDriftSpeed: Int
     val uTime: Int
 
     init {
@@ -675,6 +678,9 @@ class TerrainProgram {
         uMinBrightness = GLES20.glGetUniformLocation(programId, "uMinBrightness")
         uGroundDetail = GLES20.glGetUniformLocation(programId, "uGroundDetail")
         uFogGroundDensity = GLES20.glGetUniformLocation(programId, "uFogGroundDensity")
+        uGroundMistStrength = GLES20.glGetUniformLocation(programId, "uGroundMistStrength")
+        uHeroClearRadius = GLES20.glGetUniformLocation(programId, "uHeroClearRadius")
+        uFogDriftSpeed = GLES20.glGetUniformLocation(programId, "uFogDriftSpeed")
         uTime = GLES20.glGetUniformLocation(programId, "uTime")
     }
 
@@ -744,6 +750,9 @@ uniform float uExposure;
 uniform float uMinBrightness;
 uniform float uGroundDetail;
 uniform float uFogGroundDensity;
+uniform float uGroundMistStrength;
+uniform float uHeroClearRadius;
+uniform float uFogDriftSpeed;
 uniform float uTime;
 
 varying vec3 vWorldPos;
@@ -904,16 +913,19 @@ void main() {
     color = acesFilm(color);
     color = pow(max(color, vec3(0.0001)), vec3(1.0 / 2.2));
 
-    // Subtle ground-seam cold blue-grey mist tint drifting by noise
-    if (uFogGroundDensity > 0.001) {
-        vec2 fUv = vWorldPos.xz * 0.13 + vec2(uTime * 0.032, -uTime * 0.021);
+    float heroDist = length(vWorldPos.xz - uHeroPos.xz);
+    float heroClear = (uHeroClearRadius > 0.01) ? smoothstep(uHeroClearRadius * 0.22, uHeroClearRadius, heroDist) : 1.0;
+
+    // Dense drifting cold blue-grey ground mist seam (v1.2.3: strength 0.9, clamp 0.6, clears around hero)
+    if (uFogGroundDensity > 0.001 && uGroundMistStrength > 0.001) {
+        float t = uTime * uFogDriftSpeed;
+        vec2 fUv = vWorldPos.xz * 0.13 + vec2(t * 0.032, -t * 0.021);
         float fn1 = valueNoise(fUv);
-        float fn2 = valueNoise(fUv * 2.1 - vec2(uTime * 0.024, uTime * 0.017));
-        float gMist = clamp((fn1 * 0.62 + fn2 * 0.38) * uFogGroundDensity * 0.42, 0.0, 0.45);
-        color = mix(color, vec3(0.32, 0.40, 0.50), gMist);
+        float fn2 = valueNoise(fUv * 2.1 - vec2(t * 0.024, t * 0.017));
+        float gMist = clamp((fn1 * 0.62 + fn2 * 0.38) * uFogGroundDensity * uGroundMistStrength * heroClear, 0.0, 0.60);
+        color = mix(color, vec3(0.55, 0.62, 0.72), gMist);
     }
 
-    float heroDist = length(vWorldPos.xz - uHeroPos.xz);
     float fogFactor = clamp((heroDist - uFogStart) / max(uFogEnd - uFogStart, 0.1), 0.0, 1.0);
     fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
     color = mix(color, uFogColor, fogFactor);
@@ -937,6 +949,9 @@ class GroundFogProgram {
     val uHeroPos: Int
     val uFogStart: Int
     val uFogEnd: Int
+    val uHeroClearRadius: Int
+    val uDriftSpeed: Int
+    val uFogTint: Int
 
     init {
         val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
@@ -950,6 +965,9 @@ class GroundFogProgram {
         uHeroPos = GLES20.glGetUniformLocation(programId, "uHeroPos")
         uFogStart = GLES20.glGetUniformLocation(programId, "uFogStart")
         uFogEnd = GLES20.glGetUniformLocation(programId, "uFogEnd")
+        uHeroClearRadius = GLES20.glGetUniformLocation(programId, "uHeroClearRadius")
+        uDriftSpeed = GLES20.glGetUniformLocation(programId, "uDriftSpeed")
+        uFogTint = GLES20.glGetUniformLocation(programId, "uFogTint")
     }
 
     fun dispose() {
@@ -976,6 +994,9 @@ class GroundFogProgram {
             uniform vec3 uHeroPos;
             uniform float uFogStart;
             uniform float uFogEnd;
+            uniform float uHeroClearRadius;
+            uniform float uDriftSpeed;
+            uniform vec3 uFogTint;
             varying vec3 vWorldPos;
 
             float hash21(vec2 p) {
@@ -996,15 +1017,17 @@ class GroundFogProgram {
             }
 
             void main() {
-                vec2 p1 = vWorldPos.xz * 0.12 + vec2(uTime * 0.038, -uTime * 0.025);
-                vec2 p2 = vWorldPos.xz * 0.27 - vec2(uTime * 0.022, uTime * 0.019);
+                float t = uTime * uDriftSpeed;
+                vec2 p1 = vWorldPos.xz * 0.12 + vec2(t * 0.038, -t * 0.025);
+                vec2 p2 = vWorldPos.xz * 0.27 - vec2(t * 0.022, t * 0.019);
                 float n = valueNoise(p1) * 0.62 + valueNoise(p2) * 0.38;
-                float wispy = smoothstep(0.22, 0.84, n);
+                float wispy = smoothstep(0.12, 0.70, n);
                 float dist = length(vWorldPos.xz - uHeroPos.xz);
+                float heroClear = (uHeroClearRadius > 0.01) ? smoothstep(uHeroClearRadius * 0.22, uHeroClearRadius, dist) : 1.0;
                 float farFade = 1.0 - smoothstep(uFogStart * 0.85, uFogEnd * 0.95, dist);
-                float alpha = clamp(wispy * uDensity * farFade, 0.0, 0.55);
+                float alpha = clamp(wispy * uDensity * farFade * heroClear, 0.0, 0.75);
                 if (alpha < 0.008) discard;
-                gl_FragColor = vec4(0.36, 0.44, 0.54, alpha);
+                gl_FragColor = vec4(uFogTint, alpha);
             }
         """
     }

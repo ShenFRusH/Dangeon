@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,8 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Hardware
 import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.PlayArrow
@@ -85,13 +85,14 @@ fun CampScreen(
     onOpenForge: () -> Unit,
     onOpenChronicle: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSandbox: () -> Unit,
+    onBackToMenu: () -> Unit,
     onOpenDevMenu: () -> Unit,
     availableUpdateVersion: String? = null,
     onOpenUpdate: () -> Unit = {}
 ) {
     val selectedOrigin = profile.originEnum()
     var showOverwriteDialog by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBackToMenu)
 
     Box(
         modifier = Modifier
@@ -160,30 +161,18 @@ fun CampScreen(
                             }
                         }
                         Surface(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable(onClick = onOpenSandbox)
-                                .testTag("camp_sandbox_button"),
                             color = ObsidianVoid.copy(alpha = 0.80f),
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, AntiqueBrass.copy(alpha = 0.75f))
+                            border = androidx.compose.foundation.BorderStroke(1.dp, AntiqueBrass.copy(alpha = 0.75f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            IconButton(
+                                onClick = onBackToMenu,
+                                modifier = Modifier.testTag("camp_back_menu_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.GridOn,
-                                    contentDescription = null,
-                                    tint = BrassBright,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.camp_sandbox_button),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ParchmentInk,
-                                    fontWeight = FontWeight.SemiBold
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.action_back),
+                                    tint = BrassBright
                                 )
                             }
                         }

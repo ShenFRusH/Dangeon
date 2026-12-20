@@ -541,7 +541,7 @@ object Level1CemeteryGenerator {
                                     z = wy,
                                     halfW = railHalf,
                                     halfD = railHalf,
-                                    height = if (isCornerTorch) 1.55f else 1.15f,
+                                    height = cfg.fenceHeight,
                                     fenceMask = mask,
                                     gridX = fk.gx,
                                     gridY = fk.gy,
@@ -565,7 +565,7 @@ object Level1CemeteryGenerator {
                                     phase = rng.nextFloat() * 6.28f,
                                     wallNormalX = 0f,
                                     wallNormalZ = 0f,
-                                    mountY = sampleHeight(tx, ty) + (if (fenceMode != FenceMode.NONE) 1.58f else 1.45f),
+                                    mountY = sampleHeight(tx, ty) + (if (fenceMode != FenceMode.NONE) cfg.fenceTorchMountOffset else 1.45f),
                                     lit = true,
                                     isFreeStanding = true
                                 )
@@ -856,6 +856,75 @@ object Level1CemeteryGenerator {
             placedYardChests++
         }
 
+        // 11b. Rich natural cemetery filler between sectors & blocks (boulders, stumps, fallen logs, dry bushes)
+        val natureProps = mutableListOf<NaturePropData>()
+        val natureTarget = ((sectorCols * sectorRows) * 3.8f).toInt().coerceIn(32, 96)
+        var placedNature = 0
+        for (attempt in 0 until natureTarget * 10) {
+            if (placedNature >= natureTarget) break
+            val gx = rng.nextInt(1, gridW - 1)
+            val gy = rng.nextInt(1, gridH - 1)
+            if (isRoad(gx, gy) || cellAt(gx, gy) != CELL_EMPTY) continue
+            if (hypot((gx - spawnCellX).toFloat(), (gy - spawnCellY).toFloat()) < 2.6f) continue
+            val wx = cellCenterX(gx) + (rng.nextFloat() - 0.5f) * 0.9f
+            val wy = cellCenterY(gy) + (rng.nextFloat() - 0.5f) * 0.9f
+            // Keep clear of crypt & storehouse doorways
+            if (hypot(wx - cellCenterX(cryptApproachX), wy - cellCenterY(cryptApproachY)) < 3.2f) continue
+            if (hypot(wx - cellCenterX(storeDoorCellX), wy - cellCenterY(storeDoorCellY)) < 2.8f) continue
+            // Keep clear of crates & chests
+            if (props.any { hypot(it.x - wx, it.z - wy) < 1.35f }) continue
+            if (chests.any { hypot(it.x - wx, it.z - wy) < 1.6f }) continue
+            if (natureProps.any { hypot(it.x - wx, it.y - wy) < 1.65f }) continue
+
+            val roll = rng.nextFloat()
+            val kind = when {
+                roll < 0.30f -> NaturePropKind.DRY_BUSH
+                roll < 0.56f -> NaturePropKind.BOULDER
+                roll < 0.80f -> NaturePropKind.STUMP
+                else -> NaturePropKind.FALLEN_LOG
+            }
+            val sc = 0.80f + rng.nextFloat() * 0.45f
+            val yawDeg = rng.nextFloat() * 360f
+            val yawRad = yawDeg * (PI.toFloat() / 180f)
+            val (hw, hd, obsH) = when (kind) {
+                NaturePropKind.BOULDER -> Triple(0.42f * sc, 0.36f * sc, 0.62f * sc)
+                NaturePropKind.STUMP -> Triple(0.32f * sc, 0.32f * sc, 0.52f * sc)
+                NaturePropKind.FALLEN_LOG -> Triple(0.92f * sc, 0.22f * sc, 0.38f * sc)
+                NaturePropKind.DRY_BUSH -> Triple(0.45f * sc, 0.45f * sc, 0.72f * sc)
+            }
+            val probeR = max(hw, hd) + 0.42f
+            if (obstacles.any { it.overlapsCircle(wx, wy, probeR) }) continue
+
+            val wz = sampleHeight(wx, wy)
+            natureProps.add(
+                NaturePropData(
+                    x = wx,
+                    y = wy,
+                    z = wz,
+                    kind = kind,
+                    scale = sc,
+                    yawDeg = yawDeg,
+                    halfW = hw,
+                    halfD = hd,
+                    variant = rng.nextInt(0, 3)
+                )
+            )
+            // Solid colliders for boulders, stumps, and fallen logs; dry bushes stay passable
+            when (kind) {
+                NaturePropKind.BOULDER -> obstacles.add(
+                    ObstacleSim(nextObjId++, ObstacleKind.BOULDER, wx, wy, hw, hd, obsH, rotY = yawRad, variant = rng.nextInt(0, 3))
+                )
+                NaturePropKind.STUMP -> obstacles.add(
+                    ObstacleSim(nextObjId++, ObstacleKind.STUMP, wx, wy, hw, hd, obsH, rotY = yawRad, variant = rng.nextInt(0, 3))
+                )
+                NaturePropKind.FALLEN_LOG -> obstacles.add(
+                    ObstacleSim(nextObjId++, ObstacleKind.FALLEN_LOG, wx, wy, hw, hd, obsH, rotY = yawRad, variant = rng.nextInt(0, 3))
+                )
+                NaturePropKind.DRY_BUSH -> Unit
+            }
+            placedNature++
+        }
+
         // 12. Enemies: >= 15 cells from spawn, aggroRadius <= 12 cells
         val minEnemyDistCells = cfg.enemyMinDistFromSpawnCells.toFloat()
         val enemyAggroMeters = cfg.enemyDefaultAggroRadiusCells * cellSize
@@ -1011,7 +1080,8 @@ object Level1CemeteryGenerator {
             sectorCols = sectorCols,
             sectorRows = sectorRows,
             sectorKinds = sectorKinds.toList(),
-            roadMask = roadMask
+            roadMask = roadMask,
+            natureProps = natureProps
         )
 
         return DungeonFloor(

@@ -25,7 +25,7 @@ import com.example.ui.screens.CampScreen
 import com.example.ui.screens.ChronicleScreen
 import com.example.ui.screens.ForgeScreen
 import com.example.ui.screens.GameScreen
-import com.example.ui.screens.SandboxScreen
+import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.IronVowTheme
 import com.example.viewmodel.GameViewModel
@@ -77,7 +77,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
     val view = LocalView.current
     DisposableEffect(route, view) {
         val window = (view.context as? ComponentActivity)?.window
-        if (route == ScreenRoute.GAME || route == ScreenRoute.SANDBOX) {
+        if (route == ScreenRoute.GAME) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -94,16 +94,13 @@ private fun IronVowApp(viewModel: GameViewModel) {
             label = "screen_route"
         ) { current ->
             when (current) {
-                ScreenRoute.SANDBOX -> SandboxScreen(
-                    simulation = viewModel.simulation,
-                    hud = hud,
-                    tuning = devTuning,
-                    onHudSnapshot = viewModel::onHudSnapshot,
-                    onMove = viewModel.inputState::setMove,
-                    onDash = viewModel.inputState::triggerDash,
-                    onReset = viewModel::resetSandbox,
-                    onOpenDevMenu = viewModel::openDevMenu,
-                    onExitToCamp = viewModel::exitSandboxToCamp
+                ScreenRoute.MENU -> MainMenuScreen(
+                    activeRun = activeRun,
+                    availableUpdateVersion = availableUpdateVersion,
+                    onPlay = viewModel::playFromMenu,
+                    onOpenCamp = viewModel::openCampFromMenu,
+                    onOpenSettings = { viewModel.openSettingsFrom(ScreenRoute.MENU) },
+                    onOpenUpdate = viewModel::openUpdateDialog
                 )
                 ScreenRoute.CAMP -> CampScreen(
                     profile = profile,
@@ -113,8 +110,8 @@ private fun IronVowApp(viewModel: GameViewModel) {
                     onContinueRun = viewModel::continueSavedRun,
                     onOpenForge = { viewModel.navigateTo(ScreenRoute.FORGE) },
                     onOpenChronicle = { viewModel.navigateTo(ScreenRoute.CHRONICLE) },
-                    onOpenSettings = { viewModel.navigateTo(ScreenRoute.SETTINGS) },
-                    onOpenSandbox = viewModel::openSandbox,
+                    onOpenSettings = { viewModel.openSettingsFrom(ScreenRoute.CAMP) },
+                    onBackToMenu = viewModel::openMenu,
                     onOpenDevMenu = viewModel::openDevMenu,
                     availableUpdateVersion = availableUpdateVersion,
                     onOpenUpdate = viewModel::openUpdateDialog
@@ -134,7 +131,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 settings = settings,
                 onUpdateSettings = viewModel::updateSettings,
                 onResetProgress = viewModel::resetAllProgress,
-                onBack = { viewModel.navigateTo(ScreenRoute.CAMP) },
+                onBack = viewModel::exitSettings,
                 debugLevel1Enabled = debugLevel1Enabled,
                 onToggleDebugLevel1 = viewModel::setDebugLevel1Enabled
             )
@@ -189,7 +186,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
         DevTuningOverlay(
             visible = devMenuOpen,
             config = devTuning,
-            isSandbox = route == ScreenRoute.SANDBOX,
+            isSandbox = false,
             onUpdate = viewModel::updateDevTuning,
             onResetCategory = viewModel::resetDevCategory,
             onResetAll = viewModel::resetAllDevTuning,

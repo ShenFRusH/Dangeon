@@ -413,7 +413,10 @@ class IsometricGLRenderer(
                     exposure = exposure,
                     minBrightness = minBrightness,
                     groundDetail = dbg.groundDetail,
-                    fogGroundDensity = dbg.fogGroundDensity,
+                    fogGroundDensity = dbg.effectiveGroundFogDensity(),
+                    groundMistStrength = dbg.groundMistStrength,
+                    heroClearRadiusMeters = dbg.heroClearRadiusCells * LEVEL1_CONFIG.cellSizeMeters,
+                    fogDriftSpeed = dbg.fogDriftSpeed,
                     time = time
                 )
                 extraDrawCalls++
@@ -500,6 +503,11 @@ class IsometricGLRenderer(
                     } else {
                         envRenderer.drawTree(lit, vpMatrix, t, opacity = 1f)
                     }
+                }
+                for (np in l1.natureProps) {
+                    if (np.kind != com.example.game.NaturePropKind.DRY_BUSH) continue
+                    if (hypot(np.x - hero.x, np.y - hero.z) > treeCull) continue
+                    envRenderer.drawDryBush(lit, vpMatrix, np)
                 }
             }
 
@@ -648,8 +656,9 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Drifting low-lying ground fog layers (0.4m high, zero raymarching)
-            if (l1 != null && cm != null && dbg.fogGroundDensity > 0.005f) {
+            // Drifting thick low-lying ground fog layers (v1.2.3: 1.00 / 0.65 / 0.30, clears around hero)
+            val effFogDensity = dbg.effectiveGroundFogDensity()
+            if (l1 != null && cm != null && effFogDensity > 0.005f) {
                 GLES20.glUseProgram(groundFogProgram.programId)
                 GLES20.glEnable(GLES20.GL_BLEND)
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -659,12 +668,15 @@ class IsometricGLRenderer(
                 GLES20.glUniform3f(groundFogProgram.uHeroPos, hero.x, heroGroundY, hero.z)
                 GLES20.glUniform1f(groundFogProgram.uFogStart, fogStart)
                 GLES20.glUniform1f(groundFogProgram.uFogEnd, fogEnd)
-                val fh = LEVEL1_CONFIG.fogGroundHeight
+                GLES20.glUniform1f(groundFogProgram.uHeroClearRadius, dbg.heroClearRadiusCells * LEVEL1_CONFIG.cellSizeMeters)
+                GLES20.glUniform1f(groundFogProgram.uDriftSpeed, dbg.fogDriftSpeed)
+                GLES20.glUniform3f(groundFogProgram.uFogTint, LEVEL1_CONFIG.fogColorR, LEVEL1_CONFIG.fogColorG, LEVEL1_CONFIG.fogColorB)
+                val fh = dbg.fogGroundHeight
                 val layerOffsets = floatArrayOf(fh * 0.15f, fh * 0.50f, fh * 0.95f)
-                val layerWeights = floatArrayOf(0.36f, 0.22f, 0.09f)
+                val layerWeights = floatArrayOf(1.00f, 0.65f, 0.30f)
                 for (li in 0..2) {
                     GLES20.glUniform1f(groundFogProgram.uLayerOffsetY, layerOffsets[li])
-                    GLES20.glUniform1f(groundFogProgram.uDensity, dbg.fogGroundDensity * layerWeights[li])
+                    GLES20.glUniform1f(groundFogProgram.uDensity, effFogDensity * layerWeights[li])
                     cm.terrainMesh.drawPositionsOnly(groundFogProgram.aPos)
                     extraDrawCalls++
                 }
@@ -1174,6 +1186,9 @@ class IsometricGLRenderer(
         minBrightness: Float,
         groundDetail: Boolean,
         fogGroundDensity: Float,
+        groundMistStrength: Float,
+        heroClearRadiusMeters: Float,
+        fogDriftSpeed: Float,
         time: Float
     ) {
         GLES20.glUseProgram(terrainProgram.programId)
@@ -1199,6 +1214,9 @@ class IsometricGLRenderer(
         GLES20.glUniform1f(terrainProgram.uMinBrightness, minBrightness)
         GLES20.glUniform1f(terrainProgram.uGroundDetail, if (groundDetail) 1f else 0f)
         GLES20.glUniform1f(terrainProgram.uFogGroundDensity, fogGroundDensity)
+        GLES20.glUniform1f(terrainProgram.uGroundMistStrength, groundMistStrength)
+        GLES20.glUniform1f(terrainProgram.uHeroClearRadius, heroClearRadiusMeters)
+        GLES20.glUniform1f(terrainProgram.uFogDriftSpeed, fogDriftSpeed)
         GLES20.glUniform1f(terrainProgram.uTime, time)
 
         GLES20.glUniform1i(terrainProgram.uMudTex, 0)

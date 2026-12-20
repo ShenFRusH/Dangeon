@@ -41,6 +41,7 @@ class DungeonSimulation(
         fun onAudioScaled(event: AudioEvent, gainScale: Float) {
             onAudio(event)
         }
+        fun onTorchLoopGain(gain: Float) {}
         fun onHaptic(heavy: Boolean)
         fun onLevelUp(offer: LevelUpOffer)
         fun onOpenAnvil(state: AnvilState)
@@ -139,6 +140,7 @@ class DungeonSimulation(
     private val summonsBuffer = ArrayList<EnemySim>(4)
     private val meleeHitsBuffer = ArrayList<EnemySim>(8)
         private var torchCrackleTimer = 0.7f
+        private var currentTorchLoopGain = 0f
         private var windAmbientTimer = 2.5f
         private var ambientEmberTimer = 0.12f
         private var weaponWearCounter = 0
@@ -1640,12 +1642,14 @@ class DungeonSimulation(
             }
         }
 
+        val torchGainToEmit = currentTorchLoopGain
         val l = listener ?: return
         for (a in audioQueue) l.onAudio(a)
         for (i in scaledAudioQueueBuffer.indices) {
             val pair = scaledAudioQueueBuffer[i]
             l.onAudioScaled(pair.first, pair.second)
         }
+        l.onTorchLoopGain(torchGainToEmit)
         if (hapticHeavy) l.onHaptic(true) else if (hapticLight) l.onHaptic(false)
         pendingOffer?.let { l.onLevelUp(it) }
         deathSummary?.let { l.onRunEnded(it) }
@@ -2106,7 +2110,12 @@ class DungeonSimulation(
         if (o.playerOnlyDamage && !playerAttack) return
         o.hp -= dmg
         o.hitShake = 0.16f
-        val y = hitHeight.coerceIn(0.45f, o.height.coerceAtLeast(0.55f))
+        val effHeight = if ((o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE) && o.gridX >= 0) {
+            LEVEL1_CONFIG.fenceHeight
+        } else {
+            o.height
+        }
+        val y = hitHeight.coerceIn(0.45f, effHeight.coerceAtLeast(0.55f))
         // Deliberately NO floating damage text and NO HP bar for destructible furniture.
         if (o.hp <= 0f) {
             o.hp = 0f
@@ -2115,7 +2124,7 @@ class DungeonSimulation(
             if (o.kind == ObstacleKind.WOOD_FENCE && o.gridX >= 0) {
                 refreshFenceNeighbors(o)
             }
-            spawnSplinters(o.x, (o.height * 0.48f).coerceAtLeast(0.45f), o.z, 15)
+            spawnSplinters(o.x, (effHeight * 0.48f).coerceAtLeast(0.45f), o.z, 15)
             spawnDustPuff(o.x, 0.34f, o.z, 7, 0.45f, 1.5f, 0.52f, 0.44f, 0.34f, 0.32f, 0.36f)
             val breakEv = if (o.kind == ObstacleKind.STOREHOUSE_DOOR || o.kind == ObstacleKind.CRYPT_GATE) {
                 AudioEvent.GATE_BREAK
@@ -3225,9 +3234,7 @@ class DungeonSimulation(
         }
 
         val braziers = floor.braziers
-        if (braziers.isEmpty()) return
-
-        var nearestDist = Float.MAX_VALUE
+        var nearestDist = if (hero.torchActive) 0f else Float.MAX_VALUE
         for (i in braziers.indices) {
             val b = braziers[i]
             if (!b.lit) continue
@@ -3235,15 +3242,14 @@ class DungeonSimulation(
             if (d < nearestDist) nearestDist = d
         }
 
-        if (nearestDist < 9.5f) {
-            torchCrackleTimer -= dt
-            if (torchCrackleTimer <= 0f) {
-                torchCrackleTimer = 0.62f + rng.nextFloat() * 0.48f
-                val falloff = (1f - nearestDist / 9.5f).coerceIn(0.14f, 1f)
-                val gain = (falloff * kotlin.math.sqrt(falloff)).coerceIn(0.12f, 0.92f)
-                scaledAudioQueueBuffer.add(AudioEvent.TORCH_CRACKLE to gain)
-            }
+        // Smooth distance attenuation for the looping torch MP3 (0.0 when far or silent)
+        currentTorchLoopGain = if (nearestDist < 9.5f) {
+            val falloff = (1f - nearestDist / 9.5f).coerceIn(0f, 1f)
+            (falloff * kotlin.math.sqrt(falloff) * 0.85f).coerceIn(0f, 0.85f)
+        } else {
+            0f
         }
+        if (braziers.isEmpty()) return
 
         ambientEmberTimer -= dt
         if (ambientEmberTimer <= 0f && particles.size < 140) {

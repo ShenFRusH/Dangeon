@@ -4,7 +4,7 @@ import com.squareup.moshi.JsonClass
 import kotlin.math.roundToInt
 
 enum class ScreenRoute {
-    SANDBOX,
+    MENU,
     CAMP,
     FORGE,
     CHRONICLE,

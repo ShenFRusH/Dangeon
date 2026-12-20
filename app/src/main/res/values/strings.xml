@@ -225,7 +225,13 @@
     <string name="debug_moon_intensity">MOON_INTENSITY: %1$.2f</string>
     <string name="debug_ambient_intensity">AMBIENT_INTENSITY: %1$.2f</string>
     <string name="debug_exposure">EXPOSURE: %1$.2f</string>
+    <string name="debug_fog_section">Туман</string>
+    <string name="debug_fog_enabled_toggle">Приземный туман</string>
     <string name="debug_ground_fog_density">FOG_GROUND_DENSITY: %1$.2f</string>
+    <string name="debug_ground_fog_height">Высота слоя тумана: %1$.2f м</string>
+    <string name="debug_hero_clear_radius">HERO_CLEAR_RADIUS: %1$.2f кл.</string>
+    <string name="debug_ground_mist_strength">Наземная дымка (gMist): %1$.2f</string>
+    <string name="debug_fog_drift_speed">Скорость дрейфа: %1$.2f×</string>
     <string name="debug_dist_fog_density">Туман дальности: %1$.2f</string>
     <string name="debug_player_torch_radius">Радиус факела героя: %1$.1f кл.</string>
     <string name="debug_env_torch_radius">Радиус факелов карты: %1$.1f кл.</string>
@@ -240,4 +246,11 @@
     <string name="level1_end_title">Конец локации 1 (прототип)</string>
     <string name="level1_end_subtitle">Вы спустились по ступеням склепа. Переход на следующую локацию будет добавлен позже.</string>
     <string name="level1_end_restart">Перезапустить</string>
+
+    <!-- Compact Main Menu (v1.2.3) -->
+    <string name="menu_play_button">В бой</string>
+    <string name="menu_continue_button">В бой (этаж %1$d)</string>
+    <string name="menu_camp_button">Лагерь</string>
+    <string name="menu_settings_button">Настройки</string>
+    <string name="menu_version_tag">Мрачная осень · v%1$s</string>
 </resources>

@@ -264,6 +264,7 @@ class HeroRenderer(
         // === LEGS ===
         drawLeg(
             lit, vpMatrix, hipX = -0.112f,
+            pelvisYaw = pose.pelvisYaw, pelvisRoll = pose.pelvisRoll,
             thighPitch = pose.leftThighPitch, thighRoll = pose.leftThighRoll,
             kneePitch = pose.leftKneePitch, anklePitch = pose.leftAnklePitch,
             armorClass = armorClass,
@@ -283,6 +284,7 @@ class HeroRenderer(
         )
         drawLeg(
             lit, vpMatrix, hipX = 0.112f,
+            pelvisYaw = pose.pelvisYaw, pelvisRoll = pose.pelvisRoll,
             thighPitch = pose.rightThighPitch, thighRoll = pose.rightThighRoll,
             kneePitch = pose.rightKneePitch, anklePitch = pose.rightAnklePitch,
             armorClass = armorClass,
@@ -1092,6 +1094,8 @@ class HeroRenderer(
         lit: LitProgram,
         vpMatrix: FloatArray,
         hipX: Float,
+        pelvisYaw: Float,
+        pelvisRoll: Float,
         thighPitch: Float,
         thighRoll: Float,
         kneePitch: Float,
@@ -1110,6 +1114,9 @@ class HeroRenderer(
         val sideSign = if (isLeft) -1f else 1f
         push()
         translate(hipX, 0f, 0f)
+        // Compensate pelvis twist/tilt so the thigh swings cleanly in the travel plane
+        rotZ(-pelvisRoll * 0.85f)
+        rotY(-pelvisYaw * 0.80f)
         rotX(thighPitch)
         rotZ(thighRoll)
 
@@ -1165,7 +1172,7 @@ class HeroRenderer(
 
         translate(0f, -0.425f, 0f)
         rotX(anklePitch)
-        rotY(if (isLeft) -6f else 6f)
+        rotY(if (isLeft) -2f else 2f)
         if (armorClass == null) {
             emit(lit, vpMatrix, meshes.bareFoot, heroTex.skin, skinR * 0.93f, skinG * 0.91f, skinB * 0.89f, 0.07f, flash)
         } else if (isGarrison) {

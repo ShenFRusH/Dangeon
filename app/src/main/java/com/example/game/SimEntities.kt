@@ -176,7 +176,10 @@ enum class ObstacleKind(val material: ObstacleMaterial) {
     CRYPT_GATE(ObstacleMaterial.WOOD),
     ENTRANCE_IRON_GATE(ObstacleMaterial.METAL),
     TREE_TRUNK(ObstacleMaterial.WOOD),
-    GRAVE_STONE(ObstacleMaterial.STONE)
+    GRAVE_STONE(ObstacleMaterial.STONE),
+    BOULDER(ObstacleMaterial.STONE),
+    STUMP(ObstacleMaterial.WOOD),
+    FALLEN_LOG(ObstacleMaterial.WOOD)
 }
 
 class ObstacleSim(
@@ -376,6 +379,7 @@ class TorchPickupSim(
 enum class GraveOrientation { HORIZONTAL, VERTICAL }
 enum class FenceMode { WOOD, IRON, NONE }
 enum class TreeSpecies { OAK, SPRUCE }
+enum class NaturePropKind { BOULDER, STUMP, FALLEN_LOG, DRY_BUSH }
 enum class SectorKind { SPAWN, CRYPT, STOREHOUSE, GRAVES, TREES, EMPTY }
 
 data class GraveBlockData(
@@ -420,6 +424,18 @@ data class TreeData(
     val yawDeg: Float,
     val trunkRadius: Float,
     val isOuterForest: Boolean = false
+)
+
+data class NaturePropData(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val kind: NaturePropKind,
+    val scale: Float,
+    val yawDeg: Float,
+    val halfW: Float,
+    val halfD: Float,
+    val variant: Int = 0
 )
 
 data class CryptData(
@@ -495,7 +511,8 @@ data class Level1Data(
     val sectorCols: Int = gridWidth / 16,
     val sectorRows: Int = gridHeight / 16,
     val sectorKinds: List<SectorKind> = emptyList(),
-    val roadMask: BooleanArray = BooleanArray(gridWidth * gridHeight)
+    val roadMask: BooleanArray = BooleanArray(gridWidth * gridHeight),
+    val natureProps: List<NaturePropData> = emptyList()
 ) {
     val mapMetersW: Float get() = gridWidth * cellSize
     val mapMetersH: Float get() = gridHeight * cellSize

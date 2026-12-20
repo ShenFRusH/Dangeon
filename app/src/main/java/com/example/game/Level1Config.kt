@@ -16,17 +16,17 @@ data class Level1Config(
     // 16x16 Sector Grid (map dimensions always multiples of 16)
     val sectorSizeCells: Int = 16,
     val sectorRoadRingCells: Int = 1,
-    val sectorWidthMin: Int = 4, // 64 cells
-    val sectorWidthMax: Int = 8, // 128 cells
-    val sectorHeightMin: Int = 5, // 80 cells
-    val sectorHeightMax: Int = 8, // 128 cells
+    val sectorWidthMin: Int = 3, // 48 cells
+    val sectorWidthMax: Int = 5, // 80 cells
+    val sectorHeightMin: Int = 4, // 64 cells
+    val sectorHeightMax: Int = 5, // 80 cells
     val sectorPGraves: Float = 0.50f,
     val sectorPTrees: Float = 0.35f,
     val sectorPEmpty: Float = 0.15f,
     val nearSpawnGraveDistCells: Float = 25.0f,
 
-    val mapMinCells: Int = 64,
-    val mapMaxCells: Int = 128,
+    val mapMinCells: Int = 48,
+    val mapMaxCells: Int = 80,
     val heightAmplitudeMeters: Float = 0.40f,
     val maxSlopeDeg: Float = 25.0f,
     val outerSkirtCells: Int = 6,
@@ -54,6 +54,10 @@ data class Level1Config(
     val graveMaxColliderWidthCells: Float = 0.6f,
     val graveMaxColliderLengthCells: Float = 1.6f,
     val woodFenceHp: Float = 15f,
+    // Uniform fence height for all block fence cells including corners (v1.2.3)
+    val fenceHeight: Float = 1.15f,
+    val fenceTorchMountOffset: Float = 1.58f,
+    val fenceTorchStandSize: Float = 0.06f,
     // Exact rendered fence dimensions (half-thickness/half-size in meters, v1.2.2)
     val ironFenceRailHalfThickness: Float = 0.035f, // 0.07m visual rail
     val woodFenceRailHalfThickness: Float = 0.040f, // 0.08m visual rail
@@ -105,9 +109,15 @@ data class Level1Config(
     val maxDynamicLights: Int = 8,
     val lightFadeDurationSec: Float = 0.30f,
 
-    // Ground fog & terrain micro-detail (v1.2.1)
+    // Ground fog & terrain micro-detail (v1.2.3 dense low-lying fog + hero clear zone)
     val fogGroundHeight: Float = 0.40f,
-    val fogGroundDensity: Float = 0.42f,
+    val fogGroundDensity: Float = 0.80f,
+    val heroClearRadiusCells: Float = 1.50f,
+    val groundMistStrength: Float = 0.90f,
+    val fogDriftSpeed: Float = 1.00f,
+    val fogColorR: Float = 0.55f,
+    val fogColorG: Float = 0.62f,
+    val fogColorB: Float = 0.72f,
     val groundDetail: Boolean = true,
 
     // Moonlight & clear dusk exposure (v1.2.1 — ~50% brighter than 1.2.0)
@@ -141,12 +151,17 @@ data class Level1Config(
     val torchPickupRadiusMeters: Float get() = torchPickupRadiusCells * cellSizeMeters
 }
 
-/** Mutable thread-safe runtime debug sliders & visual toggles for Location 1 (v1.2.1). */
+/** Mutable thread-safe runtime debug sliders & visual toggles for Location 1 (v1.2.3). */
 data class Level1RuntimeDebugState(
     val moonIntensity: Float = LEVEL1_CONFIG.moonIntensity,
     val ambientIntensity: Float = LEVEL1_CONFIG.ambientIntensity,
     val exposure: Float = LEVEL1_CONFIG.exposure,
+    val fogGroundEnabled: Boolean = true,
+    val fogGroundHeight: Float = LEVEL1_CONFIG.fogGroundHeight,
     val fogGroundDensity: Float = LEVEL1_CONFIG.fogGroundDensity,
+    val heroClearRadiusCells: Float = LEVEL1_CONFIG.heroClearRadiusCells,
+    val groundMistStrength: Float = LEVEL1_CONFIG.groundMistStrength,
+    val fogDriftSpeed: Float = LEVEL1_CONFIG.fogDriftSpeed,
     val distFogDensity: Float = LEVEL1_CONFIG.distFogDensity,
     val playerTorchRadiusCells: Float = LEVEL1_CONFIG.torchLitLightRadiusCells,
     val envTorchRadiusCells: Float = LEVEL1_CONFIG.envTorchLightRadiusCells,
@@ -156,12 +171,17 @@ data class Level1RuntimeDebugState(
     val showSectorGrid: Boolean = false,
     val showAutoAimRadius: Boolean = false
 ) {
+    fun effectiveGroundFogDensity(): Float = if (fogGroundEnabled) fogGroundDensity else 0f
+
     fun toConfigKotlinSnippet(): String = buildString {
         appendLine("moonIntensity = ${"%.2f".format(moonIntensity)}f,")
         appendLine("ambientIntensity = ${"%.2f".format(ambientIntensity)}f,")
         appendLine("exposure = ${"%.2f".format(exposure)}f,")
-        appendLine("fogGroundHeight = ${"%.2f".format(LEVEL1_CONFIG.fogGroundHeight)}f,")
+        appendLine("fogGroundHeight = ${"%.2f".format(fogGroundHeight)}f,")
         appendLine("fogGroundDensity = ${"%.2f".format(fogGroundDensity)}f,")
+        appendLine("heroClearRadiusCells = ${"%.2f".format(heroClearRadiusCells)}f,")
+        appendLine("groundMistStrength = ${"%.2f".format(groundMistStrength)}f,")
+        appendLine("fogDriftSpeed = ${"%.2f".format(fogDriftSpeed)}f,")
         appendLine("distFogDensity = ${"%.2f".format(distFogDensity)}f,")
         appendLine("torchLitLightRadiusCells = ${"%.1f".format(playerTorchRadiusCells)}f,")
         appendLine("envTorchLightRadiusCells = ${"%.1f".format(envTorchRadiusCells)}f,")

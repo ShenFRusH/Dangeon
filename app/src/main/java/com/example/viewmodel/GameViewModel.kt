@@ -74,7 +74,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     private var hapticsEnabled = true
     private var isStartingRun = false
 
-    private val _route = MutableStateFlow(ScreenRoute.SANDBOX)
+    private val _route = MutableStateFlow(ScreenRoute.MENU)
     val route: StateFlow<ScreenRoute> = _route.asStateFlow()
 
     private val _hud = MutableStateFlow(HudSnapshot())
@@ -156,37 +156,56 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     init {
         simulation.updateTuning(_devTuning.value)
-        simulation.startSandbox()
         _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
         viewModelScope.launch {
             repository.settings.collect { s ->
                 soundSynth.enabled = s.sfxEnabled
                 soundSynth.volume = s.sfxVolume
                 hapticsEnabled = s.hapticsEnabled
+                if (!s.sfxEnabled || s.sfxVolume <= 0.01f) {
+                    soundSynth.pauseTorchLoop()
+                }
             }
+        }
+        maybeSilentUpdateCheck()
+    }
+
+    fun playFromMenu() {
+        val saved = activeRunMeta.value
+        if (saved != null) {
+            continueSavedRun()
+        } else {
+            startNewRun(profile.value.originEnum())
         }
     }
 
-    fun openSandbox() {
+    fun openCampFromMenu() {
+        soundSynth.pauseTorchLoop()
         _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
-        simulation.startSandbox()
-        _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
-        _route.value = ScreenRoute.SANDBOX
+        _route.value = ScreenRoute.CAMP
     }
 
-    fun resetSandbox() {
-        simulation.resetSandbox()
-        _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
-    }
-
-    fun exitSandboxToCamp() {
+    fun openMenu() {
+        soundSynth.pauseTorchLoop()
         inputState.clearAll()
         simulation.paused = true
         _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
-        _route.value = ScreenRoute.CAMP
-        maybeSilentUpdateCheck()
+        _route.value = ScreenRoute.MENU
+    }
+
+    private var settingsReturnRoute: ScreenRoute = ScreenRoute.CAMP
+
+    fun openSettingsFrom(from: ScreenRoute) {
+        settingsReturnRoute = from
+        _devMenuOpen.value = false
+        _route.value = ScreenRoute.SETTINGS
+    }
+
+    fun exitSettings() {
+        _devMenuOpen.value = false
+        _route.value = settingsReturnRoute
     }
 
     fun openUpdateDialog() {
@@ -340,7 +359,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         _devTuning.value = clean
         simulation.updateTuning(clean)
         tuningRepository.save(clean)
-        if (_route.value == ScreenRoute.SANDBOX || _route.value == ScreenRoute.GAME) {
+        if (_route.value == ScreenRoute.GAME) {
             _hud.value = simulation.buildHudSnapshot { _, _, _ -> null }
         }
     }
@@ -529,6 +548,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun openPause() {
         if (_overlay.value is GameOverlay.None && _route.value == ScreenRoute.GAME) {
             simulation.paused = true
+            soundSynth.pauseTorchLoop()
             inputState.clearAll()
             _overlay.value = GameOverlay.Pause
         }
@@ -537,6 +557,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun openInventory() {
         if (_overlay.value is GameOverlay.None && _route.value == ScreenRoute.GAME) {
             simulation.paused = true
+            soundSynth.pauseTorchLoop()
             inputState.clearAll()
             _overlay.value = GameOverlay.Inventory(simulation.getInventoryState())
         }
@@ -596,6 +617,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     fun saveAndExitToCamp() {
         simulation.paused = true
+        soundSynth.pauseTorchLoop()
         inputState.clearAll()
         _devMenuOpen.value = false
         val snap = simulation.exportSnapshot()
@@ -607,12 +629,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     }
 
     fun abandonRun() {
+        soundSynth.pauseTorchLoop()
         _devMenuOpen.value = false
         val summary = simulation.abandonRun()
         onRunEnded(summary)
     }
 
     fun onSummaryToCamp() {
+        soundSynth.pauseTorchLoop()
         _devMenuOpen.value = false
         _overlay.value = GameOverlay.None
         _route.value = ScreenRoute.CAMP
@@ -624,6 +648,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     fun onHostPaused() {
         inputState.clearAll()
+        soundSynth.pauseTorchLoop()
         if (_route.value == ScreenRoute.GAME && _overlay.value is GameOverlay.None) {
             simulation.paused = true
             _overlay.value = GameOverlay.Pause
@@ -640,15 +665,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
         soundSynth.play(event, gainScale = gainScale)
     }
 
+    override fun onTorchLoopGain(gain: Float) {
+        if (_route.value == ScreenRoute.GAME && _overlay.value is GameOverlay.None && !simulation.paused) {
+            soundSynth.updateTorchLoop(gain)
+        } else {
+            soundSynth.pauseTorchLoop()
+        }
+    }
+
     override fun onHaptic(heavy: Boolean) {
         triggerHaptic(heavy)
     }
 
     override fun onLevelUp(offer: LevelUpOffer) {
+        soundSynth.pauseTorchLoop()
         _overlay.value = GameOverlay.LevelUp(offer)
     }
 
     override fun onOpenAnvil(state: AnvilState) {
+        soundSynth.pauseTorchLoop()
         _anvilNotice.value = null
         _overlay.value = GameOverlay.Anvil(state)
     }

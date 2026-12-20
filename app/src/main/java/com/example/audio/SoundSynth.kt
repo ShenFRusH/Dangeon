@@ -2,7 +2,9 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
+import com.example.R
 import com.example.model.AudioEvent
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +28,7 @@ import kotlin.random.Random
 class SoundSynth(context: Context) {
     private val sampleRate = 32000
     private val invSr = 1.0 / sampleRate.toDouble()
+    private val appContext = context.applicationContext
     private val appCacheDir = context.cacheDir
 
     private val soundPool: SoundPool = SoundPool.Builder()
@@ -41,6 +44,10 @@ class SoundSynth(context: Context) {
     private val soundVariants = ConcurrentHashMap<AudioEvent, IntArray>()
     private val lastVariantIdx = ConcurrentHashMap<AudioEvent, Int>()
     private val loadedIds = ConcurrentHashMap<Int, Boolean>()
+
+    private val torchLock = Any()
+    private var torchPlayer: MediaPlayer? = null
+    private var lastTorchGain = 0f
 
     @Volatile
     private var released: Boolean = false
@@ -69,6 +76,7 @@ class SoundSynth(context: Context) {
                 val dir = File(appCacheDir, CACHE_DIR_NAME).apply { mkdirs() }
                 for (event in AudioEvent.entries) {
                     if (released) break
+                    if (event == AudioEvent.TORCH_CRACKLE) continue
                     val count = variantCount(event)
                     val ids = IntArray(count)
                     var anyLoaded = false
@@ -158,11 +166,78 @@ class SoundSynth(context: Context) {
         else -> 0.06f
     }
 
+    fun updateTorchLoop(distanceGain: Float) {
+        if (released) return
+        val effective = if (enabled) (distanceGain * volume).coerceIn(0f, 1f) else 0f
+        synchronized(torchLock) {
+            if (released) return
+            if (effective <= 0.01f) {
+                lastTorchGain = 0f
+                val mp = torchPlayer ?: return
+                try {
+                    if (mp.isPlaying) mp.pause()
+                } catch (_: Exception) {
+                    // Ignore state race.
+                }
+                return
+            }
+            val mp = torchPlayer ?: try {
+                MediaPlayer.create(appContext, R.raw.torch_fire_loop)?.apply {
+                    isLooping = true
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }.also { torchPlayer = it }
+            } catch (_: Exception) {
+                null
+            } ?: return
+            try {
+                if (kotlin.math.abs(effective - lastTorchGain) >= 0.015f || !mp.isPlaying) {
+                    mp.setVolume(effective, effective)
+                    lastTorchGain = effective
+                }
+                if (!mp.isPlaying) mp.start()
+            } catch (_: Exception) {
+                // Ignore transient MediaPlayer state errors.
+            }
+        }
+    }
+
+    fun pauseTorchLoop() {
+        synchronized(torchLock) {
+            lastTorchGain = 0f
+            val mp = torchPlayer ?: return
+            try {
+                if (mp.isPlaying) mp.pause()
+            } catch (_: Exception) {
+                // Ignore state race.
+            }
+        }
+    }
+
     fun release() {
         released = true
         soundVariants.clear()
         lastVariantIdx.clear()
         loadedIds.clear()
+        synchronized(torchLock) {
+            val mp = torchPlayer
+            torchPlayer = null
+            lastTorchGain = 0f
+            try {
+                mp?.stop()
+            } catch (_: Exception) {
+                // Ignore if never started.
+            }
+            try {
+                mp?.release()
+            } catch (_: Exception) {
+                // Ignore already-released player.
+            }
+        }
         try {
             soundPool.release()
         } catch (_: Exception) {

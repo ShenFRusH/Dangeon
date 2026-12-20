@@ -201,20 +201,76 @@ fun Level1DebugPanel(
                         tag = "debug_slider_exposure",
                         onChange = { onUpdateDebugState(debugState.copy(exposure = it)) }
                     )
-                    DebugSliderRow(
-                        label = stringResource(R.string.debug_ground_fog_density, debugState.fogGroundDensity),
-                        value = debugState.fogGroundDensity,
-                        valueRange = 0.00f..1.20f,
-                        tag = "debug_slider_ground_fog",
-                        onChange = { onUpdateDebugState(debugState.copy(fogGroundDensity = it)) }
-                    )
-                    DebugSliderRow(
-                        label = stringResource(R.string.debug_dist_fog_density, debugState.distFogDensity),
-                        value = debugState.distFogDensity,
-                        valueRange = 0.00f..2.50f,
-                        tag = "debug_slider_dist_fog",
-                        onChange = { onUpdateDebugState(debugState.copy(distFogDensity = it)) }
-                    )
+                    // Dedicated Fog Debug Section (v1.2.3)
+                    Surface(
+                        color = CharcoalIron.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(1.dp, BrassDim.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("debug_fog_section")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.debug_fog_section).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_fog_enabled_toggle),
+                                checked = debugState.fogGroundEnabled,
+                                tag = "debug_toggle_fog_enabled",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(fogGroundEnabled = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_ground_fog_density, debugState.fogGroundDensity),
+                                value = debugState.fogGroundDensity,
+                                valueRange = 0.00f..2.00f,
+                                tag = "debug_slider_ground_fog",
+                                onChange = { onUpdateDebugState(debugState.copy(fogGroundDensity = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_ground_fog_height, debugState.fogGroundHeight),
+                                value = debugState.fogGroundHeight,
+                                valueRange = 0.10f..1.20f,
+                                tag = "debug_slider_ground_fog_height",
+                                onChange = { onUpdateDebugState(debugState.copy(fogGroundHeight = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_hero_clear_radius, debugState.heroClearRadiusCells),
+                                value = debugState.heroClearRadiusCells,
+                                valueRange = 0.00f..4.00f,
+                                tag = "debug_slider_hero_clear_radius",
+                                onChange = { onUpdateDebugState(debugState.copy(heroClearRadiusCells = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_ground_mist_strength, debugState.groundMistStrength),
+                                value = debugState.groundMistStrength,
+                                valueRange = 0.00f..1.80f,
+                                tag = "debug_slider_ground_mist_strength",
+                                onChange = { onUpdateDebugState(debugState.copy(groundMistStrength = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_fog_drift_speed, debugState.fogDriftSpeed),
+                                value = debugState.fogDriftSpeed,
+                                valueRange = 0.00f..3.00f,
+                                tag = "debug_slider_fog_drift_speed",
+                                onChange = { onUpdateDebugState(debugState.copy(fogDriftSpeed = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_dist_fog_density, debugState.distFogDensity),
+                                value = debugState.distFogDensity,
+                                valueRange = 0.00f..2.50f,
+                                tag = "debug_slider_dist_fog",
+                                onChange = { onUpdateDebugState(debugState.copy(distFogDensity = it)) }
+                            )
+                        }
+                    }
                     DebugSliderRow(
                         label = stringResource(R.string.debug_player_torch_radius, debugState.playerTorchRadiusCells),
                         value = debugState.playerTorchRadiusCells,

@@ -1010,11 +1010,25 @@ class DungeonAndRpgTest {
         input.setMove(0f, 0f)
         assertTrue("Hero must be stopped by rubble obstacle (z=${sim.hero.z})", sim.hero.z < 7.75f)
 
-        // Torch crackle should emit with scaled gain near brazier over ~2.5s
-        repeat(100) { sim.step(0.025f) }
-        val crackles = scaledEvents.filter { it.first == AudioEvent.TORCH_CRACKLE }
-        assertTrue("Expected TORCH_CRACKLE near brazier", crackles.isNotEmpty())
-        assertTrue("Expected scaled torch crackle gain in (0, 1], got $crackles", crackles.all { it.second in 0.1f..1.0f })
+        // Torch ambient loop gain should be positive near brazier
+        var maxTorchGain = 0f
+        val prevListener = sim.listener
+        sim.listener = object : DungeonSimulation.Listener {
+            override fun onAudio(event: AudioEvent) { prevListener?.onAudio(event) }
+            override fun onAudioScaled(event: AudioEvent, gainScale: Float) { prevListener?.onAudioScaled(event, gainScale) }
+            override fun onTorchLoopGain(gain: Float) {
+                if (gain > maxTorchGain) maxTorchGain = gain
+                prevListener?.onTorchLoopGain(gain)
+            }
+            override fun onHaptic(heavy: Boolean) { prevListener?.onHaptic(heavy) }
+            override fun onLevelUp(offer: com.example.model.LevelUpOffer) { prevListener?.onLevelUp(offer) }
+            override fun onOpenAnvil(state: com.example.model.AnvilState) { prevListener?.onOpenAnvil(state) }
+            override fun onFloorChanged(snapshot: com.example.model.ActiveRunData) { prevListener?.onFloorChanged(snapshot) }
+            override fun onRunEnded(summary: com.example.model.RunSummaryData) { prevListener?.onRunEnded(summary) }
+        }
+        repeat(30) { sim.step(0.025f) }
+        sim.listener = prevListener
+        assertTrue("Expected positive torch loop gain near brazier, got $maxTorchGain", maxTorchGain > 0.05f)
 
         // Footsteps with equipped armor/shield should emit armor jingles
         scaledEvents.clear()
@@ -1402,8 +1416,8 @@ class DungeonAndRpgTest {
             assertEquals(Biome.CEMETERY, floor.biome)
             assertEquals("Grid width must be multiple of 16", 0, l1.gridWidth % 16)
             assertEquals("Grid height must be multiple of 16", 0, l1.gridHeight % 16)
-            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in 64..128)
-            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in 80..128)
+            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in 48..80)
+            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in 48..80)
 
             // Playable slope <= maxSlopeDeg
             val slope = l1.maxPlayableSlopeDegrees()
