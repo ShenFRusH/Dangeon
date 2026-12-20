@@ -13,21 +13,21 @@ package com.example.game
 data class Level1Config(
     val cellSizeMeters: Float = 1.0f,
 
-    // 14x14 Sector Grid on 64x64 Map
+    // 14x14 Sector Grid on 102x110 Map (2-cell perimeter margin + 8-cell damper)
     val sectorSizeCells: Int = 14,
     val sectorRoadRingCells: Int = 1,
-    val sectorWidthMin: Int = 4, // 4 cols * 14 = 56 cells (centered in 64x64)
-    val sectorWidthMax: Int = 4,
-    val sectorHeightMin: Int = 4, // 4 rows * 14 = 56 cells + 8 damper = 64
-    val sectorHeightMax: Int = 4,
+    val sectorWidthMin: Int = 7,
+    val sectorWidthMax: Int = 7,
+    val sectorHeightMin: Int = 7,
+    val sectorHeightMax: Int = 7,
     val sectorPGraves: Float = 0.60f,
     val sectorPTrees: Float = 0.30f,
     val sectorPEmpty: Float = 0.10f,
     val nearSpawnGraveDistCells: Float = 25.0f,
     val spawnDamperZoneCells: Int = 8,
 
-    val mapMinCells: Int = 64,
-    val mapMaxCells: Int = 64,
+    val mapMinCells: Int = 102,
+    val mapMaxCells: Int = 110,
     val heightAmplitudeMeters: Float = 0.40f,
     val maxSlopeDeg: Float = 25.0f,
     val outerSkirtCells: Int = 12,

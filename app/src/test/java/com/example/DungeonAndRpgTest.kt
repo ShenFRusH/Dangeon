@@ -1412,12 +1412,23 @@ class DungeonAndRpgTest {
             val l1 = floor.level1
             assertNotNull("Seed $seed must produce Level1Data", l1)
             l1!!
+            val cs = l1.cellSize
 
             assertEquals(Biome.CEMETERY, floor.biome)
-            assertEquals("Grid width must be multiple of 16", 0, l1.gridWidth % 16)
-            assertEquals("Grid height must be multiple of 16", 0, l1.gridHeight % 16)
-            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in 48..80)
-            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in 48..80)
+            assertEquals("Seven 14-cell sectors plus two 2-cell margins", 102, l1.gridWidth)
+            assertEquals("Seven 14-cell sectors, 8-cell damper, and margins", 110, l1.gridHeight)
+            assertEquals(7, l1.sectorCols)
+            assertEquals(7, l1.sectorRows)
+            assertEquals(2, l1.sectorOriginXCells)
+            assertEquals(2, l1.sectorOriginYCells)
+            val damperStartY = l1.sectorOriginYCells + l1.sectorRows * l1.sectorSize
+            assertEquals(100, damperStartY)
+            assertTrue("Seed $seed damper props must stay in the 8-cell zone", l1.natureProps.all {
+                it.y >= damperStartY * cs && it.y < (damperStartY + cfg.spawnDamperZoneCells) * cs
+            })
+            assertTrue("Seed $seed enemies must stay outside the damper zone", floor.enemies.all {
+                it.z < damperStartY * cs
+            })
 
             // Playable slope <= maxSlopeDeg
             val slope = l1.maxPlayableSlopeDegrees()
@@ -1425,7 +1436,6 @@ class DungeonAndRpgTest {
             assertTrue("Seed $seed slope $slope exceeds ${cfg.maxSlopeDeg}", slope <= cfg.maxSlopeDeg + 0.5f)
 
             // Connectivity BFS from spawn to crypt doorway & storehouse doorway
-            val cs = l1.cellSize
             val sx = (l1.spawnX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
             val sy = (l1.spawnY / cs).toInt().coerceIn(0, l1.gridHeight - 1)
             assertTrue("Seed $seed spawn must be walkable", l1.walkableMask[sy * l1.gridWidth + sx])
@@ -1907,16 +1917,15 @@ class DungeonAndRpgTest {
             gridX = 5, gridY = 5, cellHalfLen = 1.0f,
             hasCornerTorch = true
         )
-        // Visual corner post half = 0.10m, rail half = 0.035m
+        // The collision strip is uniformly as wide as the widest fence post.
         assertEquals(0.10f, cornerIron.fencePostHalf(), 0.001f)
         assertEquals(0.035f, cornerIron.fenceRailHalf(), 0.001f)
+        assertEquals(0.10f, cornerIron.fenceCollisionHalfThickness(), 0.001f)
         // Outside NW corner: player can stand right next to visual corner post
         assertTrue("Player outside L-corner iron post must pass close", !cornerIron.overlapsCircle(9.63f, 9.63f, playerR))
-        // Inside SE pocket of L-corner: player can approach right up to visual inner edge of both rails
-        assertTrue("Player inside L-corner iron pocket must approach edge closely", !cornerIron.overlapsCircle(10.30f, 10.30f, playerR))
         // Straight across rail line MUST block (cannot walk between bars)
         assertTrue("Player cannot walk through iron rail", cornerIron.overlapsCircle(10.60f, 10.22f, playerR))
-        assertTrue("Player can stand just outside iron rail edge", !cornerIron.overlapsCircle(10.60f, 10.31f, playerR))
+        assertTrue("Player can stand just outside widest fence collision edge", !cornerIron.overlapsCircle(10.60f, 10.36f, playerR))
 
         // Wood fence non-corner: post half = 0.075m, rail half = 0.040m
         val wood = ObstacleSim(
@@ -1928,8 +1937,9 @@ class DungeonAndRpgTest {
         )
         assertEquals(0.075f, wood.fencePostHalf(), 0.001f)
         assertEquals(0.040f, wood.fenceRailHalf(), 0.001f)
-        assertTrue("Player touching wood rail must collide", wood.overlapsCircle(10.6f, 10.27f, playerR))
-        assertTrue("Player just past wood rail must not collide", !wood.overlapsCircle(10.6f, 10.31f, playerR))
+        assertEquals(0.10f, wood.fenceCollisionHalfThickness(), 0.001f)
+        assertTrue("Wood rail collision uses the uniform widest fence thickness", wood.overlapsCircle(10.6f, 10.34f, playerR))
+        assertTrue("Player just past widest fence collision edge must not collide", !wood.overlapsCircle(10.6f, 10.36f, playerR))
     }
 
     @Test

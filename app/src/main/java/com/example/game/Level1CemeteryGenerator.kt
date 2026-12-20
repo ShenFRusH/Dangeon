@@ -5,6 +5,7 @@ import com.example.model.DevTuningConfig
 import com.example.model.EnemyKind
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -18,13 +19,10 @@ import kotlin.random.Random
  * Deterministic procedural generator for Location 1 «Кладбище» (Release 1.2.5).
  *
  * Layout logic:
- * - Fixed 64x64 cells (1 cell = 1 m).
+ * - 7x7 sectors of 14x14 cells (98x98), with an 8-cell damper zone to the South.
+ * - The outer fence is 2 cells beyond the sector area and damper zone.
  * - Character spawns at the bottom (South) of the location.
- * - 8 cells forward from the bottom fence is the damper zone (Y in 56..63):
- *   contains strictly decorative elements (bushes, boulders, stumps, fallen logs); zero enemies.
- * - Then the location is divided into a 4x4 grid of 14x14 sectors (Rows 0..3, Cols 0..3):
- *   Row 0: Y in 0..13 (far/last row), Row 1: Y in 14..27 (penultimate row), Row 2: Y in 28..41, Row 3: Y in 42..55.
- *   X in 4..17, 18..31, 32..45, 46..59 (centered with 4-cell margins on left & right).
+ * - The damper zone contains strictly decorative elements (bushes, boulders, stumps, fallen logs); zero enemies.
  * - Far row (Row 0): one sector contains Secret Storehouse (4x4 with 2 chests),
  *   another sector contains Crypt (4x6 for level transition).
  * - Between Row 0 and Row 1 spawns 1 Armored Guard.
@@ -70,18 +68,22 @@ object Level1CemeteryGenerator {
     ): DungeonFloor {
         val rng = Random(seed)
         val cellSize = cfg.cellSizeMeters
-        val gridW = 64
-        val gridH = 64
+        val sectorCols = cfg.sectorWidthMax
+        val sectorRows = cfg.sectorHeightMax
+        val secSize = cfg.sectorSizeCells
+        val perimeterGapCells = 2
+        val damperZoneCells = cfg.spawnDamperZoneCells
+        val sectorAreaWidth = sectorCols * secSize
+        val sectorAreaHeight = sectorRows * secSize
+        val gridW = sectorAreaWidth + perimeterGapCells * 2
+        val damperStartY = perimeterGapCells + sectorAreaHeight
+        val damperEndY = damperStartY + damperZoneCells
+        val gridH = damperEndY + perimeterGapCells
         val mapW = gridW * cellSize
         val mapH = gridH * cellSize
 
-        val sectorCols = 4
-        val sectorRows = 4
-        val secSize = 14
-        val damperZoneCells = 8
-
-        fun sectorStartX(sx: Int): Int = 4 + sx * secSize
-        fun sectorStartY(sy: Int): Int = sy * secSize
+        fun sectorStartX(sx: Int): Int = perimeterGapCells + sx * secSize
+        fun sectorStartY(sy: Int): Int = perimeterGapCells + sy * secSize
 
         val cellKinds = ByteArray(gridW * gridH)
         val roadMask = BooleanArray(gridW * gridH)
@@ -100,8 +102,8 @@ object Level1CemeteryGenerator {
         // 1. Mark margins and corridors as initial paths
         for (y in 0 until gridH) {
             for (x in 0 until gridW) {
-                val isLeftMargin = x < 4
-                val isRightMargin = x >= 60
+                val isLeftMargin = x < perimeterGapCells
+                val isRightMargin = x >= gridW - perimeterGapCells
                 if (isLeftMargin || isRightMargin) {
                     val idx = y * gridW + x
                     roadMask[idx] = true
@@ -111,8 +113,8 @@ object Level1CemeteryGenerator {
         }
 
         // 2. Spawn point at the bottom of the location, entrance gate along South border
-        val spawnCellX = 32
-        val spawnCellY = 61
+        val spawnCellX = gridW / 2
+        val spawnCellY = gridH - perimeterGapCells - 1
         val spawnX = cellCenterX(spawnCellX)
         val spawnY = cellCenterY(spawnCellY)
 
@@ -130,8 +132,8 @@ object Level1CemeteryGenerator {
         val storeW = cfg.storehouseWidthCells // 4
         val storeD = cfg.storehouseDepthCells // 4
 
-        val cryptSx = rng.nextInt(0, 4)
-        val storeCandidates = (0..3).filter { it != cryptSx }
+        val cryptSx = rng.nextInt(0, sectorCols)
+        val storeCandidates = (0 until sectorCols).filter { it != cryptSx }
         // Prefer at least 2 sectors apart if possible for good separation across the row
         val separatedStore = storeCandidates.filter { abs(it - cryptSx) >= 2 }
         val storeSx = if (separatedStore.isNotEmpty()) {
@@ -668,17 +670,17 @@ object Level1CemeteryGenerator {
             }
         }
 
-        // 9. Outer perimeter iron fence & brick pillars along 64x64 boundary
+        // 9. Outer perimeter iron fence & brick pillars along the map boundary
         val pillarStep = 4 * cellSize
         val perimeterInset = 0.22f
-        val xSteps = (mapW / pillarStep).toInt().coerceAtLeast(1)
-        val ySteps = (mapH / pillarStep).toInt().coerceAtLeast(1)
+        val xSteps = ceil(mapW / pillarStep).toInt().coerceAtLeast(1)
+        val ySteps = ceil(mapH / pillarStep).toInt().coerceAtLeast(1)
         val gateMinX = entranceGate.x - entranceGate.widthMeters * 0.5f
         val gateMaxX = entranceGate.x + entranceGate.widthMeters * 0.5f
 
         // North boundary (solid) and South boundary (with entrance gate)
         for (i in 0..xSteps) {
-            val px = i * pillarStep
+            val px = (i * pillarStep).coerceAtMost(mapW)
             val nx = ((i + 1) * pillarStep).coerceAtMost(mapW)
             obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.BRICK_PILLAR, px, perimeterInset, 0.36f, 0.36f, 2.5f))
             obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.BRICK_PILLAR, px, mapH - perimeterInset, 0.36f, 0.36f, 2.5f))
@@ -800,13 +802,13 @@ object Level1CemeteryGenerator {
         chests.add(ChestSim(nextObjId++, cellCenterX(storeCellX + 1), storeChestY, yaw = 0f, guaranteedNextLevel = true))
         chests.add(ChestSim(nextObjId++, cellCenterX(storeCellX + 2), storeChestY, yaw = 0f, guaranteedNextLevel = true))
 
-        // Yard crates & chests outside the damper zone (gy < 56)
+        // Yard crates & chests outside the damper zone
         val yardCrateCount = rng.nextInt(cfg.yardCrateMin, cfg.yardCrateMax + 1)
         var placedCrates = 0
         for (attempt in 0 until yardCrateCount * 12) {
             if (placedCrates >= yardCrateCount) break
             val gx = rng.nextInt(1, gridW - 1)
-            val gy = rng.nextInt(1, 56) // outside damper zone
+            val gy = rng.nextInt(1, damperStartY)
             if (cellAt(gx, gy) != CELL_EMPTY || roadMask[gy * gridW + gx]) continue
             val cx = cellCenterX(gx)
             val cy = cellCenterY(gy)
@@ -831,7 +833,7 @@ object Level1CemeteryGenerator {
         for (attempt in 0 until yardChestCount * 12) {
             if (placedYardChests >= yardChestCount) break
             val gx = rng.nextInt(1, gridW - 1)
-            val gy = rng.nextInt(1, 56) // outside damper zone
+            val gy = rng.nextInt(1, damperStartY)
             if (cellAt(gx, gy) != CELL_EMPTY || roadMask[gy * gridW + gx]) continue
             val cx = cellCenterX(gx)
             val cy = cellCenterY(gy)
@@ -842,14 +844,14 @@ object Level1CemeteryGenerator {
         }
 
         // 11. Nature props:
-        // a) Dedicated damper zone props (Y in 56..63)
+        // a) Dedicated damper zone props
         val natureProps = mutableListOf<NaturePropData>()
         val damperPropTarget = rng.nextInt(20, 32)
         var placedDamper = 0
         for (attempt in 0 until damperPropTarget * 10) {
             if (placedDamper >= damperPropTarget) break
             val gx = rng.nextInt(4, gridW - 4) // inside damper zone, outside side road margins
-            val gy = rng.nextInt(56, gridH - 1)
+            val gy = rng.nextInt(damperStartY, damperEndY)
             val wx = cellCenterX(gx) + (rng.nextFloat() - 0.5f) * 0.6f
             val wy = cellCenterY(gy) + (rng.nextFloat() - 0.5f) * 0.6f
             // Keep clear of player spawn and entrance gate
@@ -899,7 +901,7 @@ object Level1CemeteryGenerator {
         for (attempt in 0 until mainPropTarget * 10) {
             if (placedMain >= mainPropTarget) break
             val gx = rng.nextInt(1, gridW - 1)
-            val gy = rng.nextInt(1, 55)
+            val gy = rng.nextInt(1, damperStartY)
             if (cellAt(gx, gy) != CELL_EMPTY || roadMask[gy * gridW + gx]) continue
             val wx = cellCenterX(gx) + (rng.nextFloat() - 0.5f) * 0.7f
             val wy = cellCenterY(gy) + (rng.nextFloat() - 0.5f) * 0.7f
@@ -947,16 +949,16 @@ object Level1CemeteryGenerator {
 
         // 12. Enemies:
         // a) 1 Armored Guard strictly between the last (Row 0) and penultimate (Row 1) row of sections
-        val guardY = 14f
-        var guardX = 32f
+        val guardY = sectorStartY(1).toFloat()
+        var guardX = gridW * 0.5f
         for (dx in 0..20) {
             val candidateX1 = 32f + dx
             val candidateX2 = 32f - dx
-            if (candidateX1 in 4f..60f && !obstacles.any { it.overlapsCircle(candidateX1, guardY, 0.65f) }) {
+            if (candidateX1 in perimeterGapCells.toFloat()..(gridW - perimeterGapCells).toFloat() && !obstacles.any { it.overlapsCircle(candidateX1, guardY, 0.65f) }) {
                 guardX = candidateX1
                 break
             }
-            if (candidateX2 in 4f..60f && !obstacles.any { it.overlapsCircle(candidateX2, guardY, 0.65f) }) {
+            if (candidateX2 in perimeterGapCells.toFloat()..(gridW - perimeterGapCells).toFloat() && !obstacles.any { it.overlapsCircle(candidateX2, guardY, 0.65f) }) {
                 guardX = candidateX2
                 break
             }
@@ -973,9 +975,9 @@ object Level1CemeteryGenerator {
         )
         enemies.add(guardSim)
 
-        // b) Hound packs and single guards across the map, NOT in damper zone (gy < 56)
+        // b) Hound packs and single guards across the map, NOT in damper zone
         fun isValidEnemySpot(gx: Int, gy: Int): Boolean {
-            if (gy >= 56 || gy < 1 || gx < 1 || gx >= gridW - 1) return false
+            if (gy >= damperStartY || gy < 1 || gx < 1 || gx >= gridW - 1) return false
             val k = cellAt(gx, gy)
             if (k != CELL_EMPTY && k != CELL_PATH) return false
             if (hypot((gx - spawnCellX).toFloat(), (gy - spawnCellY).toFloat()) < 15f) return false
@@ -989,7 +991,7 @@ object Level1CemeteryGenerator {
             var anchorX = -1; var anchorY = -1
             for (att in 0 until 150) {
                 val gx = rng.nextInt(2, gridW - 2)
-                val gy = rng.nextInt(2, 54)
+                val gy = rng.nextInt(2, damperStartY - 2)
                 if (isValidEnemySpot(gx, gy)) {
                     anchorX = gx; anchorY = gy
                     break
@@ -1002,10 +1004,10 @@ object Level1CemeteryGenerator {
                     val dx = if (member == 0 && mAtt == 0) 0 else rng.nextInt(-2, 3)
                     val dy = if (member == 0 && mAtt == 0) 0 else rng.nextInt(-2, 3)
                     val ex = (anchorX + dx).coerceIn(2, gridW - 3)
-                    val ey = (anchorY + dy).coerceIn(2, 54)
+                    val ey = (anchorY + dy).coerceIn(2, damperStartY - 2)
                     val wx = cellCenterX(ex) + (rng.nextFloat() - 0.5f) * 0.4f
                     val wy = cellCenterY(ey) + (rng.nextFloat() - 0.5f) * 0.4f
-                    if (!obstacles.any { it.overlapsCircle(wx, wy, 0.45f) } && ey < 56) {
+                    if (!obstacles.any { it.overlapsCircle(wx, wy, 0.45f) } && ey < damperStartY) {
                         enemies.add(
                             DungeonGenerator.spawnEnemy(
                                 id = nextObjId++, kind = EnemyKind.HOUND,
@@ -1025,7 +1027,7 @@ object Level1CemeteryGenerator {
         for (att in 0 until diggerCount * 15) {
             if (placedDiggers >= diggerCount) break
             val gx = rng.nextInt(2, gridW - 2)
-            val gy = rng.nextInt(2, 54)
+            val gy = rng.nextInt(2, damperStartY - 2)
             if (!isValidEnemySpot(gx, gy)) continue
             val wx = cellCenterX(gx)
             val wy = cellCenterY(gy)
@@ -1111,6 +1113,8 @@ object Level1CemeteryGenerator {
             sectorSize = secSize,
             sectorCols = sectorCols,
             sectorRows = sectorRows,
+            sectorOriginXCells = perimeterGapCells,
+            sectorOriginYCells = perimeterGapCells,
             sectorKinds = sectorKinds.toList(),
             roadMask = roadMask,
             natureProps = natureProps
