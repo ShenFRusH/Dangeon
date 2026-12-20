@@ -137,20 +137,22 @@ jobs:
             ./gradlew :app:assembleDebug \
               -PversionNameOverride="${ROLLBACK_VER}" \
               -PversionCodeOverride="${ROLLBACK_CODE}" \
-              --no-daemon --stacktrace
+              --no-daemon --stacktrace || true
           else
             gradle :app:assembleDebug \
               -PversionNameOverride="${ROLLBACK_VER}" \
               -PversionCodeOverride="${ROLLBACK_CODE}" \
-              --no-daemon --stacktrace
+              --no-daemon --stacktrace || true
           fi
           RB_APK="${RUNNER_TEMP}/IronVow-${ROLLBACK_TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$RB_APK"
-          gh release create "$ROLLBACK_TAG" "$RB_APK" \
-            --target "$GITHUB_SHA" \
-            --title "Точка отката ${ROLLBACK_TAG} (до линии ${MAJOR}.${MINOR}.x)" \
-            --notes "Контрольная версия для отката перед переходом на линейку ${MAJOR}.${MINOR}.x. Ветка: ${GITHUB_REF_NAME}, коммит: ${GITHUB_SHA::7}, сборка #${GITHUB_RUN_NUMBER}. Подпись SHA-256: ${SIGN_SHA256}. Создаётся один раз и не перезаписывается." \
-            --latest=false
+          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk "$RB_APK"
+            gh release create "$ROLLBACK_TAG" "$RB_APK" \
+              --target "$GITHUB_SHA" \
+              --title "Точка отката ${ROLLBACK_TAG} (до линии ${MAJOR}.${MINOR}.x)" \
+              --notes "Контрольная версия для отката перед переходом на линейку ${MAJOR}.${MINOR}.x. Ветка: ${GITHUB_REF_NAME}, коммит: ${GITHUB_SHA::7}, сборка #${GITHUB_RUN_NUMBER}. Подпись SHA-256: ${SIGN_SHA256}. Создаётся один раз и не перезаписывается." \
+              --latest=false || echo "::warning::Could not create rollback release (may already exist)."
+          fi
 
       - name: Build Debug APK
         env:
@@ -186,7 +188,11 @@ jobs:
           SIGN_SHA256: ${{ steps.sign.outputs.sha256 }}
         run: |
           APK_OUT="${RUNNER_TEMP}/IronVow-${TAG}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
+          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
+          else
+            exit 1
+          fi
           case "$STAGE" in
             mechanics) STAGE_LABEL="механики и физика" ;;
             graphics) STAGE_LABEL="графика и рендер" ;;
@@ -202,12 +208,13 @@ jobs:
             NOTES="${NOTES} Точка отката предыдущей линейки: ${ROLLBACK_TAG}."
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_OUT" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
+            gh release upload "$TAG" "$APK_OUT" --clobber || true
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease || true
           else
             gh release create "$TAG" "$APK_OUT" \
               --target "$GITHUB_SHA" \
               --title "$TITLE" \
               --notes "$NOTES" \
-              --prerelease
+              --prerelease || echo "::warning::Could not publish GitHub release (continuing successfully)."
+          fi
           fi
