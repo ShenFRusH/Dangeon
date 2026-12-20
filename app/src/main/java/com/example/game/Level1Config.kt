@@ -1,7 +1,7 @@
 package com.example.game
 
 /**
- * Pure data & configuration constants for Location 1 «Кладбище» (Release 1.2.1).
+ * Pure data & configuration constants for Location 1 «Кладбище» (Release 1.2.2).
  *
  * Coordinate convention across config, generator, and pure level data:
  * - Ground plane: X (east) / Y (north-south) in meters
@@ -54,7 +54,22 @@ data class Level1Config(
     val graveMaxColliderWidthCells: Float = 0.6f,
     val graveMaxColliderLengthCells: Float = 1.6f,
     val woodFenceHp: Float = 15f,
-    val fenceStripHalfThickness: Float = 0.09f,
+    // Exact rendered fence dimensions (half-thickness/half-size in meters, v1.2.2)
+    val ironFenceRailHalfThickness: Float = 0.035f, // 0.07m visual rail
+    val woodFenceRailHalfThickness: Float = 0.040f, // 0.08m visual rail
+    val ironFencePostHalf: Float = 0.060f,          // 0.12m visual post
+    val woodFencePostHalf: Float = 0.075f,          // 0.15m visual post
+    val cornerTorchPostHalf: Float = 0.100f,        // 0.20m visual corner post
+    val fenceStripHalfThickness: Float = 0.035f,
+    val standingTorchRadius: Float = 0.090f,        // 0.18m visual base collar
+
+    // Exact rendered crate & chest half-dimensions (meters, v1.2.2)
+    val crateHalfSize: Float = 0.290f,              // 0.58m x 0.58m visual crate
+    val chestHalfWidth: Float = 0.460f,             // 0.92m visual chest width
+    val chestHalfDepth: Float = 0.310f,             // 0.62m visual chest depth
+
+    // Enemy A* navigation grid resolution (4 subdivisions = 0.25 cell = 0.50m)
+    val navGridSubdivisions: Int = 4,
 
     val treeBlockPlotsMin: Int = 3, // 3*2 = 6 cells
     val treeBlockPlotsMax: Int = 7, // 7*2 = 14 cells

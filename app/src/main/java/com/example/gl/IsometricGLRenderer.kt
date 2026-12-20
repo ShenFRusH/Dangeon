@@ -1637,39 +1637,63 @@ class IsometricGLRenderer(
         }
         if (dbg.showCollisions) {
             val cull = 28f
+            val degToRad = PI.toFloat() / 180f
             for (o in floor.obstacles) {
                 if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > cull) continue
                 val y = floor.terrainHeightAtSim(o.x, o.z) + 0.09f
-                val isFence = o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE
+                val isFence = (o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE) && o.gridX >= 0
                 if (isFence) {
-                    val thick = LEVEL1_CONFIG.fenceStripHalfThickness * 2f
-                    drawDebugBox(o.x, y, o.z, 0f, thick, thick, 0.98f, 0.28f, 0.24f, 0.82f)
-                    if ((o.fenceMask and ObstacleSim.FENCE_N) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z - o.cellHalfLen, thick, 0.98f, 0.28f, 0.24f, 0.78f)
-                    if ((o.fenceMask and ObstacleSim.FENCE_S) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z + o.cellHalfLen, thick, 0.98f, 0.28f, 0.24f, 0.78f)
-                    if ((o.fenceMask and ObstacleSim.FENCE_W) != 0) drawDebugLine(o.x, y, o.z, o.x - o.cellHalfLen, y, o.z, thick, 0.98f, 0.28f, 0.24f, 0.78f)
-                    if ((o.fenceMask and ObstacleSim.FENCE_E) != 0) drawDebugLine(o.x, y, o.z, o.x + o.cellHalfLen, y, o.z, thick, 0.98f, 0.28f, 0.24f, 0.78f)
+                    val postSize = o.fencePostHalf() * 2f
+                    val railThick = o.fenceRailHalf() * 2f
+                    drawDebugBox(o.x, y, o.z, 0f, postSize, postSize, 0.98f, 0.28f, 0.24f, 0.85f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_N) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z - o.cellHalfLen, railThick, 0.98f, 0.28f, 0.24f, 0.82f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_S) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z + o.cellHalfLen, railThick, 0.98f, 0.28f, 0.24f, 0.82f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_W) != 0) drawDebugLine(o.x, y, o.z, o.x - o.cellHalfLen, y, o.z, railThick, 0.98f, 0.28f, 0.24f, 0.82f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_E) != 0) drawDebugLine(o.x, y, o.z, o.x + o.cellHalfLen, y, o.z, railThick, 0.98f, 0.28f, 0.24f, 0.82f)
+                } else if (o.kind == ObstacleKind.TREE_TRUNK) {
+                    drawRing(o.x, y, o.z, o.halfW, 0.96f, 0.82f, 0.24f, 0.85f)
+                } else if (o.subBoxes.isNotEmpty()) {
+                    val isGrave = o.kind == ObstacleKind.GRAVE_STONE
+                    val r = if (isGrave) 0.30f else 0.96f
+                    val g = if (isGrave) 0.96f else 0.42f
+                    val b = if (isGrave) 0.44f else 0.28f
+                    val cy = cos(o.rotY)
+                    val sy = sin(o.rotY)
+                    for (sb in o.subBoxes) {
+                        val wx = o.x + sb.offsetX * cy + sb.offsetY * sy
+                        val wz = o.z - sb.offsetX * sy + sb.offsetY * cy
+                        drawDebugBoxOutline(wx, y, wz, o.rotY, sb.halfW, sb.halfL, 0.045f, r, g, b, 0.88f)
+                    }
                 } else {
                     val isGrave = o.kind == ObstacleKind.GRAVE_STONE
                     val r = if (isGrave) 0.30f else 0.96f
                     val g = if (isGrave) 0.96f else 0.42f
                     val b = if (isGrave) 0.44f else 0.28f
-                    drawDebugBoxOutline(o.x, y, o.z, o.rotY, o.halfW, o.halfD, 0.06f, r, g, b, 0.85f)
+                    drawDebugBoxOutline(o.x, y, o.z, o.rotY, o.halfW, o.halfD, 0.045f, r, g, b, 0.85f)
                 }
             }
-            for (t in l1.trees) {
-                if (hypot(t.x - heroX, t.y - heroZ) > cull) continue
-                val y = floor.terrainHeightAtSim(t.x, t.y) + 0.09f
-                drawRing(t.x, y, t.y, t.trunkRadius, 0.96f, 0.82f, 0.24f, 0.80f)
+            for (b in floor.braziers) {
+                if (!b.isFreeStanding || hypot(b.x - heroX, b.z - heroZ) > cull) continue
+                val y = floor.terrainHeightAtSim(b.x, b.z) + 0.09f
+                drawRing(b.x, y, b.z, LEVEL1_CONFIG.standingTorchRadius, 1.0f, 0.68f, 0.18f, 0.88f)
             }
             for (p in floor.props) {
                 if (!p.alive || hypot(p.x - heroX, p.z - heroZ) > cull) continue
                 val y = floor.terrainHeightAtSim(p.x, p.z) + 0.09f
-                drawRing(p.x, y, p.z, DungeonSimulation.PROP_COLLISION_RADIUS, 0.96f, 0.56f, 0.18f, 0.80f)
+                drawDebugBoxOutline(
+                    p.x, y, p.z, p.rotY * degToRad,
+                    LEVEL1_CONFIG.crateHalfSize, LEVEL1_CONFIG.crateHalfSize,
+                    0.045f, 0.96f, 0.56f, 0.18f, 0.85f
+                )
             }
             for (c in floor.chests) {
                 if (hypot(c.x - heroX, c.z - heroZ) > cull) continue
                 val y = floor.terrainHeightAtSim(c.x, c.z) + 0.09f
-                drawRing(c.x, y, c.z, 0.45f, 0.98f, 0.82f, 0.22f, 0.80f)
+                drawDebugBoxOutline(
+                    c.x, y, c.z, c.yaw,
+                    LEVEL1_CONFIG.chestHalfWidth, LEVEL1_CONFIG.chestHalfDepth,
+                    0.045f, 0.98f, 0.82f, 0.22f, 0.88f
+                )
             }
         }
         if (dbg.showAutoAimRadius) {

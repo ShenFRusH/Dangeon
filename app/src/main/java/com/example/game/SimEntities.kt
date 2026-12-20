@@ -13,6 +13,124 @@ const val TILE_VOID: Byte = 0
 const val TILE_FLOOR: Byte = 1
 const val TILE_WALL: Byte = 2
 
+/**
+ * Local oriented rectangle on the ground plane (X/Y in meters, relative to model origin, unrotated).
+ * Used for exact multi-box colliders (e.g. grave base + curb/stele, entrance gate pillars + rail).
+ */
+data class LocalObb(
+    val offsetX: Float,
+    val offsetY: Float,
+    val halfW: Float,
+    val halfL: Float
+)
+
+/**
+ * Real XY footprint of a grave model clipped to height Z in [0.0, 1.0] m (parts above 1m do not block).
+ * Derived directly from assets/objects/graves/grave_01..06.obj.
+ */
+data class GraveColliderSpec(
+    val width: Float,
+    val length: Float,
+    val centerOffsetX: Float,
+    val centerOffsetY: Float,
+    val boxes: List<LocalObb>
+)
+
+/** Exact Z in [0.0, 1.0] m XY collider projections for grave_01.obj .. grave_06.obj (no cell/sector padding). */
+val GRAVE_COLLIDER_SPECS: List<GraveColliderSpec> = listOf(
+    // grave_01: cross on plinth (Z clipped at 1.0m from 1.08m) + 3-sided curb surround
+    GraveColliderSpec(
+        width = 0.78f,
+        length = 1.64f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.03f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = -0.58f, halfW = 0.34f, halfL = 0.21f),
+            LocalObb(offsetX = 0.0f, offsetY = 0.185f, halfW = 0.39f, halfL = 0.665f)
+        )
+    ),
+    // grave_02: full flat sarcophagus slab (max Z = 0.69m)
+    GraveColliderSpec(
+        width = 0.96f,
+        length = 1.82f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.0f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = 0.0f, halfW = 0.48f, halfL = 0.91f)
+        )
+    ),
+    // grave_03: obelisk pedestal (Z clipped at 1.0m from 1.16m) + lower ledger slab
+    GraveColliderSpec(
+        width = 0.68f,
+        length = 1.695f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.0075f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = -0.52f, halfW = 0.32f, halfL = 0.32f),
+            LocalObb(offsetX = 0.0f, offsetY = 0.28f, halfW = 0.34f, halfL = 0.575f)
+        )
+    ),
+    // grave_04: tilted slab (clipped to Z >= 0.0m, max Z = 0.587m) + stele inside slab footprint
+    GraveColliderSpec(
+        width = 0.86f,
+        length = 1.7143f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.0867f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = 0.0867f, halfW = 0.43f, halfL = 0.8572f)
+        )
+    ),
+    // grave_05: narrow headstone plinth (stele clipped at 1.0m from 1.03m) + wider tomb block
+    GraveColliderSpec(
+        width = 0.82f,
+        length = 1.59f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.075f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = -0.58f, halfW = 0.33f, halfL = 0.14f),
+            LocalObb(offsetX = 0.0f, offsetY = 0.18f, halfW = 0.41f, halfL = 0.69f)
+        )
+    ),
+    // grave_06: headstone plinth (stele clipped at 1.0m from 1.02m) + side curbs + narrow footstone
+    GraveColliderSpec(
+        width = 0.74f,
+        length = 1.56f,
+        centerOffsetX = 0.0f,
+        centerOffsetY = 0.03f,
+        boxes = listOf(
+            LocalObb(offsetX = 0.0f, offsetY = -0.58f, halfW = 0.37f, halfL = 0.17f),
+            LocalObb(offsetX = 0.0f, offsetY = 0.08f, halfW = 0.365f, halfL = 0.62f),
+            LocalObb(offsetX = 0.0f, offsetY = 0.74f, halfW = 0.22f, halfL = 0.07f)
+        )
+    )
+)
+
+/** Circle-vs-oriented-box test matching OpenGL Y-rotation (`Matrix.rotateM(..., yawDeg, 0, 1, 0)`). */
+fun overlapsRotatedBox(
+    px: Float, pz: Float, r: Float,
+    bx: Float, bz: Float, yawRad: Float,
+    halfW: Float, halfD: Float
+): Boolean {
+    val dx = px - bx
+    val dz = pz - bz
+    val lx: Float
+    val lz: Float
+    if (yawRad != 0f) {
+        val c = kotlin.math.cos(-yawRad)
+        val s = kotlin.math.sin(-yawRad)
+        lx = dx * c + dz * s
+        lz = -dx * s + dz * c
+    } else {
+        lx = dx
+        lz = dz
+    }
+    val cx = lx.coerceIn(-halfW, halfW)
+    val cz = lz.coerceIn(-halfD, halfD)
+    val ox = lx - cx
+    val oz = lz - cz
+    return ox * ox + oz * oz < r * r
+}
+
 data class BrazierLight(
     val x: Float,
     val z: Float,
@@ -87,7 +205,9 @@ class ObstacleSim(
     val gridX: Int = -1,
     val gridY: Int = -1,
     val cellHalfLen: Float = 1.0f,
-    val hasCornerTorch: Boolean = false
+    val hasCornerTorch: Boolean = false,
+    // Exact multi-box colliders relative to (x, z), rotated by rotY (v1.2.2)
+    val subBoxes: List<LocalObb> = emptyList()
 ) {
     val hasDebris: Boolean get() = isDestructible && !alive
 
@@ -96,6 +216,46 @@ class ObstacleSim(
             alive -> height
             else -> 0f
         }
+
+    fun fencePostHalf(): Float = when {
+        hasCornerTorch -> LEVEL1_CONFIG.cornerTorchPostHalf
+        kind == ObstacleKind.WOOD_FENCE -> LEVEL1_CONFIG.woodFencePostHalf
+        else -> LEVEL1_CONFIG.ironFencePostHalf
+    }
+
+    fun fenceRailHalf(): Float =
+        if (kind == ObstacleKind.WOOD_FENCE) LEVEL1_CONFIG.woodFenceRailHalfThickness
+        else LEVEL1_CONFIG.ironFenceRailHalfThickness
+
+    /** Conservative world-space AABB half-extents for spatial rasterization into the fine nav grid. */
+    fun boundingHalfExtents(): Pair<Float, Float> {
+        if ((kind == ObstacleKind.WOOD_FENCE || kind == ObstacleKind.IRON_FENCE) && gridX >= 0) {
+            val pr = fencePostHalf()
+            val rt = fenceRailHalf()
+            val hx = if ((fenceMask and (FENCE_W or FENCE_E)) != 0) cellHalfLen else max(pr, rt)
+            val hz = if ((fenceMask and (FENCE_N or FENCE_S)) != 0) cellHalfLen else max(pr, rt)
+            return hx to hz
+        }
+        if (subBoxes.isNotEmpty()) {
+            var maxLocalX = 0f
+            var maxLocalZ = 0f
+            for (i in subBoxes.indices) {
+                val b = subBoxes[i]
+                val ax = kotlin.math.abs(b.offsetX) + b.halfW
+                val az = kotlin.math.abs(b.offsetY) + b.halfL
+                if (ax > maxLocalX) maxLocalX = ax
+                if (az > maxLocalZ) maxLocalZ = az
+            }
+            if (rotY == 0f) return maxLocalX to maxLocalZ
+            val c = kotlin.math.abs(kotlin.math.cos(rotY))
+            val s = kotlin.math.abs(kotlin.math.sin(rotY))
+            return (maxLocalX * c + maxLocalZ * s) to (maxLocalX * s + maxLocalZ * c)
+        }
+        if (rotY == 0f || kind == ObstacleKind.TREE_TRUNK) return halfW to halfD
+        val c = kotlin.math.abs(kotlin.math.cos(rotY))
+        val s = kotlin.math.abs(kotlin.math.sin(rotY))
+        return (halfW * c + halfD * s) to (halfW * s + halfD * c)
+    }
 
     private fun overlapsAabbLocal(lx: Float, lz: Float, x0: Float, x1: Float, z0: Float, z1: Float, r: Float): Boolean {
         val cx = lx.coerceIn(x0, x1)
@@ -114,12 +274,12 @@ class ObstacleSim(
             return dx * dx + dz * dz < rr * rr
         }
         if ((kind == ObstacleKind.WOOD_FENCE || kind == ObstacleKind.IRON_FENCE) && gridX >= 0) {
-            // Exact thin-strip geometry matching auto-tiled center post + neighbor rails
+            // Exact rendered post + thin neighbor rail strips (whole cell is never blocked)
             val lx = cx - x
             val lz = cz - z
-            val postR = if (hasCornerTorch) 0.12f else LEVEL1_CONFIG.fenceStripHalfThickness
+            val postR = fencePostHalf()
             if (overlapsAabbLocal(lx, lz, -postR, postR, -postR, postR, r)) return true
-            val stripT = LEVEL1_CONFIG.fenceStripHalfThickness
+            val stripT = fenceRailHalf()
             val arm = cellHalfLen
             val m = fenceMask
             if ((m and FENCE_N) != 0 && overlapsAabbLocal(lx, lz, -stripT, stripT, -arm, 0f, r)) return true
@@ -128,15 +288,30 @@ class ObstacleSim(
             if ((m and FENCE_E) != 0 && overlapsAabbLocal(lx, lz, 0f, arm, -stripT, stripT, r)) return true
             return false
         }
-        if (rotY != 0f && kind == ObstacleKind.GRAVE_STONE) {
-            // Transform into grave local oriented box frame (matches exact rotated .obj model)
+        if (subBoxes.isNotEmpty()) {
             val dx = cx - x
             val dz = cz - z
-            val c = kotlin.math.cos(-rotY)
-            val s = kotlin.math.sin(-rotY)
-            val lx = dx * c + dz * s
-            val lz = -dx * s + dz * c
-            return overlapsAabbLocal(lx, lz, -halfW, halfW, -halfD, halfD, r)
+            val lx: Float
+            val lz: Float
+            if (rotY != 0f) {
+                val c = kotlin.math.cos(-rotY)
+                val s = kotlin.math.sin(-rotY)
+                lx = dx * c + dz * s
+                lz = -dx * s + dz * c
+            } else {
+                lx = dx
+                lz = dz
+            }
+            for (i in subBoxes.indices) {
+                val b = subBoxes[i]
+                if (overlapsAabbLocal(lx, lz, b.offsetX - b.halfW, b.offsetX + b.halfW, b.offsetY - b.halfL, b.offsetY + b.halfL, r)) {
+                    return true
+                }
+            }
+            return false
+        }
+        if (rotY != 0f) {
+            return overlapsRotatedBox(cx, cz, r, x, z, rotY, halfW, halfD)
         }
         val closestX = cx.coerceIn(x - halfW, x + halfW)
         val closestZ = cz.coerceIn(z - halfD, z + halfD)
@@ -221,7 +396,10 @@ data class GraveData(
     val variant: Int,
     val yawDeg: Float,
     val halfWidth: Float,
-    val halfDepth: Float
+    val halfDepth: Float,
+    val centerOffsetX: Float = 0f,
+    val centerOffsetY: Float = 0f,
+    val subBoxes: List<LocalObb> = emptyList()
 )
 
 data class TreeBlockData(
@@ -427,6 +605,7 @@ class EnemySim(
     var telegraphIsOverhead: Boolean = false,
     var attackShape: EnemyAttackShape = EnemyAttackShape.CONE,
     var pathTiles: List<Pair<Int, Int>> = emptyList(),
+    var pathStepMeters: Float = 0f,
     var pathIndex: Int = 0,
     var pathTimer: Float = 0f,
     var pathGoalTx: Int = -1,

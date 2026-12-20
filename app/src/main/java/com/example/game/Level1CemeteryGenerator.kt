@@ -44,10 +44,7 @@ object Level1CemeteryGenerator {
     private const val CELL_WOOD_FENCE: Byte = 11
     private const val CELL_IRON_FENCE: Byte = 12
 
-    // Measured exact OBJ bounds for grave_01..grave_06 (meters, unrotated: X width, Y length).
-    // All strictly <= 0.6 x 1.6 cells (1.2m x 3.2m).
-    private val GRAVE_HALF_WIDTHS = floatArrayOf(0.39f, 0.48f, 0.34f, 0.43f, 0.41f, 0.37f)
-    private val GRAVE_HALF_LENGTHS = floatArrayOf(0.82f, 0.91f, 0.85f, 0.86f, 0.80f, 0.78f)
+    // Grave collider specs (exact Z in [0, 1.0] m OBJ projections) live in GRAVE_COLLIDER_SPECS (SimEntities.kt).
 
     private data class FlatPad(
         val minX: Float,
@@ -536,13 +533,14 @@ object Level1CemeteryGenerator {
                                 val isCornerTorch = fk == c00 || fk == c10 || fk == c01 || fk == c11
                                 val wx = cellCenterX(fk.gx)
                                 val wy = cellCenterY(fk.gy)
+                                val railHalf = if (fKind == ObstacleKind.WOOD_FENCE) cfg.woodFenceRailHalfThickness else cfg.ironFenceRailHalfThickness
                                 val obs = ObstacleSim(
                                     id = nextObjId++,
                                     kind = fKind,
                                     x = wx,
                                     z = wy,
-                                    halfW = cfg.fenceStripHalfThickness,
-                                    halfD = cfg.fenceStripHalfThickness,
+                                    halfW = railHalf,
+                                    halfD = railHalf,
                                     height = if (isCornerTorch) 1.55f else 1.15f,
                                     fenceMask = mask,
                                     gridX = fk.gx,
@@ -589,10 +587,9 @@ object Level1CemeteryGenerator {
                             while (px + plotW <= gx1) {
                                 if (rng.nextFloat() < cfg.graveFillProb) {
                                     val variant = rng.nextInt(0, cfg.graveVariantCount)
-                                    val hw = GRAVE_HALF_WIDTHS[variant.mod(GRAVE_HALF_WIDTHS.size)]
-                                        .coerceAtMost(cfg.graveMaxColliderWidthCells * cellSize * 0.5f)
-                                    val hd = GRAVE_HALF_LENGTHS[variant.mod(GRAVE_HALF_LENGTHS.size)]
-                                        .coerceAtMost(cfg.graveMaxColliderLengthCells * cellSize * 0.5f)
+                                    val spec = GRAVE_COLLIDER_SPECS[variant.mod(GRAVE_COLLIDER_SPECS.size)]
+                                    val hw = spec.width * 0.5f
+                                    val hd = spec.length * 0.5f
                                     val wx = (px + plotW * 0.5f) * cellSize
                                     val wy = (py + plotH * 0.5f) * cellSize
                                     val wz = sampleHeight(wx, wy)
@@ -604,7 +601,10 @@ object Level1CemeteryGenerator {
                                             variant = variant,
                                             yawDeg = yawDeg,
                                             halfWidth = hw,
-                                            halfDepth = hd
+                                            halfDepth = hd,
+                                            centerOffsetX = spec.centerOffsetX,
+                                            centerOffsetY = spec.centerOffsetY,
+                                            subBoxes = spec.boxes
                                         )
                                     )
                                     for (yy in py until py + plotH) {
@@ -622,7 +622,8 @@ object Level1CemeteryGenerator {
                                             halfD = hd,
                                             height = 1.0f,
                                             rotY = yawDeg * (PI.toFloat() / 180f),
-                                            variant = variant
+                                            variant = variant,
+                                            subBoxes = spec.boxes
                                         )
                                     )
                                 }
@@ -659,7 +660,7 @@ object Level1CemeteryGenerator {
                                 val wx = (gx + 1.0f) * cellSize + (rng.nextFloat() - 0.5f) * 0.4f
                                 val wy = (gy + 1.0f) * cellSize + (rng.nextFloat() - 0.5f) * 0.4f
                                 val sc = 0.88f + rng.nextFloat() * 0.34f
-                                val trunkR = cfg.treeTrunkRadiusMeters * sc.coerceIn(0.85f, 1.18f)
+                                val trunkR = max(cfg.treeTrunkRadiusMeters * sc.coerceIn(0.85f, 1.18f), 0.21f)
                                 placedTrees.add(
                                     TreeData(
                                         x = wx,
@@ -712,13 +713,23 @@ object Level1CemeteryGenerator {
             if (i < xSteps) {
                 val midX = (px + nx) * 0.5f
                 val spanHalf = (nx - px) * 0.5f
+                val railHalf = cfg.ironFenceRailHalfThickness
                 if (midX < gateMinX || midX > gateMaxX) {
-                    obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, midX, perimeterInset, spanHalf, 0.14f, 2.1f))
+                    obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, midX, perimeterInset, spanHalf, railHalf, 2.1f))
                 }
-                obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, midX, mapH - perimeterInset, spanHalf, 0.14f, 2.1f))
+                obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, midX, mapH - perimeterInset, spanHalf, railHalf, 2.1f))
             }
         }
-        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.ENTRANCE_IRON_GATE, entranceGate.x, perimeterInset, entranceGate.widthMeters * 0.5f, 0.18f, 2.3f))
+        val gateHalfW = entranceGate.widthMeters * 0.5f
+        val gateLen = entranceGate.widthMeters
+        val gateSubBoxes = listOf(
+            // Left and right brick pillars (0.54 x 0.54 m centered at +-len*0.48)
+            LocalObb(-gateLen * 0.48f, 0f, 0.27f, 0.27f),
+            LocalObb(gateLen * 0.48f, 0f, 0.27f, 0.27f),
+            // Iron gate bars/rail (0.10 m thick)
+            LocalObb(0f, 0f, gateLen * 0.46f, 0.05f)
+        )
+        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.ENTRANCE_IRON_GATE, entranceGate.x, perimeterInset, gateHalfW, 0.05f, 2.3f, subBoxes = gateSubBoxes))
         for (i in 1 until ySteps) {
             val py = i * pillarStep
             obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.BRICK_PILLAR, perimeterInset, py, 0.36f, 0.36f, 2.5f))
@@ -729,8 +740,9 @@ object Level1CemeteryGenerator {
             val ny = ((i + 1) * pillarStep).coerceAtMost(mapH)
             val midY = (py + ny) * 0.5f
             val spanHalf = (ny - py) * 0.5f
-            obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, perimeterInset, midY, 0.14f, spanHalf, 2.1f))
-            obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, mapW - perimeterInset, midY, 0.14f, spanHalf, 2.1f))
+            val railHalf = cfg.ironFenceRailHalfThickness
+            obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, perimeterInset, midY, railHalf, spanHalf, 2.1f))
+            obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, mapW - perimeterInset, midY, railHalf, spanHalf, 2.1f))
         }
 
         // Visual-only dense forest backdrop beyond the cemetery iron fence
@@ -774,7 +786,7 @@ object Level1CemeteryGenerator {
         obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.WALL_SEGMENT, (cryptMinX + cryptMaxX) * 0.5f, cryptMaxY, cryptW * cellSize * 0.5f, wt, 3.5f))
         obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.WALL_SEGMENT, (cryptMinX + (stairCenterX - gateHalf)) * 0.5f, cryptMinY, ((stairCenterX - gateHalf) - cryptMinX) * 0.5f, wt, 3.5f))
         obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.WALL_SEGMENT, ((stairCenterX + gateHalf) + cryptMaxX) * 0.5f, cryptMinY, (cryptMaxX - (stairCenterX + gateHalf)) * 0.5f, wt, 3.5f))
-        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.CRYPT_GATE, stairCenterX, cryptMinY + wt * 0.2f, gateHalf, 0.22f, 2.75f))
+        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.CRYPT_GATE, stairCenterX, cryptMinY + wt * 0.2f, gateHalf, 0.11f, 2.75f))
 
         val stWt = 0.22f
         val stMinX = storeCellX * cellSize
@@ -794,7 +806,7 @@ object Level1CemeteryGenerator {
         if (stMaxX > stDoorX + stDoorHalf + 0.05f) {
             obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.WALL_SEGMENT, ((stDoorX + stDoorHalf) + stMaxX) * 0.5f, stDoorY, (stMaxX - (stDoorX + stDoorHalf)) * 0.5f, stWt, 2.8f))
         }
-        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.STOREHOUSE_DOOR, stDoorX, stDoorY, stDoorHalf, 0.18f, 2.25f))
+        obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.STOREHOUSE_DOOR, stDoorX, stDoorY, stDoorHalf, 0.09f, 2.25f))
 
         // 2 Guaranteed next-level chests inside the Storehouse
         val chestY = if (storeDoorFacingY < 0) cellCenterY(storeCellY + storeD - 2) else cellCenterY(storeCellY + 1)
@@ -931,9 +943,10 @@ object Level1CemeteryGenerator {
             gravediggersSpawned++
         }
 
-        // 13. Build walkableMask & Tile Array
+        // 13. Build coarse walkableMask (metadata only) & tiles array (ALL in-bounds cells TILE_FLOOR on Level 1;
+        // runtime collision & navigation use real object colliders, NEVER whole-cell TILE_WALL blocks!)
         val walkableMask = BooleanArray(gridW * gridH)
-        val tiles = ByteArray(gridW * gridH)
+        val tiles = ByteArray(gridW * gridH) { TILE_FLOOR }
         for (y in 0 until gridH) {
             for (x in 0 until gridW) {
                 val k = cellAt(x, y)
@@ -943,7 +956,6 @@ object Level1CemeteryGenerator {
                     else -> false
                 }
                 walkableMask[y * gridW + x] = walkable
-                tiles[y * gridW + x] = if (walkable) TILE_FLOOR else TILE_WALL
             }
         }
 

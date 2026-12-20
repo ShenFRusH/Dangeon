@@ -1624,10 +1624,13 @@ class DungeonAndRpgTest {
             )
         )
         sim.hero.x = 12f; sim.hero.z = 8.8f; sim.hero.yaw = 0f
+        fLeft.hp = 999f
+        fRight.hp = 999f
         fMid.hp = 1f
         input.triggerAttack()
         repeat(30) { sim.step(0.016f) }
         assertTrue("Middle fence section should break", !fMid.alive)
+        assertTrue("Neighbor fence sections should stay intact", fLeft.alive && fRight.alive)
         assertEquals("Left neighbor must drop FENCE_E bit", 0, fLeft.fenceMask and ObstacleSim.FENCE_E)
         assertEquals("Right neighbor must drop FENCE_W bit", 0, fRight.fenceMask and ObstacleSim.FENCE_W)
     }
@@ -1769,5 +1772,255 @@ class DungeonAndRpgTest {
         val vramMiB = bytes / (1024f * 1024f)
         assertTrue("VRAM budget exceeded 150 MiB: $vramMiB MiB", vramMiB < 150f)
         assertTrue("VRAM budget unexpectedly low: $vramMiB MiB", vramMiB > 80f)
+    }
+
+    @Test
+    fun level1GraveCollidersMatchObjGeometryBelow1m() {
+        fun clipAxis(poly: List<Triple<Float, Float, Float>>, valZ: Float, keepGe: Boolean): List<Triple<Float, Float, Float>> {
+            val out = ArrayList<Triple<Float, Float, Float>>()
+            val n = poly.size
+            for (i in 0 until n) {
+                val a = poly[i]
+                val b = poly[(i + 1) % n]
+                val da = if (keepGe) a.third - valZ else valZ - a.third
+                val db = if (keepGe) b.third - valZ else valZ - b.third
+                if (da >= 0f) out.add(a)
+                if ((da >= 0f) != (db >= 0f)) {
+                    val t = da / (da - db)
+                    out.add(
+                        Triple(
+                            a.first + t * (b.first - a.first),
+                            a.second + t * (b.second - a.second),
+                            a.third + t * (b.third - a.third)
+                        )
+                    )
+                }
+            }
+            return out
+        }
+
+        val specs = com.example.game.GRAVE_COLLIDER_SPECS
+        assertEquals("Expected exactly 6 grave collider specs", 6, specs.size)
+
+        for (i in 1..6) {
+            val objFile = java.io.File("src/main/assets/objects/graves/grave_0$i/grave_0$i.obj")
+            assertTrue("Missing grave OBJ: ${objFile.path}", objFile.exists())
+            val verts = ArrayList<Triple<Float, Float, Float>>()
+            val faces = ArrayList<List<Int>>()
+            objFile.forEachLine { raw ->
+                val line = raw.trim()
+                when {
+                    line.startsWith("v ") -> {
+                        val p = line.split(Regex("\\s+"))
+                        verts.add(Triple(p[1].toFloat(), p[2].toFloat(), p[3].toFloat()))
+                    }
+                    line.startsWith("f ") -> {
+                        val p = line.split(Regex("\\s+")).drop(1)
+                        faces.add(p.map { it.substringBefore('/').toInt() - 1 })
+                    }
+                }
+            }
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            for (f in faces) {
+                var poly = f.map { verts[it] }
+                poly = clipAxis(poly, 0.0f, true)
+                poly = clipAxis(poly, 1.0f, false)
+                for (pt in poly) {
+                    if (pt.first < minX) minX = pt.first
+                    if (pt.first > maxX) maxX = pt.first
+                    if (pt.second < minY) minY = pt.second
+                    if (pt.second > maxY) maxY = pt.second
+                }
+            }
+            val expectedW = maxX - minX
+            val expectedL = maxY - minY
+            val expectedOx = (minX + maxX) * 0.5f
+            val expectedOy = (minY + maxY) * 0.5f
+
+            val spec = specs[i - 1]
+            assertEquals("grave_0$i width mismatch", expectedW, spec.width, 0.005f)
+            assertEquals("grave_0$i length mismatch", expectedL, spec.length, 0.005f)
+            assertEquals("grave_0$i centerOffsetX mismatch", expectedOx, spec.centerOffsetX, 0.005f)
+            assertEquals("grave_0$i centerOffsetY mismatch", expectedOy, spec.centerOffsetY, 0.005f)
+
+            // Union of sub-boxes must cover the exact clipped footprint with zero extra padding
+            val sbMinX = spec.boxes.minOf { it.offsetX - it.halfW }
+            val sbMaxX = spec.boxes.maxOf { it.offsetX + it.halfW }
+            val sbMinY = spec.boxes.minOf { it.offsetY - it.halfL }
+            val sbMaxY = spec.boxes.maxOf { it.offsetY + it.halfL }
+            assertEquals("grave_0$i subBox minX", minX, sbMinX, 0.005f)
+            assertEquals("grave_0$i subBox maxX", maxX, sbMaxX, 0.005f)
+            assertEquals("grave_0$i subBox minY", minY, sbMinY, 0.005f)
+            assertEquals("grave_0$i subBox maxY", maxY, sbMaxY, 0.005f)
+        }
+
+        // Narrower headstone plinth check on grave_01 (sub-box 0: w=0.68 vs curb w=0.78)
+        val g1 = ObstacleSim(
+            1, ObstacleKind.GRAVE_STONE, 10f, 10f,
+            specs[0].width * 0.5f, specs[0].length * 0.5f, 1.0f,
+            variant = 0, subBoxes = specs[0].boxes
+        )
+        // Player (r=0.25) at x=10 + 0.34 + 0.25 + 0.01 = 10.60, z=10 - 0.65 (beside narrow plinth) must NOT collide
+        assertTrue("Player next to narrow plinth of grave_01 must not collide", !g1.overlapsCircle(10.60f, 9.35f, 0.25f))
+        // Player at x=10 + 0.39 + 0.25 - 0.02 = 10.62, z=10.20 (beside wider curb) MUST collide
+        assertTrue("Player touching curb of grave_01 must collide", g1.overlapsCircle(10.62f, 10.20f, 0.25f))
+
+        // Footstone narrowing check on grave_06 (footstone halfW=0.22, Y=[0.67, 0.81] vs curb halfW=0.365, Y=[-0.54, 0.70])
+        val g6 = ObstacleSim(
+            2, ObstacleKind.GRAVE_STONE, 20f, 20f,
+            specs[5].width * 0.5f, specs[5].length * 0.5f, 1.0f,
+            variant = 5, subBoxes = specs[5].boxes
+        )
+        // Player (r=0.25) at (20.52, 20.95): distance to curb corner (20.365, 20.70) is 0.294 > 0.25,
+        // and distance to footstone corner (20.22, 20.81) is 0.331 > 0.25 -> must NOT collide
+        // (a single bounding box of halfW=0.37, halfL=0.81 would collide here since dist to (20.37, 20.81) = 0.205 < 0.25!)
+        assertTrue("Player beside narrow footstone of grave_06 must not collide", !g6.overlapsCircle(20.52f, 20.95f, 0.25f))
+        assertTrue("Player touching front of footstone of grave_06 must collide", g6.overlapsCircle(20.0f, 21.02f, 0.25f))
+    }
+
+    @Test
+    fun level1FenceCornerAndRailCollisionsAreExact() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        val playerR = 0.25f
+        // L-corner iron fence with rails going East (+X) and South (+Z)
+        val cornerIron = ObstacleSim(
+            1, ObstacleKind.IRON_FENCE, 10f, 10f,
+            cfg.ironFenceRailHalfThickness, cfg.ironFenceRailHalfThickness, 1.55f,
+            fenceMask = ObstacleSim.FENCE_E or ObstacleSim.FENCE_S,
+            gridX = 5, gridY = 5, cellHalfLen = 1.0f,
+            hasCornerTorch = true
+        )
+        // Visual corner post half = 0.10m, rail half = 0.035m
+        assertEquals(0.10f, cornerIron.fencePostHalf(), 0.001f)
+        assertEquals(0.035f, cornerIron.fenceRailHalf(), 0.001f)
+        // Outside NW corner: player can stand right next to visual corner post
+        assertTrue("Player outside L-corner iron post must pass close", !cornerIron.overlapsCircle(9.63f, 9.63f, playerR))
+        // Inside SE pocket of L-corner: player can approach right up to visual inner edge of both rails
+        assertTrue("Player inside L-corner iron pocket must approach edge closely", !cornerIron.overlapsCircle(10.30f, 10.30f, playerR))
+        // Straight across rail line MUST block (cannot walk between bars)
+        assertTrue("Player cannot walk through iron rail", cornerIron.overlapsCircle(10.60f, 10.22f, playerR))
+        assertTrue("Player can stand just outside iron rail edge", !cornerIron.overlapsCircle(10.60f, 10.31f, playerR))
+
+        // Wood fence non-corner: post half = 0.075m, rail half = 0.040m
+        val wood = ObstacleSim(
+            2, ObstacleKind.WOOD_FENCE, 10f, 10f,
+            cfg.woodFenceRailHalfThickness, cfg.woodFenceRailHalfThickness, 1.15f,
+            fenceMask = ObstacleSim.FENCE_W or ObstacleSim.FENCE_E,
+            gridX = 5, gridY = 5, cellHalfLen = 1.0f,
+            hasCornerTorch = false
+        )
+        assertEquals(0.075f, wood.fencePostHalf(), 0.001f)
+        assertEquals(0.040f, wood.fenceRailHalf(), 0.001f)
+        assertTrue("Player touching wood rail must collide", wood.overlapsCircle(10.6f, 10.27f, playerR))
+        assertTrue("Player just past wood rail must not collide", !wood.overlapsCircle(10.6f, 10.31f, playerR))
+    }
+
+    @Test
+    fun level1GapRuleAndFineAStarMatchPlayerAndEnemies() {
+        val input = InputState(clockMs = { 1_000L })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val baseL1 = sim.floor.level1!!
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+
+        val enemyR = EnemyKind.HOUND.radius // 0.32m -> diameter = 0.64m
+        val playerR = sim.hero.radius       // 0.25m -> diameter = 0.50m
+
+        // Helper to build a minimal Level 1 yard with a vertical wall having a centered horizontal gap
+        fun buildGapFloor(genId: Long, gapWidthMeters: Float, extraObs: List<ObstacleSim> = emptyList()): com.example.game.DungeonFloor {
+            val w = 16; val h = 16; val cs = 2.0f
+            val wallX = 16.0f
+            val gapCenterZ = 16.0f
+            val halfT = 0.05f
+            val topMaxZ = gapCenterZ - gapWidthMeters * 0.5f
+            val botMinZ = gapCenterZ + gapWidthMeters * 0.5f
+            val obs = ArrayList<ObstacleSim>()
+            obs.add(ObstacleSim(1, ObstacleKind.IRON_FENCE, wallX, topMaxZ * 0.5f, halfT, topMaxZ * 0.5f, 2.0f))
+            obs.add(ObstacleSim(2, ObstacleKind.IRON_FENCE, wallX, (botMinZ + h * cs) * 0.5f, halfT, (h * cs - botMinZ) * 0.5f, 2.0f))
+            obs.addAll(extraObs)
+            return com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CEMETERY, w, h,
+                ByteArray(w * h) { com.example.game.TILE_FLOOR },
+                10f, 16f, 22f, 16f,
+                false, emptyList(), mutableListOf(), mutableListOf(), genId,
+                obstacles = obs,
+                level1 = baseL1.copy(gridWidth = w, gridHeight = h, cellSize = cs)
+            )
+        }
+
+        // Case A: Narrow gap 0.40m < player diameter (0.50m) & enemy diameter (0.64m) -> blocks BOTH
+        floorField.set(sim, buildGapFloor(9001L, 0.40f))
+        assertTrue("0.40m gap must block player", !sim.canStand(16.0f, 16.0f, playerR))
+        assertTrue("0.40m gap must block hound", !sim.canStand(16.0f, 16.0f, enemyR))
+        val (narrowPath, narrowStep) = sim.computeEnemyPathForTest(12.25f, 16.25f, 19.75f, 16.25f, enemyR)
+        assertEquals(0.50f, narrowStep, 0.001f)
+        val narrowEnd = narrowPath.lastOrNull()
+        assertTrue("Hound A* must NOT pass through 0.40m gap", narrowEnd == null || narrowEnd.first * narrowStep < 16.0f)
+
+        // Case B: Wide gap 1.20m > player diameter & enemy diameter -> allows BOTH & A* navigates straight through
+        floorField.set(sim, buildGapFloor(9002L, 1.20f))
+        assertTrue("1.20m gap must allow player", sim.canStand(16.0f, 16.0f, playerR))
+        assertTrue("1.20m gap must allow hound", sim.canStand(16.0f, 16.0f, enemyR))
+        val (widePath, wideStep) = sim.computeEnemyPathForTest(12.25f, 16.25f, 19.75f, 16.25f, enemyR)
+        assertEquals(0.50f, wideStep, 0.001f)
+        assertTrue("Hound A* must find path through 1.20m gap", widePath.isNotEmpty())
+        val last = widePath.last()
+        assertTrue("Hound A* path must reach goal side (last=$last)", last.first * wideStep >= 19.0f)
+    }
+
+    @Test
+    fun level1NoWholeCellWallsAndExactPropChestTorchColliders() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        for (seed in listOf(101L, 202L, 303L)) {
+            val floor = com.example.game.Level1CemeteryGenerator.generate(seed, DevTuningConfig.DEFAULT, cfg)
+            assertTrue("Level 1 must have zero TILE_WALL cells inside playable map (seed=$seed)", floor.tiles.none { it == com.example.game.TILE_WALL })
+            // Crypt gate and storehouse door match rendered thickness (0.22m and 0.18m)
+            val cryptGate = floor.obstacles.first { it.kind == ObstacleKind.CRYPT_GATE }
+            val storeDoor = floor.obstacles.first { it.kind == ObstacleKind.STOREHOUSE_DOOR }
+            assertEquals(0.11f, cryptGate.halfD, 0.001f)
+            assertEquals(0.09f, storeDoor.halfD, 0.001f)
+            // Every interior tree trunk matches rendered min radius 0.21m
+            floor.obstacles.filter { it.kind == ObstacleKind.TREE_TRUNK }.forEach { t ->
+                assertTrue("Tree trunk radius must match rendered min 0.21m: ${t.halfW}", t.halfW >= 0.21f - 0.001f)
+            }
+            // Entrance gate uses multi-box colliders (2 pillars + thin rail)
+            val entGate = floor.obstacles.first { it.kind == ObstacleKind.ENTRANCE_IRON_GATE }
+            assertEquals(3, entGate.subBoxes.size)
+        }
+
+        // Exact rotated crate (0.58x0.58), chest (0.92x0.62), and standing torch (r=0.09) collisions
+        val input = InputState(clockMs = { 1_000L })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val baseL1 = sim.floor.level1!!
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        val crate = com.example.game.PropSim(50, com.example.game.PropKind.CRATE, 10f, 10f, rotY = 0f)
+        val chest = com.example.game.ChestSim(51, 20f, 10f, yaw = 0f)
+        val torch = com.example.game.BrazierLight(30f, 10f, 0f, isFreeStanding = true, lit = true)
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CEMETERY, 24, 24,
+                ByteArray(24 * 24) { com.example.game.TILE_FLOOR },
+                5f, 5f, 15f, 15f,
+                false, listOf(torch), mutableListOf(crate), mutableListOf(), 9100L,
+                obstacles = emptyList(),
+                level1 = baseL1.copy(gridWidth = 24, gridHeight = 24, cellSize = 2.0f),
+                chests = mutableListOf(chest)
+            )
+        )
+        val r = 0.25f
+        // Crate 0.58x0.58 (half=0.29): corner at (10.29, 10.29) -> circle at (10.42, 10.42) is dist=0.184 < 0.25 (collides!)
+        assertTrue("Crate corner must collide as box", !sim.canStand(10.42f, 10.42f, r))
+        assertTrue("Just outside crate edge must be free", sim.canStand(10.56f, 10.0f, r))
+        // Chest 0.92x0.62 (halfW=0.46, halfD=0.31): wide side at +0.46, narrow front at +0.31
+        assertTrue("Chest narrow front must not block like 0.45m circle", sim.canStand(20.0f, 10.59f, r))
+        assertTrue("Chest wide side must block at 0.46+0.24", !sim.canStand(20.70f, 10.0f, r))
+        // Standing torch pole (r=0.09)
+        assertTrue("Standing torch pole must block at 0.30m", !sim.canStand(30.30f, 10.0f, r))
+        assertTrue("Standing torch pole must be free at 0.37m", sim.canStand(30.37f, 10.0f, r))
     }
 }

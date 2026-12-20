@@ -150,6 +150,14 @@ class DungeonSimulation(
         private var cachedPassableGenId: Long = Long.MIN_VALUE
         private var cachedAliveDestructibles: Int = -1
         private var cachedPassableMask: BooleanArray = BooleanArray(0)
+        // Fine 0.25-cell A* nav grid cache for Level 1 (keyed by enemy radius in mm)
+        private var cachedNavGenId: Long = Long.MIN_VALUE
+        private var cachedNavAliveDestructibles: Int = -1
+        private var cachedNavAliveProps: Int = -1
+        private var cachedNavW: Int = 0
+        private var cachedNavH: Int = 0
+        private var cachedNavStep: Float = 0.5f
+        private val cachedNavPassableByRadiusMm = HashMap<Int, BooleanArray>(4)
 
     private var anvilRestUsed = false
     private var anvilSharpenPurchases = 0
@@ -477,6 +485,10 @@ class DungeonSimulation(
         hero.level1ElapsedSec = 0f
         cachedPassableGenId = Long.MIN_VALUE
         cachedAliveDestructibles = -1
+        cachedNavGenId = Long.MIN_VALUE
+        cachedNavAliveDestructibles = -1
+        cachedNavAliveProps = -1
+        cachedNavPassableByRadiusMm.clear()
         attackBlockedOnHold = false
         hero.wasDashing = false
         hero.dashDustTimer = 0f
@@ -2932,7 +2944,9 @@ class DungeonSimulation(
             val ptz = kotlin.math.floor(p.z / cs).toInt()
             val brazierHit = floor.braziers.any { it.mountY <= 1.05f && hypot(p.x - it.x, p.z - it.z) <= 0.30f }
             val hitObstacle = floor.obstacles.firstOrNull { it.overlapsCircle(p.x, p.z, 0.12f) && it.effectiveHeight >= 0.55f }
-            val hitChest = floor.chests.any { hypot(p.x - it.x, p.z - it.z) <= 0.48f }
+            val hitChest = floor.chests.any {
+                overlapsRotatedBox(p.x, p.z, 0.12f, it.x, it.z, it.yaw, LEVEL1_CONFIG.chestHalfWidth, LEVEL1_CONFIG.chestHalfDepth)
+            }
             if (p.life <= 0f || !floor.isWalkable(ptx, ptz) || brazierHit || hitObstacle != null || hitChest) {
                 val len = hypot(p.vx, p.vz).coerceAtLeast(0.01f)
                 val nx = -p.vx / len
@@ -3314,51 +3328,102 @@ class DungeonSimulation(
         if (canStepTo(e.x, e.z, e.x, nz, r)) e.z = nz else e.vz *= -0.2f
     }
 
+    private fun distSqToRotatedBox(
+        px: Float, pz: Float,
+        bx: Float, bz: Float, yawRad: Float,
+        halfW: Float, halfD: Float
+    ): Float {
+        val dx = px - bx
+        val dz = pz - bz
+        val lx: Float
+        val lz: Float
+        if (yawRad != 0f) {
+            val c = cos(-yawRad)
+            val s = sin(-yawRad)
+            lx = dx * c + dz * s
+            lz = -dx * s + dz * c
+        } else {
+            lx = dx
+            lz = dz
+        }
+        val ox = lx - lx.coerceIn(-halfW, halfW)
+        val oz = lz - lz.coerceIn(-halfD, halfD)
+        return ox * ox + oz * oz
+    }
+
     private fun canStandWithoutProps(x: Float, z: Float, r: Float): Boolean {
         val cs = floor.cellSizeMeters
-        if (!floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
-            !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
-            !floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt()) ||
-            !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt())
-        ) return false
+        if (floor.level1 != null) {
+            // Level 1: NEVER block whole cells via TILE_WALL — check only world bounds and real object colliders.
+            val worldW = floor.width * cs
+            val worldH = floor.height * cs
+            if (x - r < 0f || x + r > worldW || z - r < 0f || z + r > worldH) return false
+        } else {
+            if (!floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
+                !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
+                !floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt()) ||
+                !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt())
+            ) return false
+        }
         val obs = floor.obstacles
         for (i in obs.indices) {
-            if (obs[i].overlapsAabb(x, z, r)) return false
+            if (obs[i].overlapsCircle(x, z, r)) return false
+        }
+        if (floor.level1 != null) {
+            val torchR = LEVEL1_CONFIG.standingTorchRadius
+            val minTorchSq = (torchR + r) * (torchR + r)
+            val braziers = floor.braziers
+            for (i in braziers.indices) {
+                val b = braziers[i]
+                if (!b.isFreeStanding) continue
+                val dx = x - b.x
+                val dz = z - b.z
+                if (dx * dx + dz * dz < minTorchSq) return false
+            }
         }
         return true
     }
 
     private fun canStepTo(currX: Float, currZ: Float, nextX: Float, nextZ: Float, r: Float): Boolean {
         if (!canStandWithoutProps(nextX, nextZ, r)) return false
+        val isL1 = floor.level1 != null
+        val crateHalf = LEVEL1_CONFIG.crateHalfSize
         val minDist = PROP_COLLISION_RADIUS + r
         val minDistSq = minDist * minDist
+        val rSq = r * r
+        val degToRad = PI.toFloat() / 180f
         val props = floor.props
         for (i in props.indices) {
             val p = props[i]
             if (!p.alive) continue
-            val ndx = nextX - p.x
-            val ndz = nextZ - p.z
-            val nextSq = ndx * ndx + ndz * ndz
-            if (nextSq < minDistSq) {
-                val cdx = currX - p.x
-                val cdz = currZ - p.z
-                val currSq = cdx * cdx + cdz * cdz
-                if (nextSq <= currSq) return false
+            if (isL1 || p.kind == PropKind.CRATE) {
+                val yaw = p.rotY * degToRad
+                val nextSq = distSqToRotatedBox(nextX, nextZ, p.x, p.z, yaw, crateHalf, crateHalf)
+                if (nextSq < rSq) {
+                    val currSq = distSqToRotatedBox(currX, currZ, p.x, p.z, yaw, crateHalf, crateHalf)
+                    if (nextSq <= currSq) return false
+                }
+            } else {
+                val ndx = nextX - p.x
+                val ndz = nextZ - p.z
+                val nextSq = ndx * ndx + ndz * ndz
+                if (nextSq < minDistSq) {
+                    val cdx = currX - p.x
+                    val cdz = currZ - p.z
+                    val currSq = cdx * cdx + cdz * cdz
+                    if (nextSq <= currSq) return false
+                }
             }
         }
         val chests = floor.chests
         if (chests.isNotEmpty()) {
-            val chestMin = 0.45f + r
-            val chestMinSq = chestMin * chestMin
+            val cw = LEVEL1_CONFIG.chestHalfWidth
+            val cd = LEVEL1_CONFIG.chestHalfDepth
             for (i in chests.indices) {
                 val c = chests[i]
-                val ndx = nextX - c.x
-                val ndz = nextZ - c.z
-                val nextSq = ndx * ndx + ndz * ndz
-                if (nextSq < chestMinSq) {
-                    val cdx = currX - c.x
-                    val cdz = currZ - c.z
-                    val currSq = cdx * cdx + cdz * cdz
+                val nextSq = distSqToRotatedBox(nextX, nextZ, c.x, c.z, c.yaw, cw, cd)
+                if (nextSq < rSq) {
+                    val currSq = distSqToRotatedBox(currX, currZ, c.x, c.z, c.yaw, cw, cd)
                     if (nextSq <= currSq) return false
                 }
             }
@@ -3368,28 +3433,196 @@ class DungeonSimulation(
 
     fun canStand(x: Float, z: Float, r: Float): Boolean {
         if (!canStandWithoutProps(x, z, r)) return false
+        val isL1 = floor.level1 != null
+        val crateHalf = LEVEL1_CONFIG.crateHalfSize
         val minDist = PROP_COLLISION_RADIUS + r
         val minDistSq = minDist * minDist
+        val degToRad = PI.toFloat() / 180f
         val props = floor.props
         for (i in props.indices) {
             val p = props[i]
             if (!p.alive) continue
-            val dx = x - p.x
-            val dz = z - p.z
-            if (dx * dx + dz * dz < minDistSq) return false
+            if (isL1 || p.kind == PropKind.CRATE) {
+                if (overlapsRotatedBox(x, z, r, p.x, p.z, p.rotY * degToRad, crateHalf, crateHalf)) return false
+            } else {
+                val dx = x - p.x
+                val dz = z - p.z
+                if (dx * dx + dz * dz < minDistSq) return false
+            }
         }
         val chests = floor.chests
         if (chests.isNotEmpty()) {
-            val chestMin = 0.45f + r
-            val chestMinSq = chestMin * chestMin
+            val cw = LEVEL1_CONFIG.chestHalfWidth
+            val cd = LEVEL1_CONFIG.chestHalfDepth
             for (i in chests.indices) {
                 val c = chests[i]
-                val dx = x - c.x
-                val dz = z - c.z
-                if (dx * dx + dz * dz < chestMinSq) return false
+                if (overlapsRotatedBox(x, z, r, c.x, c.z, c.yaw, cw, cd)) return false
             }
         }
         return true
+    }
+
+    /**
+     * Builds/caches a 0.25-cell (0.50m) passability grid for Level 1 by spatially rasterizing ONLY
+     * each real object's tight bounding box with the enemy's exact collision radius (no whole-cell TILE_WALL blocks).
+     */
+    private fun ensureLevel1NavGrid(enemyRadius: Float): BooleanArray {
+        val subs = LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1)
+        val cs = floor.cellSizeMeters
+        val step = cs / subs
+        val navW = floor.width * subs
+        val navH = floor.height * subs
+        val obs = floor.obstacles
+        var aliveDestructibles = 0
+        for (i in obs.indices) {
+            if (obs[i].isDestructible && obs[i].alive) aliveDestructibles++
+        }
+        val props = floor.props
+        var aliveProps = 0
+        for (i in props.indices) {
+            if (props[i].alive) aliveProps++
+        }
+        val rMm = (enemyRadius * 1000f).toInt()
+        if (cachedNavGenId != floor.generationId ||
+            cachedNavAliveDestructibles != aliveDestructibles ||
+            cachedNavAliveProps != aliveProps ||
+            cachedNavW != navW || cachedNavH != navH
+        ) {
+            cachedNavPassableByRadiusMm.clear()
+            cachedNavGenId = floor.generationId
+            cachedNavAliveDestructibles = aliveDestructibles
+            cachedNavAliveProps = aliveProps
+            cachedNavW = navW
+            cachedNavH = navH
+            cachedNavStep = step
+        }
+        cachedNavPassableByRadiusMm[rMm]?.let { return it }
+
+        val total = navW * navH
+        val passable = BooleanArray(total) { true }
+        val invStep = 1f / step
+
+        // Mark world-border margin where circle center cannot stay inside [0, worldW] x [0, worldH]
+        val worldW = floor.width * cs
+        val worldH = floor.height * cs
+        for (nz in 0 until navH) {
+            val wz = (nz + 0.5f) * step
+            val rowOff = nz * navW
+            if (wz - enemyRadius < 0f || wz + enemyRadius > worldH) {
+                for (nx in 0 until navW) passable[rowOff + nx] = false
+                continue
+            }
+            for (nx in 0 until navW) {
+                val wx = (nx + 0.5f) * step
+                if (wx - enemyRadius < 0f || wx + enemyRadius > worldW) passable[rowOff + nx] = false
+                else break
+            }
+            for (nx in navW - 1 downTo 0) {
+                val wx = (nx + 0.5f) * step
+                if (wx - enemyRadius < 0f || wx + enemyRadius > worldW) passable[rowOff + nx] = false
+                else break
+            }
+        }
+
+        // Rasterize real ObstacleSim colliders (graves, thin fences, trees, pillars, walls, doors, gates)
+        for (i in obs.indices) {
+            val o = obs[i]
+            if (!o.alive) continue
+            val (hx, hz) = o.boundingHalfExtents()
+            val x0 = kotlin.math.floor((o.x - hx - enemyRadius) * invStep).toInt().coerceIn(0, navW - 1)
+            val x1 = kotlin.math.floor((o.x + hx + enemyRadius) * invStep).toInt().coerceIn(0, navW - 1)
+            val z0 = kotlin.math.floor((o.z - hz - enemyRadius) * invStep).toInt().coerceIn(0, navH - 1)
+            val z1 = kotlin.math.floor((o.z + hz + enemyRadius) * invStep).toInt().coerceIn(0, navH - 1)
+            for (nz in z0..z1) {
+                val wz = (nz + 0.5f) * step
+                val rowOff = nz * navW
+                for (nx in x0..x1) {
+                    if (!passable[rowOff + nx]) continue
+                    val wx = (nx + 0.5f) * step
+                    if (o.overlapsCircle(wx, wz, enemyRadius)) passable[rowOff + nx] = false
+                }
+            }
+        }
+
+        // Rasterize free-standing standing torches
+        val torchR = LEVEL1_CONFIG.standingTorchRadius
+        val torchMinSq = (torchR + enemyRadius) * (torchR + enemyRadius)
+        val braziers = floor.braziers
+        for (i in braziers.indices) {
+            val b = braziers[i]
+            if (!b.isFreeStanding) continue
+            val pad = torchR + enemyRadius
+            val x0 = kotlin.math.floor((b.x - pad) * invStep).toInt().coerceIn(0, navW - 1)
+            val x1 = kotlin.math.floor((b.x + pad) * invStep).toInt().coerceIn(0, navW - 1)
+            val z0 = kotlin.math.floor((b.z - pad) * invStep).toInt().coerceIn(0, navH - 1)
+            val z1 = kotlin.math.floor((b.z + pad) * invStep).toInt().coerceIn(0, navH - 1)
+            for (nz in z0..z1) {
+                val wz = (nz + 0.5f) * step
+                val dz = wz - b.z
+                val rowOff = nz * navW
+                for (nx in x0..x1) {
+                    if (!passable[rowOff + nx]) continue
+                    val wx = (nx + 0.5f) * step
+                    val dx = wx - b.x
+                    if (dx * dx + dz * dz < torchMinSq) passable[rowOff + nx] = false
+                }
+            }
+        }
+
+        // Rasterize crates (exact rotated 0.58 x 0.58 box)
+        val crateHalf = LEVEL1_CONFIG.crateHalfSize
+        val crateBound = crateHalf * 1.42f + enemyRadius
+        val degToRad = PI.toFloat() / 180f
+        for (i in props.indices) {
+            val p = props[i]
+            if (!p.alive) continue
+            val yaw = p.rotY * degToRad
+            val x0 = kotlin.math.floor((p.x - crateBound) * invStep).toInt().coerceIn(0, navW - 1)
+            val x1 = kotlin.math.floor((p.x + crateBound) * invStep).toInt().coerceIn(0, navW - 1)
+            val z0 = kotlin.math.floor((p.z - crateBound) * invStep).toInt().coerceIn(0, navH - 1)
+            val z1 = kotlin.math.floor((p.z + crateBound) * invStep).toInt().coerceIn(0, navH - 1)
+            for (nz in z0..z1) {
+                val wz = (nz + 0.5f) * step
+                val rowOff = nz * navW
+                for (nx in x0..x1) {
+                    if (!passable[rowOff + nx]) continue
+                    val wx = (nx + 0.5f) * step
+                    if (overlapsRotatedBox(wx, wz, enemyRadius, p.x, p.z, yaw, crateHalf, crateHalf)) {
+                        passable[rowOff + nx] = false
+                    }
+                }
+            }
+        }
+
+        // Rasterize chests (exact rotated 0.92 x 0.62 box)
+        val cw = LEVEL1_CONFIG.chestHalfWidth
+        val cd = LEVEL1_CONFIG.chestHalfDepth
+        val chests = floor.chests
+        for (i in chests.indices) {
+            val c = chests[i]
+            val cc = abs(cos(c.yaw))
+            val ss = abs(sin(c.yaw))
+            val bx = cw * cc + cd * ss + enemyRadius
+            val bz = cw * ss + cd * cc + enemyRadius
+            val x0 = kotlin.math.floor((c.x - bx) * invStep).toInt().coerceIn(0, navW - 1)
+            val x1 = kotlin.math.floor((c.x + bx) * invStep).toInt().coerceIn(0, navW - 1)
+            val z0 = kotlin.math.floor((c.z - bz) * invStep).toInt().coerceIn(0, navH - 1)
+            val z1 = kotlin.math.floor((c.z + bz) * invStep).toInt().coerceIn(0, navH - 1)
+            for (nz in z0..z1) {
+                val wz = (nz + 0.5f) * step
+                val rowOff = nz * navW
+                for (nx in x0..x1) {
+                    if (!passable[rowOff + nx]) continue
+                    val wx = (nx + 0.5f) * step
+                    if (overlapsRotatedBox(wx, wz, enemyRadius, c.x, c.z, c.yaw, cw, cd)) {
+                        passable[rowOff + nx] = false
+                    }
+                }
+            }
+        }
+
+        cachedNavPassableByRadiusMm[rMm] = passable
+        return passable
     }
 
     private fun ensurePassableMask(): BooleanArray {
@@ -3434,50 +3667,71 @@ class DungeonSimulation(
         return mask
     }
 
-    private fun computeEnemyPath(startX: Float, startZ: Float, goalX: Float, goalZ: Float): List<Pair<Int, Int>> {
-        val w = floor.width
-        val h = floor.height
-        val cs = floor.cellSizeMeters
-        val sx = kotlin.math.floor(startX / cs).toInt().coerceIn(0, w - 1)
-        val sz = kotlin.math.floor(startZ / cs).toInt().coerceIn(0, h - 1)
-        val gx = kotlin.math.floor(goalX / cs).toInt().coerceIn(0, w - 1)
-        val gz = kotlin.math.floor(goalZ / cs).toInt().coerceIn(0, h - 1)
+    internal fun computeEnemyPathForTest(
+        startX: Float, startZ: Float,
+        goalX: Float, goalZ: Float,
+        enemyRadius: Float
+    ): Pair<List<Pair<Int, Int>>, Float> {
+        val useFine = floor.level1 != null
+        val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
+        val path = computeEnemyPath(startX, startZ, goalX, goalZ, enemyRadius)
+        return path to step
+    }
+
+    private fun computeEnemyPath(
+        startX: Float, startZ: Float,
+        goalX: Float, goalZ: Float,
+        enemyRadius: Float = 0.36f
+    ): List<Pair<Int, Int>> {
+        val useFine = floor.level1 != null
+        val subs = if (useFine) LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else 1
+        val w = floor.width * subs
+        val h = floor.height * subs
+        val step = floor.cellSizeMeters / subs
+        val sx = kotlin.math.floor(startX / step).toInt().coerceIn(0, w - 1)
+        val sz = kotlin.math.floor(startZ / step).toInt().coerceIn(0, h - 1)
+        val gx = kotlin.math.floor(goalX / step).toInt().coerceIn(0, w - 1)
+        val gz = kotlin.math.floor(goalZ / step).toInt().coerceIn(0, h - 1)
         if (sx == gx && sz == gz) return emptyList()
 
-        val passable = ensurePassableMask()
+        val passable = if (useFine) ensureLevel1NavGrid(enemyRadius) else ensurePassableMask()
         val total = w * h
-        val parent = IntArray(total) { -1 }
-        val gScore = IntArray(total) { Int.MAX_VALUE }
-        val fScore = IntArray(total) { Int.MAX_VALUE }
-        val closed = BooleanArray(total)
-
-        // Binary min-heap keyed by fScore
-        val heap = IntArray(total)
+        // Use compact sparse HashMaps/arrays so even 512x512 Level 1 maps allocate tiny memory per A* call!
+        val parent = HashMap<Int, Int>(256)
+        val gScore = HashMap<Int, Int>(256)
+        val closed = HashSet<Int>(256)
+        val heapNodes = IntArray(if (useFine) 4096 else total)
+        val heapF = IntArray(heapNodes.size)
         var heapSize = 0
-        fun heapPush(node: Int) {
+        fun heapPush(node: Int, f: Int) {
+            if (heapSize >= heapNodes.size) return
             var pos = heapSize++
-            heap[pos] = node
+            heapNodes[pos] = node
+            heapF[pos] = f
             while (pos > 0) {
                 val p = (pos - 1) ushr 1
-                if (fScore[heap[pos]] < fScore[heap[p]]) {
-                    val tmp = heap[pos]; heap[pos] = heap[p]; heap[p] = tmp
+                if (heapF[pos] < heapF[p]) {
+                    val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[p]; heapNodes[p] = tn
+                    val tf = heapF[pos]; heapF[pos] = heapF[p]; heapF[p] = tf
                     pos = p
                 } else break
             }
         }
         fun heapPop(): Int {
-            val top = heap[0]
+            val top = heapNodes[0]
             heapSize--
             if (heapSize > 0) {
-                heap[0] = heap[heapSize]
+                heapNodes[0] = heapNodes[heapSize]
+                heapF[0] = heapF[heapSize]
                 var pos = 0
                 while (true) {
                     val l = (pos shl 1) + 1
                     if (l >= heapSize) break
                     val r = l + 1
-                    val best = if (r < heapSize && fScore[heap[r]] < fScore[heap[l]]) r else l
-                    if (fScore[heap[best]] < fScore[heap[pos]]) {
-                        val tmp = heap[pos]; heap[pos] = heap[best]; heap[best] = tmp
+                    val best = if (r < heapSize && heapF[r] < heapF[l]) r else l
+                    if (heapF[best] < heapF[pos]) {
+                        val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[best]; heapNodes[best] = tn
+                        val tf = heapF[pos]; heapF[pos] = heapF[best]; heapF[best] = tf
                         pos = best
                     } else break
                 }
@@ -3485,23 +3739,39 @@ class DungeonSimulation(
             return top
         }
 
+        fun heuristic(ax: Int, az: Int): Int {
+            return if (useFine) {
+                // Octile distance scaled by 10 (straight=10, diagonal=14)
+                val dx = abs(gx - ax)
+                val dz = abs(gz - az)
+                val mn = minOf(dx, dz)
+                val mx = maxOf(dx, dz)
+                mn * 14 + (mx - mn) * 10
+            } else {
+                abs(gx - ax) + abs(gz - az)
+            }
+        }
+
         val startIdx = sz * w + sx
         val goalIdx = gz * w + gx
         gScore[startIdx] = 0
-        fScore[startIdx] = abs(gx - sx) + abs(gz - sz)
-        heapPush(startIdx)
+        val initH = heuristic(sx, sz)
+        heapPush(startIdx, initH)
 
-        val dx4 = intArrayOf(1, -1, 0, 0)
-        val dz4 = intArrayOf(0, 0, 1, -1)
+        val dirCount = if (useFine) 8 else 4
+        val dxDirs = intArrayOf(1, -1, 0, 0, 1, 1, -1, -1)
+        val dzDirs = intArrayOf(0, 0, 1, -1, 1, -1, 1, -1)
+        val stepCosts = intArrayOf(10, 10, 10, 10, 14, 14, 14, 14)
+        val maxExpand = if (useFine) 2400 else 900
+
         var found = false
         var bestIdx = startIdx
-        var bestH = abs(gx - sx) + abs(gz - sz)
+        var bestH = initH
         var expanded = 0
 
-        while (heapSize > 0 && expanded < 900) {
+        while (heapSize > 0 && expanded < maxExpand) {
             val cur = heapPop()
-            if (closed[cur]) continue
-            closed[cur] = true
+            if (!closed.add(cur)) continue
             expanded++
             if (cur == goalIdx) {
                 found = true
@@ -3510,21 +3780,27 @@ class DungeonSimulation(
             }
             val cx = cur % w
             val cz = cur / w
-            val curG = gScore[cur]
-            for (d in 0 until 4) {
-                val nx = cx + dx4[d]
-                val nz = cz + dz4[d]
+            val curG = gScore[cur] ?: continue
+            for (d in 0 until dirCount) {
+                val nx = cx + dxDirs[d]
+                val nz = cz + dzDirs[d]
                 if (nx !in 0 until w || nz !in 0 until h) continue
                 val nIdx = nz * w + nx
-                if (closed[nIdx]) continue
+                if (nIdx in closed) continue
                 if (!passable[nIdx] && nIdx != goalIdx && nIdx != startIdx) continue
-                val tentG = curG + 1
-                if (tentG < gScore[nIdx]) {
+                // Prevent diagonal corner cutting through solid posts/rails/graves
+                if (d >= 4) {
+                    val adj1 = cz * w + nx
+                    val adj2 = nz * w + cx
+                    if (!passable[adj1] || !passable[adj2]) continue
+                }
+                val tentG = curG + if (useFine) stepCosts[d] else 1
+                val prevG = gScore[nIdx] ?: Int.MAX_VALUE
+                if (tentG < prevG) {
                     gScore[nIdx] = tentG
-                    val hDist = abs(gx - nx) + abs(gz - nz)
-                    fScore[nIdx] = tentG + hDist
+                    val hDist = heuristic(nx, nz)
                     parent[nIdx] = cur
-                    heapPush(nIdx)
+                    heapPush(nIdx, tentG + hDist)
                     if (hDist < bestH) {
                         bestH = hDist
                         bestIdx = nIdx
@@ -3537,9 +3813,9 @@ class DungeonSimulation(
         if (endIdx == startIdx) return emptyList()
         val rev = ArrayList<Pair<Int, Int>>()
         var node = endIdx
-        while (node != -1 && node != startIdx) {
+        while (node != startIdx) {
             rev.add((node % w) to (node / w))
-            node = parent[node]
+            node = parent[node] ?: break
         }
         rev.reverse()
         return rev
@@ -3547,10 +3823,11 @@ class DungeonSimulation(
 
     private fun hasLineClear(x0: Float, z0: Float, x1: Float, z1: Float, r: Float): Boolean {
         val d = hypot(x1 - x0, z1 - z0)
-        val steps = (d / 0.35f).toInt().coerceIn(1, 24)
+        val sampleStep = if (floor.level1 != null) 0.20f else 0.35f
+        val steps = (d / sampleStep).toInt().coerceIn(1, 64)
         for (s in 1 until steps) {
             val t = s.toFloat() / steps
-            if (!canStand(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, r * 0.85f)) return false
+            if (!canStand(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, r)) return false
         }
         return true
     }
@@ -3565,26 +3842,29 @@ class DungeonSimulation(
         dt: Float
     ): Pair<Float, Float> {
         val r = e.kind.radius
-        val cs = floor.cellSizeMeters
+        val useFine = floor.level1 != null
+        val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
         var desiredX = directX
         var desiredZ = directZ
 
         if (dist > 1.15f && !hasLineClear(e.x, e.z, goalX, goalZ, r)) {
-            val gtx = kotlin.math.floor(goalX / cs).toInt()
-            val gtz = kotlin.math.floor(goalZ / cs).toInt()
+            val gtx = kotlin.math.floor(goalX / step).toInt()
+            val gtz = kotlin.math.floor(goalZ / step).toInt()
             e.pathTimer -= dt
-            if (e.pathTimer <= 0f || e.pathGoalTx != gtx || e.pathGoalTz != gtz || e.pathIndex >= e.pathTiles.size) {
-                e.pathTiles = computeEnemyPath(e.x, e.z, goalX, goalZ)
+            if (e.pathTimer <= 0f || e.pathGoalTx != gtx || e.pathGoalTz != gtz || e.pathStepMeters != step || e.pathIndex >= e.pathTiles.size) {
+                e.pathTiles = computeEnemyPath(e.x, e.z, goalX, goalZ, r)
+                e.pathStepMeters = step
                 e.pathIndex = 0
                 e.pathGoalTx = gtx
                 e.pathGoalTz = gtz
                 e.pathTimer = 0.35f
             }
+            val pStep = if (e.pathStepMeters > 0f) e.pathStepMeters else step
             while (e.pathIndex < e.pathTiles.size) {
                 val (tx, tz) = e.pathTiles[e.pathIndex]
-                val wx = (tx + 0.5f) * cs
-                val wz = (tz + 0.5f) * cs
-                if (hypot(wx - e.x, wz - e.z) < 0.45f * cs) {
+                val wx = (tx + 0.5f) * pStep
+                val wz = (tz + 0.5f) * pStep
+                if (hypot(wx - e.x, wz - e.z) < (if (useFine) 0.55f else 0.45f) * pStep) {
                     e.pathIndex++
                 } else {
                     val pdx = wx - e.x
@@ -3601,7 +3881,7 @@ class DungeonSimulation(
             e.pathTimer = 0f
         }
 
-        // Local whisker avoidance so enemies smoothly skirt corners, barrels, and crates
+        // Local whisker avoidance so enemies smoothly skirt corners, graves, fences, and crates
         val probe = (r + 0.42f).coerceAtLeast(0.65f)
         if (!canStand(e.x + desiredX * probe, e.z + desiredZ * probe, r * 0.90f)) {
             val baseAng = atan2(desiredX, desiredZ)
