@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -52,7 +55,9 @@ fun SettingsScreen(
     settings: AppSettingsEntity,
     onUpdateSettings: (AppSettingsEntity) -> Unit,
     onResetProgress: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    debugLevel1Enabled: Boolean = false,
+    onToggleDebugLevel1: (Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     var confirmReset by remember { mutableStateOf(false) }
@@ -78,6 +83,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -170,6 +176,46 @@ fun SettingsScreen(
                             borderColor = BloodCrimson,
                             modifier = Modifier.fillMaxWidth(),
                             tag = "settings_reset_button"
+                        )
+                    }
+
+                    GothicPanel(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.settings_debug_section),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AntiqueBrass
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_debug_level1_toggle),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = ParchmentInk,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Switch(
+                                checked = debugLevel1Enabled,
+                                onCheckedChange = onToggleDebugLevel1,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BrassBright,
+                                    checkedTrackColor = BloodCrimson,
+                                    uncheckedThumbColor = AshLinen,
+                                    uncheckedTrackColor = CharcoalIron
+                                ),
+                                modifier = Modifier.testTag("debug_level1_toggle")
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_debug_level1_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AshLinen
                         )
                     }
                 }

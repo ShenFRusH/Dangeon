@@ -22,8 +22,15 @@ class DevTuningRepository(context: Context) {
         prefs.edit().putString(KEY_CONFIG, json).apply()
     }
 
+    fun loadDebugLevel1Enabled(): Boolean = prefs.getBoolean(KEY_DEBUG_LEVEL1, false)
+
+    fun saveDebugLevel1Enabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DEBUG_LEVEL1, enabled).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "iron_vow_dev_tuning"
         private const val KEY_CONFIG = "config_json_v6"
+        private const val KEY_DEBUG_LEVEL1 = "debug_level1_enabled"
     }
 }

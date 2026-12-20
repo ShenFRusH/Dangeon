@@ -19,6 +19,8 @@ import com.example.data.PlayerProfileEntity
 import com.example.data.RunRecordEntity
 import com.example.game.DungeonSimulation
 import com.example.game.InputState
+import com.example.game.LEVEL1_CONFIG
+import com.example.game.Level1CemeteryGenerator
 import com.example.model.ActiveRunData
 import com.example.model.AnvilState
 import com.example.model.AudioEvent
@@ -88,6 +90,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     private val _devMenuOpen = MutableStateFlow(false)
     val devMenuOpen: StateFlow<Boolean> = _devMenuOpen.asStateFlow()
+
+    private val _debugLevel1Enabled = MutableStateFlow(tuningRepository.loadDebugLevel1Enabled())
+    val debugLevel1Enabled: StateFlow<Boolean> = _debugLevel1Enabled.asStateFlow()
+
+    private val _stressTestStatus = MutableStateFlow<String?>(null)
+    val stressTestStatus: StateFlow<String?> = _stressTestStatus.asStateFlow()
+
+    private var stressTestJob: Job? = null
 
     private val _updateDialogOpen = MutableStateFlow(false)
     val updateDialogOpen: StateFlow<Boolean> = _updateDialogOpen.asStateFlow()
@@ -337,6 +347,94 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     fun resetAllDevTuning() {
         updateDevTuning(DevTuningConfig.DEFAULT)
+    }
+
+    fun setDebugLevel1Enabled(enabled: Boolean) {
+        _debugLevel1Enabled.value = enabled
+        tuningRepository.saveDebugLevel1Enabled(enabled)
+    }
+
+    fun triggerTorch() {
+        inputState.triggerTorch()
+    }
+
+    fun regenerateLevel1(newSeed: Long? = null) {
+        _overlay.value = GameOverlay.None
+        _stressTestStatus.value = null
+        simulation.regenerateLevel1(newSeed)
+        _hud.value = simulation.buildHudSnapshot(includeLevel1Debug = _debugLevel1Enabled.value) { _, _, _ -> null }
+    }
+
+    fun run200SeedStressTest() {
+        if (stressTestJob?.isActive == true) return
+        _stressTestStatus.value = getApplication<Application>().getString(com.example.R.string.level1_debug_stress_running)
+        stressTestJob = viewModelScope.launch(Dispatchers.Default) {
+            val startMs = System.currentTimeMillis()
+            var failures = 0
+            var firstFailure = ""
+            var maxSlope = 0f
+            val tuning = _devTuning.value
+            val cfg = LEVEL1_CONFIG
+            for (i in 0 until 200) {
+                val seed = 1000L + i * 7919L
+                try {
+                    val floor = Level1CemeteryGenerator.generate(seed, tuning, cfg)
+                    val l1 = floor.level1 ?: error("missing Level1Data")
+                    val slope = l1.maxPlayableSlopeDegrees()
+                    if (slope > maxSlope) maxSlope = slope
+                    val cs = l1.cellSize
+                    val sx = (l1.spawnX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                    val sy = (l1.spawnY / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                    val visited = BooleanArray(l1.gridWidth * l1.gridHeight)
+                    val q = ArrayDeque<Int>()
+                    val startIdx = sy * l1.gridWidth + sx
+                    visited[startIdx] = true
+                    q.add(startIdx)
+                    while (q.isNotEmpty()) {
+                        val idx = q.removeFirst()
+                        val cx = idx % l1.gridWidth
+                        val cy = idx / l1.gridWidth
+                        for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                            val nx = cx + dx
+                            val ny = cy + dy
+                            if (nx in 0 until l1.gridWidth && ny in 0 until l1.gridHeight) {
+                                val nIdx = ny * l1.gridWidth + nx
+                                if (!visited[nIdx] && l1.walkableMask[nIdx]) {
+                                    visited[nIdx] = true
+                                    q.add(nIdx)
+                                }
+                            }
+                        }
+                    }
+                    val cryptDoorX = (l1.crypt.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                    val cryptDoorY = ((l1.crypt.doorY + l1.crypt.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                    val storeDoorX = (l1.storehouse.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                    val storeDoorY = ((l1.storehouse.doorY + l1.storehouse.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                    val reason = when {
+                        slope > cfg.maxSlopeDeg + 0.5f -> "slope=%.1f".format(slope)
+                        !visited[cryptDoorY * l1.gridWidth + cryptDoorX] -> "crypt unreachable"
+                        !visited[storeDoorY * l1.gridWidth + storeDoorX] -> "storehouse unreachable"
+                        floor.chests.count { it.guaranteedNextLevel } != cfg.storehouseChestCount -> "storehouse chests"
+                        floor.enemies.count { it.kind == com.example.model.EnemyKind.ARMORED_GUARD } != 1 -> "guard count"
+                        else -> null
+                    }
+                    if (reason != null) {
+                        failures++
+                        if (firstFailure.isEmpty()) firstFailure = "#$seed:$reason"
+                    }
+                } catch (t: Throwable) {
+                    failures++
+                    if (firstFailure.isEmpty()) firstFailure = "#$seed:${t.javaClass.simpleName}"
+                }
+            }
+            val elapsedMs = System.currentTimeMillis() - startMs
+            val app = getApplication<Application>()
+            _stressTestStatus.value = if (failures == 0) {
+                app.getString(com.example.R.string.level1_debug_stress_pass, maxSlope, elapsedMs)
+            } else {
+                app.getString(com.example.R.string.level1_debug_stress_fail, failures, firstFailure)
+            }
+        }
     }
 
     fun navigateTo(target: ScreenRoute) {

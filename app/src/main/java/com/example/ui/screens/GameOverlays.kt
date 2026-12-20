@@ -36,6 +36,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -328,7 +330,9 @@ fun PauseOverlay(
     onResume: () -> Unit,
     onOpenDevMenu: () -> Unit,
     onSaveAndExit: () -> Unit,
-    onAbandon: () -> Unit
+    onAbandon: () -> Unit,
+    debugLevel1Enabled: Boolean = false,
+    onToggleDebugLevel1: (Boolean) -> Unit = {}
 ) {
     BackHandler(onBack = onResume)
     OverlayScrim {
@@ -364,7 +368,34 @@ fun PauseOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 tag = "pause_dev_menu_button"
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_debug_level1_toggle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ParchmentInk,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Switch(
+                    checked = debugLevel1Enabled,
+                    onCheckedChange = onToggleDebugLevel1,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = BrassBright,
+                        checkedTrackColor = BloodCrimson,
+                        uncheckedThumbColor = AshLinen,
+                        uncheckedTrackColor = CharcoalIron
+                    ),
+                    modifier = Modifier.testTag("pause_debug_level1_toggle")
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             IronSecondaryButton(
                 text = stringResource(R.string.pause_save_camp),
                 onClick = onSaveAndExit,

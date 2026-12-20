@@ -47,6 +47,7 @@ class LitProgram {
     val uMacroNoise: Int
     val uShadowStrength: Int
     val uShadowTexelSize: Int
+    val uAlphaCutoff: Int
 
     private val defaultFlatNormalId: Int
     private val defaultOrmId: Int
@@ -62,6 +63,12 @@ class LitProgram {
 
     /** When non-null, `draw(...)` writes clip-space depth into the active shadow pass instead of lit shading. */
     var activeShadowProgram: ShadowProgram? = null
+    var drawCalls: Int = 0
+        private set
+
+    fun resetDrawCalls() {
+        drawCalls = 0
+    }
 
     init {
         val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
@@ -97,6 +104,7 @@ class LitProgram {
         uMacroNoise = GLES20.glGetUniformLocation(programId, "uMacroNoise")
         uShadowStrength = GLES20.glGetUniformLocation(programId, "uShadowStrength")
         uShadowTexelSize = GLES20.glGetUniformLocation(programId, "uShadowTexelSize")
+        uAlphaCutoff = GLES20.glGetUniformLocation(programId, "uAlphaCutoff")
 
         defaultFlatNormalId = GlTextureHelper.upload2D(
             GlTextureHelper.createSolidBitmap(1, Color.rgb(128, 128, 255)),
@@ -152,7 +160,8 @@ class LitProgram {
         g: Float,
         b: Float,
         spec: Float,
-        flash: Float
+        flash: Float,
+        alphaCutoff: Float = 0f
     ) {
         val sp = activeShadowProgram
         if (sp != null) {
@@ -190,7 +199,9 @@ class LitProgram {
         GLES20.glUniform3f(uTint, r, g, b)
         GLES20.glUniform1f(uSpecStrength, spec)
         GLES20.glUniform1f(uHitFlash, flash)
+        GLES20.glUniform1f(uAlphaCutoff, alphaCutoff)
         mesh.drawLit(this)
+        drawCalls++
     }
 
     fun dispose() {
@@ -200,6 +211,7 @@ class LitProgram {
     }
 
     companion object {
+        const val MAX_LIGHTS = 6
         private const val VERTEX_SRC = """
             attribute vec3 aPos;
             attribute vec3 aNormal;
@@ -245,9 +257,9 @@ uniform vec3 uFogColor;
 uniform vec3 uCameraPos;
 uniform vec3 uHeroPos;
 uniform vec3 uKeyLightDir;
-uniform vec3 uLightPos[5];
-uniform vec3 uLightColor[5];
-uniform float uLightRadius[5];
+uniform vec3 uLightPos[6];
+uniform vec3 uLightColor[6];
+uniform float uLightRadius[6];
 uniform float uSpecStrength;
 uniform float uHitFlash;
 uniform float uFogStart;
@@ -257,6 +269,7 @@ uniform float uUseOrmMap;
 uniform float uMacroNoise;
 uniform float uShadowStrength;
 uniform float uShadowTexelSize;
+uniform float uAlphaCutoff;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -375,6 +388,7 @@ vec3 acesFilm(vec3 x) {
 
 void main() {
     vec4 texel = texture2D(uTex, vUv);
+    if (uAlphaCutoff > 0.001 && texel.a < uAlphaCutoff) discard;
     vec3 albedoSrgb = clamp(texel.rgb * uTint, 0.0, 1.0);
     vec3 albedo = pow(max(albedoSrgb, vec3(0.0001)), vec3(2.2));
 
@@ -441,10 +455,10 @@ void main() {
         Lo += (kD * albedo / PI + spec) * keyRadiance * ndlKey;
     }
 
-    // 2. Five dynamic point lights: 0 = hero lantern, 1..4 = nearest wall torches / moon windows
+    // 2. Six dynamic point lights: 0 = hero torch, 1..5 = five nearest lit environment torches
     vec3 warmBounce = vec3(0.0);
     float lightScale = 4.2;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         float rad = uLightRadius[i];
         if (rad > 0.01) {
             vec3 toL = uLightPos[i] - vWorldPos;
@@ -566,6 +580,289 @@ class UnlitProgram {
                 gl_FragColor = vec4(t.rgb * uColor.rgb, t.a * uColor.a);
             }
         """
+    }
+}
+
+class TerrainProgram {
+    val programId: Int
+    val aPos: Int
+    val aNormal: Int
+    val aUv: Int
+    val aWeights: Int
+
+    val uMvp: Int
+    val uModel: Int
+    val uLightSpace: Int
+    val uMudTex: Int
+    val uGrassTex: Int
+    val uLeavesTex: Int
+    val uMud2Tex: Int
+    val uMudNorm: Int
+    val uGrassNorm: Int
+    val uLeavesNorm: Int
+    val uShadowMap: Int
+    val uAmbient: Int
+    val uFogColor: Int
+    val uCameraPos: Int
+    val uHeroPos: Int
+    val uKeyLightDir: Int
+    val uLightPos: Int
+    val uLightColor: Int
+    val uLightRadius: Int
+    val uFogStart: Int
+    val uFogEnd: Int
+    val uShadowStrength: Int
+    val uShadowTexelSize: Int
+
+    init {
+        val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
+        val fs = compileGlShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SRC)
+        programId = linkGlProgram(vs, fs)
+
+        aPos = GLES20.glGetAttribLocation(programId, "aPos")
+        aNormal = GLES20.glGetAttribLocation(programId, "aNormal")
+        aUv = GLES20.glGetAttribLocation(programId, "aUv")
+        aWeights = GLES20.glGetAttribLocation(programId, "aWeights")
+
+        uMvp = GLES20.glGetUniformLocation(programId, "uMvp")
+        uModel = GLES20.glGetUniformLocation(programId, "uModel")
+        uLightSpace = GLES20.glGetUniformLocation(programId, "uLightSpace")
+        uMudTex = GLES20.glGetUniformLocation(programId, "uMudTex")
+        uGrassTex = GLES20.glGetUniformLocation(programId, "uGrassTex")
+        uLeavesTex = GLES20.glGetUniformLocation(programId, "uLeavesTex")
+        uMud2Tex = GLES20.glGetUniformLocation(programId, "uMud2Tex")
+        uMudNorm = GLES20.glGetUniformLocation(programId, "uMudNorm")
+        uGrassNorm = GLES20.glGetUniformLocation(programId, "uGrassNorm")
+        uLeavesNorm = GLES20.glGetUniformLocation(programId, "uLeavesNorm")
+        uShadowMap = GLES20.glGetUniformLocation(programId, "uShadowMap")
+        uAmbient = GLES20.glGetUniformLocation(programId, "uAmbient")
+        uFogColor = GLES20.glGetUniformLocation(programId, "uFogColor")
+        uCameraPos = GLES20.glGetUniformLocation(programId, "uCameraPos")
+        uHeroPos = GLES20.glGetUniformLocation(programId, "uHeroPos")
+        uKeyLightDir = GLES20.glGetUniformLocation(programId, "uKeyLightDir")
+        uLightPos = GLES20.glGetUniformLocation(programId, "uLightPos")
+        uLightColor = GLES20.glGetUniformLocation(programId, "uLightColor")
+        uLightRadius = GLES20.glGetUniformLocation(programId, "uLightRadius")
+        uFogStart = GLES20.glGetUniformLocation(programId, "uFogStart")
+        uFogEnd = GLES20.glGetUniformLocation(programId, "uFogEnd")
+        uShadowStrength = GLES20.glGetUniformLocation(programId, "uShadowStrength")
+        uShadowTexelSize = GLES20.glGetUniformLocation(programId, "uShadowTexelSize")
+    }
+
+    fun dispose() {
+        if (programId != 0) GLES20.glDeleteProgram(programId)
+    }
+
+    companion object {
+        private const val VERTEX_SRC = """
+            attribute vec3 aPos;
+            attribute vec3 aNormal;
+            attribute vec2 aUv;
+            attribute vec4 aWeights;
+            uniform mat4 uMvp;
+            uniform mat4 uModel;
+            uniform mat4 uLightSpace;
+            varying vec3 vWorldPos;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            varying vec4 vWeights;
+            varying vec4 vLightSpacePos;
+            void main() {
+                vec4 wp = uModel * vec4(aPos, 1.0);
+                vWorldPos = wp.xyz;
+                vec3 wn = (uModel * vec4(aNormal, 0.0)).xyz;
+                vNormal = wn / max(length(wn), 0.0001);
+                vUv = aUv;
+                vWeights = aWeights;
+                vLightSpacePos = uLightSpace * wp;
+                gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val FRAGMENT_SRC = "#extension GL_OES_standard_derivatives : enable\n" +
+            """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+const float PI = 3.14159265;
+
+uniform sampler2D uMudTex;
+uniform sampler2D uGrassTex;
+uniform sampler2D uLeavesTex;
+uniform sampler2D uMud2Tex;
+uniform sampler2D uMudNorm;
+uniform sampler2D uGrassNorm;
+uniform sampler2D uLeavesNorm;
+uniform sampler2D uShadowMap;
+
+uniform vec3 uAmbient;
+uniform vec3 uFogColor;
+uniform vec3 uCameraPos;
+uniform vec3 uHeroPos;
+uniform vec3 uKeyLightDir;
+uniform vec3 uLightPos[6];
+uniform vec3 uLightColor[6];
+uniform float uLightRadius[6];
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform float uShadowStrength;
+uniform float uShadowTexelSize;
+
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying vec4 vWeights;
+varying vec4 vLightSpacePos;
+
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN) {
+#ifdef GL_OES_standard_derivatives
+    vec3 dp1 = dFdx(p);
+    vec3 dp2 = dFdy(p);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = inversesqrt(max(max(dot(T, T), dot(B, B)), 0.0000001));
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    vec3 pn = TBN * mapN;
+    return pn / max(length(pn), 0.0001);
+#else
+    return N;
+#endif
+}
+
+float unpackDepth(vec3 rgb) {
+    return dot(rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+
+float sampleShadow(float ndlKey) {
+    if (uShadowStrength <= 0.001) return 1.0;
+    vec3 proj = vLightSpacePos.xyz / max(vLightSpacePos.w, 0.0001) * 0.5 + 0.5;
+    if (proj.z >= 0.998 || proj.z <= 0.001) return 1.0;
+    vec2 edgeD = abs(proj.xy - vec2(0.5)) * 2.0;
+    float edge = max(edgeD.x, edgeD.y);
+    if (edge >= 1.0) return 1.0;
+    float bias = max(0.0052 * (1.0 - ndlKey), 0.0018);
+    float current = proj.z - bias;
+    float litSum = 0.0;
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            vec2 off = vec2(float(x), float(y)) * uShadowTexelSize;
+            float closest = unpackDepth(texture2D(uShadowMap, proj.xy + off).rgb);
+            litSum += (current <= closest) ? 1.0 : 0.0;
+        }
+    }
+    float pcf = litSum / 9.0;
+    float fade = 1.0 - smoothstep(0.80, 0.98, edge);
+    float shadow = mix(1.0 - uShadowStrength, 1.0, pcf);
+    return mix(1.0, shadow, fade);
+}
+
+vec3 acesFilm(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+    float nMacro = valueNoise(vWorldPos.xz * 0.42);
+    float nDetail = valueNoise(vWorldPos.xz * 1.45 + vec2(11.3, 27.9));
+    vec4 w = max(vWeights, vec4(0.0));
+    // Organic breakup on grass/leaves/mud edges using world noise
+    w.x *= mix(0.82, 1.18, nDetail);
+    w.y *= mix(0.76, 1.24, nMacro);
+    w.z *= mix(0.72, 1.28, nDetail * 0.6 + nMacro * 0.4);
+    w.w *= mix(0.80, 1.20, nMacro);
+    float wSum = max(w.x + w.y + w.z + w.w, 0.0001);
+    w /= wSum;
+
+    vec3 cMud = texture2D(uMudTex, vUv).rgb;
+    vec3 cGrass = texture2D(uGrassTex, vUv).rgb;
+    vec3 cLeaves = texture2D(uLeavesTex, vUv).rgb;
+    vec3 cMud2 = texture2D(uMud2Tex, vUv * 0.85 + vec2(0.17, 0.31)).rgb;
+
+    vec3 albedoSrgb = cMud * w.x + cGrass * w.y + cLeaves * w.z + cMud2 * w.w;
+    albedoSrgb *= mix(0.86, 1.10, nMacro);
+    vec3 albedo = pow(max(albedoSrgb, vec3(0.0001)), vec3(2.2));
+
+    vec3 nMud = texture2D(uMudNorm, vUv).xyz * 2.0 - 1.0;
+    vec3 nGrass = texture2D(uGrassNorm, vUv).xyz * 2.0 - 1.0;
+    vec3 nLeaves = texture2D(uLeavesNorm, vUv).xyz * 2.0 - 1.0;
+    // Wet mud puddles dampen fine normal bumps for a slick surface
+    vec3 nMud2 = vec3(nMud.xy * 0.30, 1.0);
+    vec3 mapN = normalize(nMud * w.x + nGrass * w.y + nLeaves * w.z + nMud2 * w.w);
+
+    vec3 geomN = normalize(vNormal);
+    vec3 N = perturbNormal(geomN, vWorldPos, vUv, mapN);
+
+    float roughness = clamp(0.72 * w.x + 0.88 * w.y + 0.78 * w.z + 0.24 * w.w, 0.16, 0.94);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    float ndv = max(dot(N, V), 0.001);
+    float F0 = 0.04;
+
+    vec3 ambLin = pow(max(uAmbient, vec3(0.0001)), vec3(1.5)) * 1.65;
+    vec3 keyL = normalize(uKeyLightDir);
+    float ndlKey = max(dot(N, keyL), 0.0);
+    float shadow = sampleShadow(max(dot(geomN, keyL), 0.0));
+    vec3 keyRadiance = vec3(0.36, 0.44, 0.62) * shadow;
+    vec3 Lo = (albedo / PI) * keyRadiance * ndlKey;
+
+    float shininess = mix(48.0, 6.0, roughness);
+    float specBoost = (1.0 - roughness) * 0.35;
+
+    for (int i = 0; i < 6; i++) {
+        float rad = uLightRadius[i];
+        if (rad > 0.01) {
+            vec3 toL = uLightPos[i] - vWorldPos;
+            float dist = length(toL);
+            if (dist < rad) {
+                vec3 L = toL / max(dist, 0.001);
+                float normD = dist / rad;
+                float att = (1.0 - normD);
+                att = att * att * (1.35 - 0.35 * normD) / (1.0 + normD * normD * 0.85);
+                float ptShadow = mix(1.0, shadow, (i == 0) ? 0.38 : 0.14);
+                vec3 lColLin = pow(max(uLightColor[i], vec3(0.0001)), vec3(1.32)) * 4.0 * att * ptShadow;
+                float ndl = max(dot(N, L), 0.0);
+                vec3 H = normalize(V + L);
+                float spec = pow(max(dot(N, H), 0.0), shininess) * specBoost + F0 * 0.0;
+                Lo += (albedo / PI * ndl + vec3(spec) * ndl) * lColLin;
+            }
+        }
+    }
+
+    float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 hemiTint = mix(vec3(0.76, 0.66, 0.60), vec3(0.86, 0.94, 1.12), hemi);
+    vec3 color = albedo * ambLin * hemiTint * (0.86 + 0.14 * shadow) + Lo;
+    color = acesFilm(color);
+    color = pow(max(color, vec3(0.0001)), vec3(1.0 / 2.2));
+
+    float heroDist = length(vWorldPos.xz - uHeroPos.xz);
+    float fogFactor = clamp((heroDist - uFogStart) / max(uFogEnd - uFogStart, 0.1), 0.0, 1.0);
+    fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
+    color = mix(color, uFogColor, fogFactor);
+    gl_FragColor = vec4(color, 1.0);
+}
+"""
     }
 }
 

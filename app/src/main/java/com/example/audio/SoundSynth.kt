@@ -62,7 +62,7 @@ class SoundSynth(context: Context) {
             if (released) return@Thread
             try {
                 // Remove legacy cache directories to keep storage clean.
-                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2", "iron_vow_sfx_v3", "iron_vow_sfx_v4")) {
+                for (oldName in listOf("iron_vow_sfx", "iron_vow_sfx_v2", "iron_vow_sfx_v3", "iron_vow_sfx_v4", "iron_vow_sfx_v5")) {
                     val legacyDir = File(appCacheDir, oldName)
                     if (legacyDir.exists()) legacyDir.deleteRecursively()
                 }
@@ -203,13 +203,23 @@ class SoundSynth(context: Context) {
         AudioEvent.HIT_WOOD_ENV -> 0.78f
         AudioEvent.STAIRS -> 0.80f
         AudioEvent.LEVEL_UP -> 0.82f
+        AudioEvent.WIND_AMBIENT -> 0.34f
+        AudioEvent.STEP_MUD_LEAVES -> 0.56f
+        AudioEvent.HOUND_BARK -> 0.78f
+        AudioEvent.HOUND_LEAP -> 0.70f
+        AudioEvent.SHOVEL_HIT -> 0.86f
+        AudioEvent.GATE_BREAK -> 0.98f
+        AudioEvent.CHEST_OPEN -> 0.82f
+        AudioEvent.TORCH_EQUIP -> 0.68f
     }
 
     private fun eventPriority(event: AudioEvent): Int = when (event) {
         AudioEvent.STEP_BARE, AudioEvent.STEP_LIGHT, AudioEvent.STEP_MEDIUM, AudioEvent.STEP_HEAVY,
+        AudioEvent.STEP_MUD_LEAVES, AudioEvent.WIND_AMBIENT,
         AudioEvent.ARMOR_JINGLE_LIGHT, AudioEvent.ARMOR_JINGLE_CHAIN, AudioEvent.ARMOR_JINGLE_PLATE,
         AudioEvent.TORCH_CRACKLE -> 0
-        AudioEvent.HIT_CRIT, AudioEvent.PLAYER_HURT, AudioEvent.BOSS_SLAM, AudioEvent.SHIELD_BASH -> 2
+        AudioEvent.HIT_CRIT, AudioEvent.PLAYER_HURT, AudioEvent.BOSS_SLAM, AudioEvent.SHIELD_BASH,
+        AudioEvent.GATE_BREAK -> 2
         else -> 1
     }
 
@@ -277,6 +287,14 @@ class SoundSynth(context: Context) {
             AudioEvent.LEVEL_UP -> synthLevelUp(rng)
             AudioEvent.ANVIL -> synthAnvil(rng)
             AudioEvent.STAIRS -> synthStairs(rng)
+            AudioEvent.WIND_AMBIENT -> synthWindAmbient(rng)
+            AudioEvent.STEP_MUD_LEAVES -> synthStepMudLeaves(rng)
+            AudioEvent.HOUND_BARK -> synthHoundBark(rng)
+            AudioEvent.HOUND_LEAP -> synthHoundLeap(rng)
+            AudioEvent.SHOVEL_HIT -> synthShovelHit(rng)
+            AudioEvent.GATE_BREAK -> synthGateBreak(rng)
+            AudioEvent.CHEST_OPEN -> synthChestOpen(rng)
+            AudioEvent.TORCH_EQUIP -> synthTorchEquip(rng)
         }
         return finalizePcm(buf)
     }
@@ -1231,6 +1249,138 @@ class SoundSynth(context: Context) {
     }
 
     // =========================================================================
+    // Level 1 Cemetery Audio Events (v1.2.0)
+    // =========================================================================
+
+    private fun synthWindAmbient(rng: Random): DoubleArray {
+        val out = alloc(1.60f)
+        val bp = Biquad()
+        val lp = Biquad().setLP(sampleRate, 260.0, 0.8)
+        for (i in out.indices) {
+            val u = i.toDouble() / out.size
+            val env = sin(PI * u).pow(1.4)
+            if (i and 15 == 0) bp.setBP(sampleRate, 240.0 + 180.0 * sin(PI * u * 1.4), 2.1)
+            val n = rng.white()
+            out[i] = (bp.process(n) * 0.65 + lp.process(n) * 0.45) * env
+        }
+        return out
+    }
+
+    private fun synthStepMudLeaves(rng: Random): DoubleArray {
+        val out = alloc(0.24f)
+        val osc = PhaseOsc()
+        val squelchLp = Biquad().setLP(sampleRate, 320.0, 1.0)
+        val leafBp = Biquad().setBP(sampleRate, 2400.0, 1.3)
+        for (i in out.indices) {
+            val t = i * invSr
+            val n = rng.white()
+            val thud = osc.sin(78.0 * exp(-t * 20.0) + 34.0) * exp(-t * 24.0) * 0.88
+            val mud = squelchLp.process(n) * exp(-t * 22.0) * 0.70
+            val crunch = leafBp.process(n) * exp(-abs(t - 0.032) * 58.0) * 0.44
+            out[i] = thud + mud + crunch
+        }
+        return out
+    }
+
+    private fun synthHoundBark(rng: Random): DoubleArray {
+        val out = alloc(0.32f)
+        val osc = PhaseOsc()
+        val osc2 = PhaseOsc()
+        val throatBp = Biquad().setBP(sampleRate, 680.0, 1.8)
+        for (i in out.indices) {
+            val t = i * invSr
+            val env = if (t < 0.13) sin((t / 0.13) * PI).pow(0.8) else if (t in 0.16..0.29) sin(((t - 0.16) / 0.13) * PI).pow(0.8) * 0.78 else 0.0
+            val f = 220.0 + 190.0 * sin(PI * ((t * 7.5) % 1.0))
+            val growl = tanh((osc.sin(f) + osc2.sin(f * 1.48) * 0.55) * 1.6)
+            val rasp = throatBp.process(rng.white()) * 0.45
+            out[i] = (growl * 0.75 + rasp) * env
+        }
+        return out
+    }
+
+    private fun synthHoundLeap(rng: Random): DoubleArray {
+        val out = alloc(0.22f)
+        val bp = Biquad().setBP(sampleRate, 980.0, 1.5)
+        val sub = PhaseOsc()
+        for (i in out.indices) {
+            val t = i * invSr
+            val u = t / 0.22
+            val env = sin(PI * u).pow(1.2)
+            val rush = bp.process(rng.white()) * 0.85
+            val snarl = sub.sin(165.0 - 55.0 * u) * 0.52
+            out[i] = (rush + snarl) * env
+        }
+        return out
+    }
+
+    private fun synthShovelHit(rng: Random): DoubleArray {
+        val out = alloc(0.26f)
+        val osc = PhaseOsc()
+        val gritBp = Biquad().setBP(sampleRate, 1320.0, 1.5)
+        for (i in out.indices) {
+            val t = i * invSr
+            val thump = osc.sin(140.0 * exp(-t * 22.0) + 54.0) * exp(-t * 20.0) * 0.90
+            val grit = gritBp.process(rng.white()) * exp(-t * 32.0) * 0.65
+            out[i] = thump + grit
+        }
+        addMetalClink(out, 0.004f, 0.14f, 760.0, 1380.0, 0.42, rng)
+        addWoodKnock(out, 0.008f, 340.0, 0.34)
+        return out
+    }
+
+    private fun synthGateBreak(rng: Random): DoubleArray {
+        val out = alloc(0.56f)
+        val body = PhaseOsc()
+        val blastBp = Biquad().setBP(sampleRate, 720.0, 0.95)
+        for (i in out.indices) {
+            val t = i * invSr
+            val boom = body.sin(130.0 * exp(-t * 16.0) + 46.0) * exp(-t * 12.0) * 1.10
+            val smash = blastBp.process(rng.white()) * exp(-t * 10.0) * 0.72
+            out[i] = boom + smash
+        }
+        addWoodSnap(out, 0.002f, 0.07f, 1180.0, 0.90, rng)
+        addWoodSnap(out, 0.032f, 0.06f, 1820.0, 0.76, rng)
+        addWoodSnap(out, 0.078f, 0.07f, 940.0, 0.64, rng)
+        addWoodSnap(out, 0.145f, 0.06f, 1520.0, 0.44, rng)
+        addMetalClink(out, 0.015f, 0.16f, 520.0, 960.0, 0.38, rng)
+        addMetalClink(out, 0.110f, 0.14f, 640.0, 1240.0, 0.24, rng)
+        return out
+    }
+
+    private fun synthChestOpen(rng: Random): DoubleArray {
+        val out = alloc(0.42f)
+        val creak = PhaseOsc()
+        val latchBp = Biquad().setBP(sampleRate, 1850.0, 1.8)
+        for (i in out.indices) {
+            val t = i * invSr
+            var s = latchBp.process(rng.white()) * exp(-t * 54.0) * 0.65
+            if (t >= 0.05) {
+                val u = ((t - 0.05) / 0.34).coerceIn(0.0, 1.0)
+                val f = 140.0 + 75.0 * sin(u * PI * 3.0)
+                s += creak.sin(f) * sin(u * PI) * 0.42
+            }
+            out[i] = s
+        }
+        addMetalClink(out, 0.004f, 0.11f, 980.0, 1520.0, 0.36, rng)
+        addWoodKnock(out, 0.33f, 260.0, 0.28)
+        return out
+    }
+
+    private fun synthTorchEquip(rng: Random): DoubleArray {
+        val out = alloc(0.28f)
+        val whooshBp = Biquad()
+        for (i in out.indices) {
+            val u = i.toDouble() / out.size
+            val env = sin(PI * u).pow(1.1)
+            if (i and 7 == 0) whooshBp.setBP(sampleRate, 520.0 + 640.0 * sin(PI * u), 1.4)
+            out[i] = whooshBp.process(rng.white()) * env * 0.85
+        }
+        addWoodKnock(out, 0.012f, 410.0, 0.24)
+        addDampedContact(out, 0.08f, 0.028f, 2200.0, 2.0, 0.35, rng)
+        return out
+    }
+
+    // =========================================================================
     // Layering & DSP Helpers
     // =========================================================================
 
@@ -1497,7 +1647,7 @@ class SoundSynth(context: Context) {
     }
 
     private companion object {
-        const val CACHE_DIR_NAME = "iron_vow_sfx_v5"
+        const val CACHE_DIR_NAME = "iron_vow_sfx_v6"
         const val TWO_PI = 2.0 * PI
     }
 }

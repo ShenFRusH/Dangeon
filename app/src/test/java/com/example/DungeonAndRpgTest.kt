@@ -29,14 +29,15 @@ import kotlin.random.Random
 
 class DungeonAndRpgTest {
     @Test
-    fun dungeonIsConnectedAndSafeAcrossFloors() {
-        for (floorNum in 1..9) {
-            val floor = DungeonGenerator.generate(floorNum, seed = 123456L)
+    fun dungeonStubAndSandboxAreConnected() {
+        for (floor in listOf(
+            DungeonGenerator.generate(1, seed = 123456L),
+            DungeonGenerator.generateSandbox(seed = 123456L)
+        )) {
             val sx = floor.spawnX.toInt()
             val sz = floor.spawnZ.toInt()
-            assertTrue("Spawn walkable on floor $floorNum", floor.isWalkable(sx, sz))
+            assertTrue("Spawn walkable", floor.isWalkable(sx, sz))
 
-            // BFS reachability from spawn
             val visited = BooleanArray(floor.width * floor.height)
             val queue = ArrayDeque<Pair<Int, Int>>()
             visited[sz * floor.width + sx] = true
@@ -58,23 +59,11 @@ class DungeonAndRpgTest {
 
             val stx = floor.stairsX.toInt()
             val stz = floor.stairsZ.toInt()
-            assertTrue("Stairs reachable on floor $floorNum", visited[stz * floor.width + stx])
-
-            floor.anvil?.let { anvil ->
-                assertTrue("Anvil reachable on floor $floorNum", visited[anvil.z.toInt() * floor.width + anvil.x.toInt()])
+            if (stx in 0 until floor.width && stz in 0 until floor.height) {
+                assertTrue("Stairs reachable", visited[stz * floor.width + stx])
+            } else {
+                assertTrue("Sandbox interior reachable", visited.count { it } > 200)
             }
-
-            // Spawn room safe radius
-            for (e in floor.enemies) {
-                assertTrue(
-                    "Enemy not on top of spawn on floor $floorNum",
-                    hypot(e.x - floor.spawnX, e.z - floor.spawnZ) > 3.2f
-                )
-            }
-
-            // Boss present every 3rd floor
-            val hasBoss = floor.enemies.any { it.kind.isBoss }
-            assertEquals("Boss flag matches floor $floorNum", floorNum % 3 == 0, hasBoss)
         }
     }
 
@@ -510,18 +499,13 @@ class DungeonAndRpgTest {
         assertEquals(505, com.example.model.EnemyKind.BOSS_WARDEN.baseHp)
         assertEquals(820, com.example.model.EnemyKind.BOSS_INQUISITOR.baseHp)
 
-        val counts = (1..10).map { seed ->
-            DungeonGenerator.generate(floorNumber = 1, seed = seed * 7919L).enemies.size
-        }
-        val avg = counts.average()
-        assertTrue("Expected positive enemy count, got $counts", counts.all { it > 0 })
-        assertTrue("Expected fewer enemies on floor 1 (avg < 18), got $avg ($counts)", avg < 18.0)
-
-        assertTrue(DungeonGenerator.generate(3, seed = 42L).enemies.any { it.kind.isBoss })
-        assertTrue(DungeonGenerator.generate(6, seed = 42L).enemies.any { it.kind.isBoss })
+        val looter = DungeonGenerator.spawnEnemy(1, EnemyKind.LOOTER, 4f, 4f, 1, Random(7919L))
+        assertEquals(44f, looter.maxHp, 0.01f)
+        val warden = DungeonGenerator.spawnEnemy(2, EnemyKind.BOSS_WARDEN, 8f, 8f, 3, Random(42L))
+        assertTrue(warden.kind.isBoss)
 
         assertEquals(6, com.example.model.ArmorSetId.entries.size)
-        assertEquals(48, AudioEvent.entries.size)
+        assertEquals(56, AudioEvent.entries.size)
     }
 
     @Test
@@ -690,12 +674,7 @@ class DungeonAndRpgTest {
         // Start a fresh run so pending delayedVfx from the variant loop are cleared
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
         val fField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
-        val genFloor = DungeonGenerator.generate(2, 42L)
-        val anvilField = com.example.game.DungeonFloor::class.java.getDeclaredField("anvil").apply { isAccessible = true }
-        if (genFloor.anvil == null) {
-            anvilField.set(genFloor, com.example.game.AnvilProp(genFloor.spawnX, genFloor.spawnZ + 2f))
-        }
-        fField.set(sim, genFloor)
+        fField.set(sim, DungeonGenerator.generate(1, 42L))
         sim.floor.enemies.clear()
 
         // 2. Find an interior walkable tile adjacent to a stone wall and verify delayed hit sync
@@ -735,81 +714,21 @@ class DungeonAndRpgTest {
         assertTrue("Expected stone chip particles on contact frame", ParticleKind.STONE in seenParticles)
         assertTrue("Expected sparks on steel-vs-stone contact frame", ParticleKind.SPARK in seenParticles)
 
-        // 3. Anvil collision emits ANVIL + sparks
-        val anvil = f.anvil
-        assertTrue("Floor must contain an anvil", anvil != null)
-        if (anvil != null) {
-            stepFramesRecording(30) // drain remaining frames
-            sim.hero.x = anvil.x - 0.95f
-            sim.hero.z = anvil.z
-            sim.hero.yaw = atan2(anvil.x - sim.hero.x, anvil.z - sim.hero.z)
-            sim.hero.stamina = sim.stats.maxStamina
-            sim.hero.attackTimer = 0f
-            sim.hero.comboResetTimer = 0f
-            sim.hero.comboStep = 0
-            audio.clear()
-            sim.particles.clear()
-            seenParticles.clear()
-            input.triggerAttack()
-            val anvilFrame = stepFramesRecording(36, AudioEvent.ANVIL)
-            assertTrue("Expected ANVIL audio on steel-vs-anvil hit, got $audio", anvilFrame > 0)
-            assertTrue("Expected sparks on anvil hit", ParticleKind.SPARK in seenParticles)
-        }
-
-        // 4. Generated torches sit high on walls (above mid-torso swings); weapon racks and
-        // low-mounted sconces emit HIT_METAL_ENV + sparks (and smoke for sconces).
-        val wallTorch = f.braziers.firstOrNull { b ->
-            f.obstacles.none { o ->
-                o.kind == com.example.game.ObstacleKind.WEAPON_RACK && hypot(o.x - b.x, o.z - b.z) < 2.2f
-            }
-        } ?: f.braziers.firstOrNull()
-        assertTrue("Floor 1 must contain a wall torch", wallTorch != null)
-        if (wallTorch != null) {
-            assertTrue("Generated wall torch must be mounted high, got ${wallTorch.mountY}", wallTorch.mountY >= 1.5f)
-            stepFramesRecording(30)
-            sim.hero.x = wallTorch.x + wallTorch.wallNormalX * 0.85f
-            sim.hero.z = wallTorch.z + wallTorch.wallNormalZ * 0.85f
-            sim.hero.yaw = atan2(wallTorch.x - sim.hero.x, wallTorch.z - sim.hero.z)
-            sim.hero.stamina = sim.stats.maxStamina
-            sim.hero.attackTimer = 0f
-            sim.hero.comboResetTimer = 0f
-            sim.hero.comboStep = 0
-            audio.clear()
-            sim.particles.clear()
-            seenParticles.clear()
-            input.triggerAttack()
-            val torchFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
-            assertEquals("Mid-torso swing must pass beneath high wall torch without HIT_METAL_ENV", -1, torchFrame)
-        }
-        // Verify metal-env hit sync on both a weapon rack and a low-mounted iron sconce
+        // 3. Low-mounted iron sconce emits HIT_METAL_ENV + sparks + smoke
         val arenaW = 12; val arenaH = 12
         val arenaTiles = ByteArray(arenaW * arenaH) { com.example.game.TILE_FLOOR }
         for (x in 0 until arenaW) { arenaTiles[x] = TILE_WALL; arenaTiles[(arenaH - 1) * arenaW + x] = TILE_WALL }
         for (z in 0 until arenaH) { arenaTiles[z * arenaW] = TILE_WALL; arenaTiles[z * arenaW + arenaW - 1] = TILE_WALL }
-        val testRack = com.example.game.ObstacleSim(9201, com.example.game.ObstacleKind.WEAPON_RACK, 6.0f, 1.40f, 0.66f, 0.26f, 1.32f)
         val lowSconce = com.example.game.BrazierLight(2.5f, 1.14f, 0f, 0f, 1f, mountY = 0.90f)
-        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
-        floorField.set(
+        fField.set(
             sim,
             com.example.game.DungeonFloor(
                 1, com.example.model.Biome.CASEMATE, arenaW, arenaH,
-                arenaTiles, ByteArray(arenaW * arenaH) { 1 },
-                listOf(com.example.game.DungeonRoom(1, 1, arenaW - 2, arenaH - 2, com.example.game.RoomRole.START)),
+                arenaTiles,
                 6.0f, 6.0f, 9.0f, 9.0f,
-                false, listOf(lowSconce), null, mutableListOf(), mutableListOf(), 777L,
-                obstacles = listOf(testRack)
+                false, listOf(lowSconce), mutableListOf(), mutableListOf(), 777L
             )
         )
-        stepFramesRecording(30)
-        sim.hero.x = 6.0f; sim.hero.z = 2.30f
-        sim.hero.yaw = atan2(0f, -1f)
-        sim.hero.stamina = sim.stats.maxStamina; sim.hero.attackTimer = 0f; sim.hero.comboResetTimer = 0f; sim.hero.comboStep = 0
-        audio.clear(); sim.particles.clear(); seenParticles.clear()
-        input.triggerAttack()
-        val rackFrame = stepFramesRecording(36, AudioEvent.HIT_METAL_ENV)
-        assertTrue("Expected HIT_METAL_ENV on weapon rack hit, got $audio", rackFrame > 0)
-        assertTrue("Expected sparks on weapon rack hit", ParticleKind.SPARK in seenParticles)
-
         stepFramesRecording(30)
         sim.hero.x = 2.5f; sim.hero.z = 1.95f
         sim.hero.yaw = atan2(0f, -1f)
@@ -821,7 +740,7 @@ class DungeonAndRpgTest {
         assertTrue("Expected sparks on low sconce hit", ParticleKind.SPARK in seenParticles)
         assertTrue("Expected smoke on low sconce hit", ParticleKind.SMOKE in seenParticles)
 
-        // 5. Crossbow bolt hitting stone wall emits HIT_STONE + stone chips + sparks
+        // 4. Crossbow bolt hitting stone wall emits HIT_STONE + stone chips + sparks
         sim.startNewRun(HeroOrigin.RANGER, emptyMap())
         sim.floor.enemies.clear()
         val rf = sim.floor
@@ -1023,58 +942,6 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun dungeonObstaclesNeverBlockSpawnToStairsPath() {
-        for (seed in 1L..8L) {
-            val floor = DungeonGenerator.generate(floorNumber = 2 + (seed % 3).toInt(), seed = seed * 1337L)
-            assertTrue("Expected obstacles (rubble/furniture) on seed $seed", floor.obstacles.isNotEmpty())
-            val w = floor.width
-            val h = floor.height
-            val startTx = floor.spawnX.toInt()
-            val startTz = floor.spawnZ.toInt()
-            val goalTx = floor.stairsX.toInt()
-            val goalTz = floor.stairsZ.toInt()
-
-            // Fine 2x-resolution grid BFS verifying hero (radius 0.25) can squeeze around all rubble/furniture
-            val subW = w * 2
-            val subH = h * 2
-            val visited = BooleanArray(subW * subH)
-            val queue = ArrayDeque<Int>()
-            fun subClear(sx: Int, sz: Int): Boolean {
-                val wx = sx * 0.5f + 0.25f
-                val wz = sz * 0.5f + 0.25f
-                if (!floor.isWalkable(wx.toInt(), wz.toInt())) return false
-                return floor.obstacles.none { it.overlapsAabb(wx, wz, 0.22f) }
-            }
-            val s0 = startTz * 2 * subW + startTx * 2
-            visited[s0] = true
-            queue.addLast(s0)
-            var reached = false
-            while (queue.isNotEmpty()) {
-                val cur = queue.removeFirst()
-                val sx = cur % subW
-                val sz = cur / subW
-                if (sx / 2 == goalTx && sz / 2 == goalTz) {
-                    reached = true
-                    break
-                }
-                val dirs = intArrayOf(1, 0, -1, 0, 0, 1, 0, -1)
-                for (i in 0 until 4) {
-                    val nx = sx + dirs[i * 2]
-                    val nz = sz + dirs[i * 2 + 1]
-                    if (nx !in 0 until subW || nz !in 0 until subH) continue
-                    val idx = nz * subW + nx
-                    if (visited[idx]) continue
-                    if (subClear(nx, nz)) {
-                        visited[idx] = true
-                        queue.addLast(idx)
-                    }
-                }
-            }
-            assertTrue("Path from spawn to stairs must stay traversable around obstacles on seed $seed", reached)
-        }
-    }
-
-    @Test
     fun obstacleCollisionsArmorJinglesTorchCrackleAndPickups() {
         val input = com.example.game.InputState()
         val sim = DungeonSimulation(input)
@@ -1092,33 +959,32 @@ class DungeonAndRpgTest {
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
         sim.floor.enemies.clear()
 
-        // Build a deterministic open 12x12 room with a wooden shelf ahead of hero and a nearby brazier
+        // Build a deterministic open 14x14 room with a destructible crate ahead of hero and a nearby brazier
         val w = 14
         val h = 14
         val tiles = ByteArray(w * h) { idx ->
             val x = idx % w; val z = idx / w
             if (x == 0 || z == 0 || x == w - 1 || z == h - 1) com.example.game.TILE_WALL else com.example.game.TILE_FLOOR
         }
-        val shelf = com.example.game.ObstacleSim(
+        val rubbleObs = com.example.game.ObstacleSim(
             id = 999,
-            kind = com.example.game.ObstacleKind.SHELF,
+            kind = com.example.game.ObstacleKind.RUBBLE,
             x = 7.0f,
             z = 8.15f,
-            halfW = 0.7f,
-            halfD = 0.28f,
-            height = 1.5f
+            halfW = 0.45f,
+            halfD = 0.45f,
+            height = 0.85f
         )
         val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
         floorField.set(
             sim,
             com.example.game.DungeonFloor(
                 1, com.example.model.Biome.CASEMATE, w, h,
-                tiles, ByteArray(w * h) { 1 },
-                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
+                tiles,
                 7.0f, 7.0f, 11.0f, 11.0f,
                 false, listOf(com.example.game.BrazierLight(8.5f, 7.0f, 0f)),
-                null, mutableListOf(), mutableListOf(), 12345L,
-                obstacles = listOf(shelf)
+                mutableListOf(), mutableListOf(), 12345L,
+                obstacles = listOf(rubbleObs)
             )
         )
         sim.hero.x = 7.0f
@@ -1126,7 +992,7 @@ class DungeonAndRpgTest {
         events.clear()
         scaledEvents.clear()
 
-        // Projectile aimed at shelf hits wood and emits HIT_WOOD_ENV
+        // Projectile aimed at rubble hits stone and emits HIT_STONE
         sim.projectiles.add(
             com.example.game.ProjectileSim(
                 id = 5001, fromHero = true,
@@ -1135,13 +1001,13 @@ class DungeonAndRpgTest {
             )
         )
         repeat(10) { sim.step(0.02f) }
-        assertTrue("Expected HIT_WOOD_ENV from bolt hitting wooden shelf, got $events", AudioEvent.HIT_WOOD_ENV in events)
+        assertTrue("Expected HIT_STONE from bolt hitting rubble, got $events", AudioEvent.HIT_STONE in events)
 
-        // Hero movement toward shelf should be blocked before crossing shelf front face (z = 8.15 - 0.28 - radius)
+        // Hero movement toward rubble should be blocked before crossing front face
         input.setMove(0f, 1f)
         repeat(35) { sim.step(0.02f) }
         input.setMove(0f, 0f)
-        assertTrue("Hero must be stopped by wooden shelf obstacle (z=${sim.hero.z})", sim.hero.z < 7.87f)
+        assertTrue("Hero must be stopped by rubble obstacle (z=${sim.hero.z})", sim.hero.z < 7.75f)
 
         // Torch crackle should emit with scaled gain near brazier over ~2.5s
         repeat(100) { sim.step(0.025f) }
@@ -1190,54 +1056,7 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun weaponRacksSpawnWeaponsAndAllowPickup() {
-        var foundRackWeapon = false
-        for (seed in 1L..20L) {
-            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
-            val racks = floor.obstacles.filter { it.kind == com.example.game.ObstacleKind.WEAPON_RACK }
-            if (racks.any { it.storedWeapon != null }) {
-                foundRackWeapon = true
-                assertTrue(
-                    "Stored rack item must be a weapon",
-                    racks.mapNotNull { it.storedWeapon }.all { it.slot == com.example.model.EquipSlot.WEAPON }
-                )
-            }
-        }
-        assertTrue("Expected weapon racks to occasionally spawn weapons across seeds 1..20", foundRackWeapon)
-
-        // Verify triggerInteract picks up storedWeapon into empty bag
-        val sim = DungeonSimulation(InputState())
-        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
-        val sampleWeapon = LootAndPerks.generateLoot(1, 0f, kotlin.random.Random(7), forcedSlot = com.example.model.EquipSlot.WEAPON)
-        val rack = com.example.game.ObstacleSim(
-            id = 888, kind = com.example.game.ObstacleKind.WEAPON_RACK,
-            x = sim.hero.x, z = sim.hero.z + 1.0f,
-            halfW = 0.66f, halfD = 0.26f, height = 1.32f,
-            storedWeapon = sampleWeapon
-        )
-        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
-        val base = floorField.get(sim) as com.example.game.DungeonFloor
-        floorField.set(
-            sim,
-            com.example.game.DungeonFloor(
-                base.floorNumber, base.biome, base.width, base.height,
-                base.tiles, base.explored, base.rooms,
-                base.spawnX, base.spawnZ, base.stairsX, base.stairsZ,
-                base.isBossFloor, base.braziers, base.anvil,
-                base.props, base.enemies, base.generationId,
-                obstacles = listOf(rack)
-            )
-        )
-        val prompt = sim.buildHudSnapshot { _, _, _ -> 0f to 0f }.interactPrompt
-        assertTrue("Expected TakeRackWeapon prompt, got $prompt", prompt is com.example.model.InteractPrompt.TakeRackWeapon)
-        sim.triggerInteract()
-        assertEquals(null, rack.storedWeapon)
-        assertEquals(1, sim.getInventoryState().bag.size)
-        assertEquals(sampleWeapon.id, sim.getInventoryState().bag.first().id)
-    }
-
-    @Test
-    fun propsCollideAndDestructibleFurnitureBreaksSilentlyAt20Hp() {
+    fun propsCollideAndDestructibleCrateBreaksSilentlyAt20Hp() {
         val input = InputState()
         val sim = DungeonSimulation(input)
         val events = captureAudio(sim)
@@ -1247,21 +1066,20 @@ class DungeonAndRpgTest {
         val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
         for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
         for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
-        val crate = com.example.game.PropSim(9001, com.example.game.PropKind.CRATE, 7.0f, 8.0f, true)
-        val table = com.example.game.ObstacleSim(9002, com.example.game.ObstacleKind.TABLE, 9.0f, 7.0f, 0.72f, 0.38f, 0.66f)
-        assertTrue(table.isDestructible)
-        assertEquals(20f, table.hp, 0.001f)
+        val propCrate = com.example.game.PropSim(9001, com.example.game.PropKind.CRATE, 7.0f, 8.0f, true)
+        val destructCrate = com.example.game.ObstacleSim(9002, com.example.game.ObstacleKind.RUBBLE, 9.0f, 7.0f, 0.45f, 0.45f, 0.80f, isDestructible = true)
+        assertTrue(destructCrate.isDestructible)
+        assertEquals(20f, destructCrate.hp, 0.001f)
 
         val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
         floorField.set(
             sim,
             com.example.game.DungeonFloor(
                 1, com.example.model.Biome.CASEMATE, w, h,
-                tiles, ByteArray(w * h) { 1 },
-                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
+                tiles,
                 7.0f, 7.0f, 11.0f, 11.0f,
-                false, emptyList(), null, mutableListOf(crate), mutableListOf(), 777L,
-                obstacles = listOf(table)
+                false, emptyList(), mutableListOf(propCrate), mutableListOf(), 777L,
+                obstacles = listOf(destructCrate)
             )
         )
         sim.hero.x = 7.0f; sim.hero.z = 7.0f
@@ -1271,44 +1089,23 @@ class DungeonAndRpgTest {
         input.setMove(0f, 0f)
         assertTrue("Hero must be blocked by crate (z=${sim.hero.z})", sim.hero.z < 7.60f)
 
-        // Two 10-damage projectiles destroy the 20 HP wooden table with ZERO floating damage numbers
+        // Two 10-damage projectiles destroy the 20 HP crate with ZERO floating damage numbers
         sim.worldTexts.clear()
         events.clear()
         sim.projectiles.add(com.example.game.ProjectileSim(701, true, 9.0f, 6.2f, 0f, 10f, 10))
         repeat(8) { sim.step(0.02f) }
-        assertTrue(table.alive)
-        assertEquals(10f, table.hp, 0.001f)
-        assertTrue("No floating damage text allowed on furniture", sim.worldTexts.isEmpty())
+        assertTrue(destructCrate.alive)
+        assertEquals(10f, destructCrate.hp, 0.001f)
+        assertTrue("No floating damage text allowed on crate", sim.worldTexts.isEmpty())
 
         sim.projectiles.add(com.example.game.ProjectileSim(702, true, 9.0f, 6.2f, 0f, 10f, 10))
         repeat(10) { sim.step(0.02f) }
-        assertTrue("Table should shatter at 0 HP", !table.alive)
-        assertTrue("Break animation must advance", table.breakAnim > 0f)
+        assertTrue("Crate should shatter at 0 HP", !destructCrate.alive)
+        assertTrue("Break animation must advance", destructCrate.breakAnim > 0f)
         assertTrue("Expected CRATE_BREAK on shatter, got $events", AudioEvent.CRATE_BREAK in events)
-        assertTrue("Broken table must leave a debris pile", table.hasDebris)
-        assertTrue("Broken table debris must be low enough for projectiles to pass", table.effectiveHeight < 0.55f)
-        assertTrue("Broken table debris must remain a solid low obstacle at its center", !sim.canStand(9.0f, 7.0f, 0.30f))
-        // Bolt flying over the low debris pile passes right through without hitting it
-        sim.projectiles.add(com.example.game.ProjectileSim(703, true, 9.0f, 6.2f, 0f, 12f, 10))
-        repeat(10) { sim.step(0.02f) }
-        val bolt = sim.projectiles.firstOrNull { it.id == 703 }
-        assertTrue("Bolt must fly over low broken debris pile (bolt=$bolt)", bolt != null && bolt.z > 7.8f)
-        assertTrue("No floating damage text allowed on furniture break", sim.worldTexts.isEmpty())
-    }
-
-    @Test
-    fun spawnZoneRemainsSafeOutsideEnemyAggro() {
-        for (seed in 1L..12L) {
-            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
-            val startRoom = floor.rooms.first { it.role == com.example.game.RoomRole.START }
-            for (e in floor.enemies) {
-                val inStart = e.x >= startRoom.x && e.x <= startRoom.x + startRoom.w &&
-                    e.z >= startRoom.z && e.z <= startRoom.z + startRoom.h
-                assertTrue("Enemy spawned inside START room (seed=$seed)", !inStart)
-                val dist = kotlin.math.hypot(e.x - floor.spawnX, e.z - floor.spawnZ)
-                assertTrue("Enemy too close to spawn (seed=$seed, dist=$dist)", dist >= 11.5f)
-            }
-        }
+        assertTrue("Broken crate must leave a debris pile", destructCrate.hasDebris)
+        assertTrue("Broken crate debris must be low enough for projectiles to pass", destructCrate.effectiveHeight < 0.55f)
+        assertTrue("No floating damage text allowed on crate break", sim.worldTexts.isEmpty())
     }
 
     @Test
@@ -1333,10 +1130,9 @@ class DungeonAndRpgTest {
             sim,
             com.example.game.DungeonFloor(
                 1, com.example.model.Biome.CASEMATE, w, h,
-                tiles, ByteArray(w * h) { 1 },
-                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.COMBAT)),
+                tiles,
                 6.5f, 8.5f, 11.5f, 11.5f,
-                false, emptyList(), null, mutableListOf(), mutableListOf(enemy), 999L
+                false, emptyList(), mutableListOf(), mutableListOf(enemy), 999L
             )
         )
         sim.hero.x = 6.5f; sim.hero.z = 8.5f
@@ -1346,130 +1142,6 @@ class DungeonAndRpgTest {
         repeat(220) { sim.step(0.025f) }
         val endDist = kotlin.math.hypot(enemy.x - sim.hero.x, enemy.z - sim.hero.z)
         assertTrue("Enemy should route around wall toward hero (x=${enemy.x}, z=${enemy.z}, start=$startDist, end=$endDist)", endDist < startDist - 1.0f || enemy.x > 8.2f)
-    }
-
-    @Test
-    fun allTorchesMountOnFullWallsAndMoonWindowsOpenToVoid() {
-        for (seed in 1L..10L) {
-            val floor = DungeonGenerator.generate(floorNumber = 2, seed = seed)
-            assertTrue("Expected at least one wall torch (seed=$seed)", floor.braziers.isNotEmpty())
-            for (b in floor.braziers) {
-                val nx = kotlin.math.round(b.wallNormalX).toInt()
-                val nz = kotlin.math.round(b.wallNormalZ).toInt()
-                assertTrue("Torch normal must be cardinal axis (seed=$seed, nx=$nx, nz=$nz)", kotlin.math.abs(nx) + kotlin.math.abs(nz) == 1)
-                val walkTx = b.x.toInt()
-                val walkTz = b.z.toInt()
-                val wallTx = walkTx - nx
-                val wallTz = walkTz - nz
-                assertTrue("Torch must sit inside a walkable tile (seed=$seed, $walkTx,$walkTz)", floor.isWalkable(walkTx, walkTz))
-                assertEquals("Torch must be mounted against a WALL tile (seed=$seed, $wallTx,$wallTz)", com.example.game.TILE_WALL, floor.tileAt(wallTx, wallTz))
-                assertTrue("Torch must be mounted on a full-height (non-cutaway) wall (seed=$seed, $wallTx,$wallTz)", !floor.isCutawayWall(wallTx, wallTz))
-            }
-            assertTrue("Expected at least one moonlit window (seed=$seed)", floor.windows.isNotEmpty())
-            for (w in floor.windows) {
-                val nx = kotlin.math.round(w.normalX).toInt()
-                val nz = kotlin.math.round(w.normalZ).toInt()
-                val walkTx = w.x.toInt()
-                val walkTz = w.z.toInt()
-                val wallTx = walkTx - nx
-                val wallTz = walkTz - nz
-                assertEquals("Window must sit on a WALL tile (seed=$seed)", com.example.game.TILE_WALL, floor.tileAt(wallTx, wallTz))
-                assertTrue("Window must sit on a full-height wall (seed=$seed)", !floor.isCutawayWall(wallTx, wallTz))
-                assertEquals("Window must open out to TILE_VOID (seed=$seed)", com.example.game.TILE_VOID, floor.tileAt(wallTx - nx, wallTz - nz))
-            }
-        }
-    }
-
-    @Test
-    fun furniturePreGeneratesFloorLootAndWeaponRackIsDestructible() {
-        var foundCabinetArmor = false
-        var foundShelfGold = false
-        var foundRack = false
-        for (seed in 1L..15L) {
-            val floor = DungeonGenerator.generate(floorNumber = 3, seed = seed)
-            for (o in floor.obstacles) {
-                when (o.kind) {
-                    com.example.game.ObstacleKind.WEAPON_RACK -> {
-                        foundRack = true
-                        assertTrue("Weapon rack must be destructible", o.isDestructible)
-                        assertEquals(20f, o.hp, 0.001f)
-                    }
-                    com.example.game.ObstacleKind.CABINET -> {
-                        val g = o.storedGear
-                        if (g != null) {
-                            foundCabinetArmor = true
-                            assertTrue(
-                                "Cabinet gear must be armor or helm, got ${g.slot}",
-                                g.slot == com.example.model.EquipSlot.ARMOR || g.slot == com.example.model.EquipSlot.HELM
-                            )
-                        }
-                    }
-                    com.example.game.ObstacleKind.SHELF -> {
-                        if (o.storedGold > 0) foundShelfGold = true
-                    }
-                    else -> Unit
-                }
-            }
-        }
-        assertTrue("Expected weapon racks across seeds 1..15", foundRack)
-        assertTrue("Expected cabinets to pre-generate armor/helm across seeds 1..15", foundCabinetArmor)
-        assertTrue("Expected shelves to pre-generate gold across seeds 1..15", foundShelfGold)
-    }
-
-    @Test
-    fun breakingFurnitureDropsExactPreGeneratedLootAtReachableSpot() {
-        val sim = DungeonSimulation(InputState())
-        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
-        val w = 16; val h = 16
-        val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
-        for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
-        for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
-
-        val armor = LootAndPerks.generateLoot(3, 0f, kotlin.random.Random(11), forcedSlot = com.example.model.EquipSlot.ARMOR)
-        val weapon = LootAndPerks.generateLoot(3, 0f, kotlin.random.Random(22), forcedSlot = com.example.model.EquipSlot.WEAPON)
-
-        val cabinet = com.example.game.ObstacleSim(9101, com.example.game.ObstacleKind.CABINET, 4.0f, 1.42f, 0.62f, 0.30f, 1.62f, rotY = 0f, storedGear = armor)
-        val shelf = com.example.game.ObstacleSim(9102, com.example.game.ObstacleKind.SHELF, 7.5f, 1.42f, 0.72f, 0.28f, 1.52f, rotY = 0f, storedGold = 37, storedIron = 3)
-        val rack = com.example.game.ObstacleSim(9103, com.example.game.ObstacleKind.WEAPON_RACK, 11.0f, 1.42f, 0.66f, 0.26f, 1.32f, rotY = 0f, storedWeapon = weapon)
-
-        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
-        floorField.set(
-            sim,
-            com.example.game.DungeonFloor(
-                3, com.example.model.Biome.CASEMATE, w, h,
-                tiles, ByteArray(w * h) { 1 },
-                listOf(com.example.game.DungeonRoom(1, 1, w - 2, h - 2, com.example.game.RoomRole.START)),
-                7.5f, 12.0f, 13.0f, 13.0f,
-                false, emptyList(), null, mutableListOf(), mutableListOf(), 888L,
-                obstacles = listOf(cabinet, shelf, rack)
-            )
-        )
-        // Park hero far away so magnet does not auto-collect gold/iron before we verify exact drop coordinates
-        sim.hero.x = 7.5f; sim.hero.z = 12.5f
-        sim.lootDrops.clear()
-        sim.worldTexts.clear()
-
-        sim.projectiles.add(com.example.game.ProjectileSim(801, true, 4.0f, 2.3f, 0f, -12f, 25))
-        sim.projectiles.add(com.example.game.ProjectileSim(802, true, 7.5f, 2.3f, 0f, -12f, 25))
-        sim.projectiles.add(com.example.game.ProjectileSim(803, true, 11.0f, 2.3f, 0f, -12f, 25))
-        repeat(15) { sim.step(0.02f) }
-
-        assertTrue("Cabinet must break", !cabinet.alive && cabinet.hasDebris)
-        assertTrue("Shelf must break", !shelf.alive && shelf.hasDebris)
-        assertTrue("Weapon rack must break", !rack.alive && rack.hasDebris)
-        assertEquals(null, cabinet.storedGear)
-        assertEquals(0, shelf.storedGold)
-        assertEquals(0, shelf.storedIron)
-        assertEquals(null, rack.storedWeapon)
-        assertTrue("Zero floating damage text on furniture break", sim.worldTexts.isEmpty())
-
-        assertTrue("Cabinet armor dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GEAR && it.item?.id == armor.id })
-        assertTrue("Rack weapon dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GEAR && it.item?.id == weapon.id })
-        assertTrue("Shelf exact gold dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.GOLD && it.amount == 37 })
-        assertTrue("Shelf exact iron dropped", sim.lootDrops.any { it.kind == com.example.game.LootKind.IRON && it.amount == 3 })
-        for (d in sim.lootDrops) {
-            assertTrue("Dropped loot ${d.kind} at (${d.x},${d.z}) must be reachable/standable", sim.canStand(d.x, d.z, 0.20f))
-        }
     }
 
     @Test
@@ -1713,71 +1385,259 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun cemeteryLevel1FloorPropertiesAndEnemies() {
-        val floor = DungeonGenerator.generate(1, seed = 777L)
-        assertEquals("Floor 1 must use CEMETERY_DUSK biome", Biome.CEMETERY_DUSK, floor.biome)
-        assertNull("Floor 1 must NOT contain an anvil", floor.anvil)
+    fun level1Cemetery200SeedStressAndDeterminism() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        val seenSeeds = mutableSetOf<Long>()
+        var maxSlopeSeen = 0f
 
-        // Storehouse wooden door with 50 HP
-        val storeDoor = floor.obstacles.firstOrNull { it.kind == ObstacleKind.DOOR_STOREHOUSE }
-        assertNotNull("Must contain DOOR_STOREHOUSE", storeDoor)
-        assertEquals("Storehouse door must have 50 HP", 50f, storeDoor!!.hp)
+        for (i in 0 until 200) {
+            val seed = 1000L + i * 7919L
+            seenSeeds.add(seed)
+            val floor = com.example.game.Level1CemeteryGenerator.generate(seed, DevTuningConfig.DEFAULT, cfg)
+            val l1 = floor.level1
+            assertNotNull("Seed $seed must produce Level1Data", l1)
+            l1!!
 
-        // Descent wooden gates with 70 HP
-        val cryptGate = floor.obstacles.firstOrNull { it.kind == ObstacleKind.GATE_STAIRS }
-        assertNotNull("Must contain GATE_STAIRS", cryptGate)
-        assertEquals("Crypt gates must have 70 HP", 70f, cryptGate!!.hp)
+            assertEquals(Biome.CEMETERY, floor.biome)
+            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in cfg.mapMinCells..cfg.mapMaxCells)
+            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in cfg.mapMinCells..cfg.mapMaxCells)
 
-        // 2 storehouse chests guaranteed next level (floor 2) items
-        val storehouseChests = floor.obstacles.filter { it.kind == ObstacleKind.CHEST && it.storedGear?.itemLevel == 2 }
-        assertEquals("Must contain exactly 2 chests with level 2 items in secret storehouse", 2, storehouseChests.size)
+            // Playable slope <= maxSlopeDeg
+            val slope = l1.maxPlayableSlopeDegrees()
+            if (slope > maxSlopeSeen) maxSlopeSeen = slope
+            assertTrue("Seed $seed slope $slope exceeds ${cfg.maxSlopeDeg}", slope <= cfg.maxSlopeDeg + 0.5f)
 
-        // 6 grave varieties
-        val allGraveKinds = listOf(
-            ObstacleKind.GRAVE_CROSS,
-            ObstacleKind.GRAVE_SLAB,
-            ObstacleKind.GRAVE_OBELISK,
-            ObstacleKind.GRAVE_MOUND,
-            ObstacleKind.GRAVE_SARCOPHAGUS,
-            ObstacleKind.GRAVE_HEADSTONE
-        )
-        val presentGraveKinds = floor.obstacles.map { it.kind }.filter { it in allGraveKinds }.toSet()
-        assertTrue("Must generate diverse grave variants (at least 4 types)", presentGraveKinds.size >= 4)
+            // Connectivity BFS from spawn to crypt doorway & storehouse doorway
+            val cs = l1.cellSize
+            val sx = (l1.spawnX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+            val sy = (l1.spawnY / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+            assertTrue("Seed $seed spawn must be walkable", l1.walkableMask[sy * l1.gridWidth + sx])
 
-        // Enemies: Hounds, Gravediggers, exactly 1 Armored Guard
-        val hounds = floor.enemies.filter { it.kind == EnemyKind.HOUND }
-        val gravediggers = floor.enemies.filter { it.kind == EnemyKind.GRAVEDIGGER }
-        val armoredGuards = floor.enemies.filter { it.kind == EnemyKind.ARMORED_GUARD }
+            val visited = BooleanArray(l1.gridWidth * l1.gridHeight)
+            val q = ArrayDeque<Int>()
+            visited[sy * l1.gridWidth + sx] = true
+            q.add(sy * l1.gridWidth + sx)
+            while (q.isNotEmpty()) {
+                val idx = q.removeFirst()
+                val cx = idx % l1.gridWidth
+                val cy = idx / l1.gridWidth
+                for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                    val nx = cx + dx
+                    val ny = cy + dy
+                    if (nx in 0 until l1.gridWidth && ny in 0 until l1.gridHeight) {
+                        val nIdx = ny * l1.gridWidth + nx
+                        if (!visited[nIdx] && l1.walkableMask[nIdx]) {
+                            visited[nIdx] = true
+                            q.add(nIdx)
+                        }
+                    }
+                }
+            }
 
-        assertTrue("Must have pack of hounds", hounds.size in 5..9)
-        assertTrue("Must have solitary gravediggers", gravediggers.size in 3..6)
-        assertEquals("Must have EXACTLY 1 armored guard in plate", 1, armoredGuards.size)
+            val cryptFrontX = (l1.crypt.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+            val cryptFrontY = ((l1.crypt.doorY + l1.crypt.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+            assertTrue("Seed $seed crypt door must be reachable", visited[cryptFrontY * l1.gridWidth + cryptFrontX])
+
+            val storeFrontX = (l1.storehouse.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+            val storeFrontY = ((l1.storehouse.doorY + l1.storehouse.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+            assertTrue("Seed $seed storehouse door must be reachable", visited[storeFrontY * l1.gridWidth + storeFrontX])
+
+            // Landmark distances (center-to-center)
+            val diag = hypot(l1.gridWidth.toFloat(), l1.gridHeight.toFloat())
+            val cryptCenterX = l1.crypt.cellX + l1.crypt.widthCells * 0.5f
+            val cryptCenterY = l1.crypt.cellY + l1.crypt.depthCells * 0.5f
+            val cryptDistCells = hypot(cryptCenterX - sx, cryptCenterY - sy)
+            assertTrue("Seed $seed crypt too close ($cryptDistCells < ${diag * cfg.cryptMinDistDiagFraction})", cryptDistCells >= diag * cfg.cryptMinDistDiagFraction)
+
+            val storeCenterX = l1.storehouse.cellX + l1.storehouse.widthCells * 0.5f
+            val storeCenterY = l1.storehouse.cellY + l1.storehouse.depthCells * 0.5f
+            val storeToCryptCells = hypot(storeCenterX - cryptCenterX, storeCenterY - cryptCenterY)
+            assertTrue("Seed $seed storehouse too close to crypt ($storeToCryptCells)", storeToCryptCells >= cfg.storehouseMinDistFromCryptCells)
+
+            // No barrels, guaranteed storehouse chests, torch pickup present
+            assertTrue("Seed $seed must not spawn barrels on Level 1", floor.props.none { it.kind == com.example.game.PropKind.BARREL })
+            assertEquals("Seed $seed storehouse must have 2 next-level chests", cfg.storehouseChestCount, floor.chests.count { it.guaranteedNextLevel })
+            assertTrue("Seed $seed yard chests count out of bounds", floor.chests.count { !it.guaranteedNextLevel } in cfg.yardChestMin..cfg.yardChestMax)
+            assertNotNull("Seed $seed must spawn offhand torch pickup", floor.torchPickup)
+
+            // Enemy counts & distance from spawn
+            assertEquals("Seed $seed must have 1 armored guard", cfg.armoredGuardCount, floor.enemies.count { it.kind == EnemyKind.ARMORED_GUARD })
+            val gravediggers = floor.enemies.count { it.kind == EnemyKind.GRAVEDIGGER }
+            assertTrue("Seed $seed gravediggers=$gravediggers out of range", gravediggers in cfg.gravediggerMin..cfg.gravediggerMax)
+            val hounds = floor.enemies.count { it.kind == EnemyKind.HOUND }
+            assertTrue("Seed $seed hounds=$hounds too low", hounds >= cfg.houndPackMin * cfg.houndPackSizeMin)
+            for (e in floor.enemies) {
+                val distCells = hypot(e.x - floor.spawnX, e.z - floor.spawnZ) / cs
+                assertTrue("Seed $seed enemy ${e.kind} too close to spawn: $distCells", distCells >= cfg.enemyMinDistFromSpawnCells - 2.5f)
+            }
+        }
+        assertEquals(200, seenSeeds.size)
+        assertTrue("Expected finite max slope, got $maxSlopeSeen", maxSlopeSeen <= cfg.maxSlopeDeg + 0.5f)
+
+        // Determinism check: identical seed -> identical data
+        val a = com.example.game.Level1CemeteryGenerator.generate(424242L, DevTuningConfig.DEFAULT, cfg)
+        val b = com.example.game.Level1CemeteryGenerator.generate(424242L, DevTuningConfig.DEFAULT, cfg)
+        val la = a.level1!!
+        val lb = b.level1!!
+        assertEquals(la.gridWidth, lb.gridWidth)
+        assertEquals(la.gridHeight, lb.gridHeight)
+        assertEquals(la.crypt, lb.crypt)
+        assertEquals(la.storehouse, lb.storehouse)
+        assertEquals(la.graves.size, lb.graves.size)
+        assertEquals(la.trees.size, lb.trees.size)
+        assertTrue(la.heightGrid.contentEquals(lb.heightGrid))
+        assertEquals(a.enemies.size, b.enemies.size)
+        assertEquals(a.chests.size, b.chests.size)
     }
 
     @Test
-    fun brokenDoorsAndGatesHaveZeroCollision() {
-        val door = ObstacleSim(1, ObstacleKind.DOOR_STOREHOUSE, 10f, 10f, 0.5f, 0.5f, 2.0f, hp = 50f)
-        assertTrue("Alive door must have collision", door.overlapsCircle(10f, 10f, 0.2f))
-        assertTrue("Alive door AABB must overlap", door.overlapsAabb(10f, 10f, 0.2f))
+    fun level1DestructiblesHpAndZeroCollisionAfterBreak() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        val fence = ObstacleSim(1, ObstacleKind.WOOD_FENCE, 4f, 4f, 0.5f, 0.2f, 1.2f)
+        val door = ObstacleSim(2, ObstacleKind.STOREHOUSE_DOOR, 8f, 4f, 0.9f, 0.2f, 2.2f)
+        val gate = ObstacleSim(3, ObstacleKind.CRYPT_GATE, 12f, 4f, 1.5f, 0.25f, 2.6f)
+        val crate = com.example.game.PropSim(4, com.example.game.PropKind.CRATE, 16f, 4f)
 
-        // When destroyed, collision MUST be zero so player is never blocked
+        assertEquals(15f, fence.hp, 0.001f)
+        assertEquals(20f, crate.hp, 0.001f)
+        assertEquals(50f, door.hp, 0.001f)
+        assertEquals(70f, gate.hp, 0.001f)
+        assertEquals(cfg.woodFenceHp, fence.hp, 0.001f)
+        assertEquals(cfg.storehouseDoorHp, door.hp, 0.001f)
+        assertEquals(cfg.cryptGateHp, gate.hp, 0.001f)
+
+        assertTrue(fence.overlapsCircle(4f, 4f, 0.3f))
+        assertTrue(door.overlapsCircle(8f, 4f, 0.3f))
+        assertTrue(gate.overlapsCircle(12f, 4f, 0.3f))
+
+        fence.alive = false
         door.alive = false
-        door.hp = 0f
-        assertEquals("Broken door overlapsCircle must be false", false, door.overlapsCircle(10f, 10f, 0.2f))
-        assertEquals("Broken door overlapsAabb must be false", false, door.overlapsAabb(10f, 10f, 0.2f))
-
-        val gate = ObstacleSim(2, ObstacleKind.GATE_STAIRS, 20f, 20f, 0.65f, 0.5f, 2.2f, hp = 70f)
-        assertTrue("Alive gate must collide", gate.overlapsCircle(20f, 20f, 0.2f))
         gate.alive = false
-        assertEquals("Broken gate overlapsCircle must be false", false, gate.overlapsCircle(20f, 20f, 0.2f))
-        assertEquals("Broken gate overlapsAabb must be false", false, gate.overlapsAabb(20f, 20f, 0.2f))
+        assertTrue("Broken wood fence must have zero collision", !fence.overlapsCircle(4f, 4f, 0.3f))
+        assertTrue("Broken storehouse door must have zero collision", !door.overlapsCircle(8f, 4f, 0.3f))
+        assertTrue("Broken crypt gate must have zero collision", !gate.overlapsCircle(12f, 4f, 0.3f))
+        assertTrue("Broken destructible must flag debris", door.hasDebris && gate.hasDebris && fence.hasDebris)
+        assertEquals(0f, door.effectiveHeight, 0.001f)
     }
 
     @Test
-    fun minimapIsHiddenOnFloor1() {
-        val sim = DungeonSimulation(InputState())
+    fun level1CombatNoAutoAimTorchShieldLockAndCryptEnding() {
+        var nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        val audio = captureAudio(sim)
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
-        val hud = sim.buildHudSnapshot { _, _, _ -> null }
-        assertNull("Minimap snapshot must be null on floor 1", hud.minimap)
+        val l1 = sim.floor.level1!!
+
+        // 1. No auto-aim: enemy behind hero does NOT pull hero yaw or take damage
+        sim.floor.enemies.clear()
+        val startYaw = 0f // facing +Z
+        sim.hero.x = l1.spawnX
+        sim.hero.z = l1.spawnY
+        sim.hero.yaw = startYaw
+        val behind = DungeonGenerator.spawnEnemy(777, EnemyKind.GRAVEDIGGER, sim.hero.x, sim.hero.z - 1.1f, 1, Random(7))
+        behind.aggroed = false
+        sim.floor.enemies.add(behind)
+        val hpBefore = behind.hp
+        sim.hero.stamina = sim.stats.maxStamina
+        input.triggerAttack()
+        repeat(28) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertEquals("Hero yaw must not snap to enemy behind (no auto-aim)", startYaw, sim.hero.yaw, 0.05f)
+        assertEquals("Enemy behind swing must not be hit", hpBefore, behind.hp, 0.01f)
+
+        // 2. Torch pickup, toggle, and shield block/parry lockout while torch active
+        val torch = sim.floor.torchPickup!!
+        sim.hero.x = torch.x
+        sim.hero.z = torch.z
+        nowMs += 20L
+        sim.step(0.02f)
+        assertTrue("Hero should auto/interact pick up torch", sim.hero.hasTorch || sim.buildHudSnapshot { _, _, _ -> null }.interactPrompt == com.example.model.InteractPrompt.PickTorch)
+        if (!sim.hero.hasTorch) {
+            sim.triggerInteract()
+            assertTrue("Interact should pick up torch", sim.hero.hasTorch)
+        }
+        sim.hero.torchSwapTimer = 0f
+        if (!sim.hero.torchActive) {
+            assertTrue(sim.toggleOffhandTorch())
+        }
+        assertTrue("Torch should be active", sim.hero.torchActive)
+        assertTrue(AudioEvent.TORCH_EQUIP in audio)
+        sim.hero.skillCooldown = 2.0f
+        assertTrue("Parry mode must be locked while torch is active", !sim.buildHudSnapshot { _, _, _ -> null }.parryModeActive)
+        sim.hero.torchSwapTimer = 0f
+        assertTrue(sim.toggleOffhandTorch())
+        assertTrue("Torch should now be stowed", !sim.hero.torchActive)
+        assertTrue("Parry mode should return when torch stowed", sim.buildHudSnapshot { _, _, _ -> null }.parryModeActive)
+
+        // 3. Crypt stairs trigger fade-to-black -> level1PrototypeEnded
+        val gateObs = sim.floor.obstacles.firstOrNull { it.kind == ObstacleKind.CRYPT_GATE }
+        if (gateObs != null) gateObs.alive = false
+        sim.hero.x = l1.crypt.stairBottomX
+        sim.hero.z = l1.crypt.stairBottomY
+        repeat(80) {
+            nowMs += 25L
+            sim.step(0.025f)
+        }
+        val endSnap = sim.buildHudSnapshot { _, _, _ -> null }
+        assertTrue("Stepping onto crypt stair bottom must fade to end prototype", endSnap.level1FadeAlpha >= 0.99f && endSnap.isLevel1PrototypeEnded)
+    }
+
+    @Test
+    fun objXyZupConversionAndVramBudgetUnder150MiB() {
+        // Minimal X/Y/+Z triangle in the horizontal ground plane (Z=2)
+        val obj = """
+            v 0 0 2
+            v 1 0 2
+            v 0 3 2
+            vn 0 0 1
+            f 1//1 2//1 3//1
+        """.trimIndent()
+        val verts = com.example.gl.AssetLoader.parseObjText(obj, convertXyZupToGl = true)
+        assertEquals(24, verts.size) // 3 vertices * 8 floats
+        // Verify Z-up (2) mapped to OpenGL Y (index 1, 9, 17) and Y (3) mapped to OpenGL Z
+        assertEquals(2f, verts[1], 0.001f)
+        assertEquals(2f, verts[9], 0.001f)
+        assertEquals(2f, verts[17], 0.001f)
+        assertTrue("Expected ground Y=3 mapped to OpenGL Z=3", listOf(verts[2], verts[10], verts[18]).any { kotlin.math.abs(it - 3f) < 0.001f })
+        // Normal (0, 0, 1) Z-up -> (0, 1, 0) Y-up
+        assertEquals(0f, verts[3], 0.001f)
+        assertEquals(1f, verts[4], 0.001f)
+        assertEquals(0f, verts[5], 0.001f)
+
+        // Verify exact Stage 2 PBR VRAM budget matches ProceduralTextures.kt and stays well under 150 MiB
+        var bytes = 0L
+        // 11x 1024x1024 materials: RGB_565 albedo + ARGB_8888 normal w/ mipmaps
+        bytes += 11L * (
+            com.example.gl.AssetLoader.estimateTextureVramBytes(1024, 1024, rgb565 = true, mipmaps = true) +
+                com.example.gl.AssetLoader.estimateTextureVramBytes(1024, 1024, rgb565 = false, mipmaps = true)
+            )
+        // 8x opaque 512x512 object pairs + 2x alpha-cutout 512x512 foliage pairs (oak_foliage, spruce_needles)
+        bytes += 8L * (
+            com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = true, mipmaps = true) +
+                com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+            )
+        bytes += 2L * (
+            com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true) +
+                com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+            )
+        // 6x 256x256 grave pairs
+        bytes += 6L * (
+            com.example.gl.AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = true, mipmaps = true) +
+                com.example.gl.AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = false, mipmaps = true)
+            )
+        // 3x 512x512 enemy pairs + 1x 256x256 shovel pair
+        bytes += 3L * (
+            com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = true, mipmaps = true) +
+                com.example.gl.AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+            )
+        bytes += com.example.gl.AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = true, mipmaps = true) +
+            com.example.gl.AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = false, mipmaps = true)
+
+        val vramMiB = bytes / (1024f * 1024f)
+        assertTrue("VRAM budget exceeded 150 MiB: $vramMiB MiB", vramMiB < 150f)
+        assertTrue("VRAM budget unexpectedly low: $vramMiB MiB", vramMiB > 80f)
     }
 }

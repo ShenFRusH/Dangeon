@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.model.MinimapSnapshot
 import com.example.ui.theme.AntiqueBrass
 import com.example.ui.theme.AshLinen
 import com.example.ui.theme.BloodCrimson
@@ -309,90 +308,6 @@ fun GothicBar(
                 fontWeight = FontWeight.Bold,
                 color = ParchmentInk
             )
-        }
-    }
-}
-
-@Composable
-fun DungeonMinimap(
-    snapshot: MinimapSnapshot,
-    modifier: Modifier = Modifier,
-    sizeDp: Dp = 96.dp
-) {
-    val cd = stringResource(R.string.cd_minimap)
-    Box(
-        modifier = modifier
-            .size(sizeDp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(ObsidianVoid.copy(alpha = 0.78f))
-            .border(1.dp, BrassDim, RoundedCornerShape(6.dp))
-            .semantics { contentDescription = cd }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
-            val viewTiles = 26f
-            val cell = size.width / viewTiles
-            val half = viewTiles * 0.5f
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-
-            val minX = (snapshot.heroX - half).toInt().coerceAtLeast(0)
-            val maxX = (snapshot.heroX + half).toInt().coerceAtMost(snapshot.width - 1)
-            val minZ = (snapshot.heroZ - half).toInt().coerceAtLeast(0)
-            val maxZ = (snapshot.heroZ + half).toInt().coerceAtMost(snapshot.height - 1)
-
-            // Rotate coordinates by -45° so minimap aligns visually with the isometric camera!
-            val cosR = 0.7071f
-            val sinR = 0.7071f
-            fun toMap(wx: Float, wz: Float): Offset {
-                val dx = wx - snapshot.heroX
-                val dz = wz - snapshot.heroZ
-                // Screen right = (+dx - dz), screen down = (+dx + dz)
-                val sx = (dx - dz) * cosR * cell * 0.85f
-                val sy = (dx + dz) * sinR * cell * 0.85f
-                return Offset(cx + sx, cy + sy)
-            }
-
-            val tileDraw = cell * 0.92f
-            for (z in minZ..maxZ) {
-                for (x in minX..maxX) {
-                    val v = snapshot.explored[z * snapshot.width + x]
-                    if (v == 0.toByte()) continue
-                    val pt = toMap(x + 0.5f, z + 0.5f)
-                    if (pt.x < -tileDraw || pt.x > size.width + tileDraw || pt.y < -tileDraw || pt.y > size.height + tileDraw) continue
-                    val col = if (v == 2.toByte()) Color(0xFF5D4E42) else Color(0xFF2B2420)
-                    drawRect(col, topLeft = Offset(pt.x - tileDraw * 0.5f, pt.y - tileDraw * 0.5f), size = Size(tileDraw, tileDraw))
-                }
-            }
-
-            // Anvil
-            if (snapshot.anvilExplored && snapshot.anvilX != null && snapshot.anvilZ != null) {
-                drawCircle(TorchEmber, radius = 3.6f, center = toMap(snapshot.anvilX, snapshot.anvilZ))
-            }
-
-            // Stairs
-            if (snapshot.stairsExplored) {
-                val sp = toMap(snapshot.stairsX, snapshot.stairsZ)
-                drawRect(BrassBright, topLeft = Offset(sp.x - 3.5f, sp.y - 3.5f), size = Size(7f, 7f))
-            }
-
-            // Enemies
-            var i = 0
-            while (i + 1 < snapshot.enemyCoords.size) {
-                val ep = toMap(snapshot.enemyCoords[i], snapshot.enemyCoords[i + 1])
-                drawCircle(CrimsonBright, radius = 2.6f, center = ep)
-                i += 2
-            }
-
-            // Boss marker (even faintly pulsing)
-            snapshot.bossCoord?.let { (bx, bz) ->
-                val bp = toMap(bx, bz)
-                drawCircle(CrimsonBright, radius = 5.0f, center = bp)
-                drawCircle(ParchmentInk, radius = 5.0f, center = bp, style = Stroke(width = 1.2f))
-            }
-
-            // Hero dot
-            drawCircle(ParchmentInk, radius = 3.8f, center = Offset(cx, cy))
-            drawCircle(ObsidianVoid, radius = 1.4f, center = Offset(cx, cy))
         }
     }
 }

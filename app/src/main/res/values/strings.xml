@@ -67,7 +67,6 @@
     <string name="hud_anvil_prompt">Полевая наковальня</string>
     <string name="hud_pickup_prompt">Подобрать: %1$s</string>
     <string name="hud_rack_weapon_prompt">Снять со стойки: %1$s</string>
-    <string name="hud_open_chest_prompt">Открыть сундук</string>
     <string name="hud_bag_full">Сумка полна — переплавьте лишнее</string>
     <string name="hud_bag_counter">%1$d / %2$d</string>
 
@@ -132,7 +131,6 @@
     <!-- Content descriptions -->
     <string name="cd_camp_backdrop">Мрачные врата Чёрного Удела ночью у костра</string>
     <string name="cd_forge_banner">Средневековая полевая кузница с наковальней и горном</string>
-    <string name="cd_minimap">Мини-карта исследованных комнат</string>
 
     <!-- Stage 1 Greybox Sandbox Polygon -->
     <string name="camp_sandbox_button">Полигон</string>
@@ -198,4 +196,31 @@
     <string name="update_err_rate_limit">Превышен лимит запросов GitHub. Попробуйте позже.</string>
     <string name="update_err_installer">Не удалось открыть системный установщик Android.</string>
     <string name="update_no_notes">Описание изменений не указано.</string>
+
+    <!-- Level 1 Cemetery (v1.2.0) -->
+    <string name="hud_torch_on">Факел</string>
+    <string name="hud_torch_off">Убран</string>
+    <string name="hud_torch_cd">Переключить факел в левой руке</string>
+    <string name="hud_open_chest_prompt">Открыть сундук</string>
+    <string name="hud_open_next_level_chest_prompt">Открыть сундук хранилища</string>
+    <string name="hud_pick_torch_prompt">Подобрать факел</string>
+    <string name="inventory_torch_active">Факел: в руке (щит недоступен)</string>
+    <string name="inventory_torch_sheathed">Факел: убран</string>
+    <string name="settings_debug_section">Отладка (прототип)</string>
+    <string name="settings_debug_level1_toggle">Отладочная панель кладбища</string>
+    <string name="settings_debug_level1_hint">Показывает сид, сетку, координаты ориентиров, таймер, draw calls, VRAM и тесты генерации.</string>
+    <string name="level1_debug_title">Отладка · Кладбище</string>
+    <string name="level1_debug_seed">Сид: %1$d</string>
+    <string name="level1_debug_grid">Сетка: %1$d×%2$d (%3$.0f×%4$.0f м)</string>
+    <string name="level1_debug_graves">Могилы: %1$s</string>
+    <string name="level1_debug_landmarks">Склеп: (%1$d,%2$d) · Склад: (%3$d,%4$d)</string>
+    <string name="level1_debug_perf">Таймер: %1$s · DC: %2$d · VRAM: %3$.1f МиБ</string>
+    <string name="level1_debug_regen">Перегенерировать</string>
+    <string name="level1_debug_stress_test">Тест 200 сидов</string>
+    <string name="level1_debug_stress_running">Проверка 200 сидов…</string>
+    <string name="level1_debug_stress_pass">200/200 OK · макс. склон %1$.1f° · %2$d мс</string>
+    <string name="level1_debug_stress_fail">Ошибок: %1$d/200 (см. %2$s)</string>
+    <string name="level1_end_title">Конец локации 1 (прототип)</string>
+    <string name="level1_end_subtitle">Вы спустились по ступеням склепа. Переход на следующую локацию будет добавлен позже.</string>
+    <string name="level1_end_restart">Перезапустить</string>
 </resources>

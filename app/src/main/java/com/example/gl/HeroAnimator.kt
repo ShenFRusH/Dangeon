@@ -68,8 +68,10 @@ class HeroPose {
     var shieldPitch = 0f
     var shieldRoll = 0f
 
-    // Whether the right (shield) hand is currently holding the healing flask
+    // Whether the right (shield) hand is currently holding the healing flask or offhand torch
     var holdingFlask = false
+    var holdingTorch = false
+    var torchRaiseAlpha = 0f
 
     // Secondary cloak hinges (positive X swings backward toward -Z)
     var cloakUpperPitch = 10f
@@ -103,6 +105,8 @@ class HeroPose {
         weaponPitch = 0f; weaponRoll = 0f; weaponYaw = 0f
         shieldPushZ = 0f; shieldYaw = 0f; shieldPitch = 0f; shieldRoll = 0f
         holdingFlask = false
+        holdingTorch = false
+        torchRaiseAlpha = 0f
         cloakUpperPitch = 10f; cloakLowerPitch = 8f; cloakRoll = 0f
         extraSpinYaw = 0f
         swingActive = false
@@ -436,6 +440,18 @@ class HeroAnimator {
         if (h.flaskAnimTimer > 0f && h.dashTimer <= 0f) {
             val p = (1f - (h.flaskAnimTimer / h.flaskAnimDuration.coerceAtLeast(0.1f))).coerceIn(0f, 1f)
             applyFlaskDrink(p, hasShield)
+        } else if (h.torchActive && h.dashTimer <= 0f) {
+            // 5a. Offhand Torch held high in the right (+X) hand, displacing the shield
+            val swapDur = com.example.game.LEVEL1_CONFIG.torchSwapDurationSec.coerceAtLeast(0.05f)
+            val raise = (1f - (h.torchSwapTimer / swapDur)).coerceIn(0f, 1f)
+            val ease = easeOutCubic(raise)
+            pose.holdingTorch = true
+            pose.torchRaiseAlpha = ease
+            val bob = sin(t * 2.6f) * 2.0f
+            pose.rightArmPitch = lerp(pose.rightArmPitch, -64f + bob, ease)
+            pose.rightArmRoll = lerp(pose.rightArmRoll, 16f, ease)
+            pose.rightArmYaw = lerp(pose.rightArmYaw, -12f, ease)
+            pose.rightElbowPitch = lerp(pose.rightElbowPitch, -48f - bob * 0.6f, ease)
         }
 
         // 5b. Shield Block / Parry Braced Guard (right shield raised forward, left weapon ready edge-forward)

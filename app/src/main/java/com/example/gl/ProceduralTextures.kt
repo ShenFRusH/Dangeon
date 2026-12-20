@@ -13,14 +13,59 @@ import com.example.R
 import kotlin.random.Random
 
 class TextureAtlas(context: Context, private val lit: LitProgram) {
-    private val allTextureIds = ArrayList<Int>(32)
+    private val allTextureIds = ArrayList<Int>(72)
+    private val ownedMeshes = ArrayList<GlMesh>(8)
+    var estimatedVramBytes: Long = 0L
+        private set
 
+    // Stage 2 material textures (1024x1024 seamless albedo RGB_565 + normal ARGB_8888)
+    val dirtMud01: Int
+    val dirtMud02: Int
+    val autumnGrass01: Int
+    val autumnGrass02: Int
+    val fallenLeaves01: Int
+    val fallenLeaves02: Int
+    val brickPillar: Int
+    val rustedIron: Int
+    val weatheredWood: Int
+    val mossyStone: Int
+    val cryptSteps: Int
+
+    // Normal map texture IDs exposed for TerrainProgram multi-texture splatting
+    val dirtMud01Normal: Int
+    val autumnGrass01Normal: Int
+    val fallenLeaves01Normal: Int
+
+    // Stage 2 object textures (512x512)
+    val oakBark: Int
+    val oakFoliage: Int
+    val spruceNeedles: Int
+    val crate: Int
+    val woodFence: Int
+    val ironFence: Int
+    val cryptGate: Int
+    val storehouseDoor: Int
+    val torchTex: Int
+    val debris: Int
+
+    // Grave variants 0..5 (256x256 + .obj models)
+    val graveTextures: List<Int>
+    val graveMeshes: List<GlMesh>
+
+    // Enemy textures & gravedigger shovel .obj
+    val houndTex: Int
+    val gravediggerTex: Int
+    val armoredGuardTex: Int
+    val shovelTex: Int
+    val shovelMesh: GlMesh
+
+    // Legacy aliases preserved for existing camp/sandbox/hero/prop calls
     val stoneFloor: Int
     val stoneWall: Int
     val wood: Int
-    val carpet: Int
     val iron: Int
-    val stairs: Int
+
+    // VFX & UI utility textures
     val white: Int
     val radialGlow: Int
     val slashStreak: Int
@@ -32,32 +77,148 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     val campBackdropAspect: Float
 
     init {
-        stoneFloor = loadPbrDrawable(
-            context, R.drawable.img_stone_floor_1797592980410,
-            albedoSize = 1024, mapSize = 512, profile = PbrSurfaceProfile.STONE_FLOOR,
-            albedoGain = 1.12f, macroNoise = true
-        )
-        stoneWall = loadPbrDrawable(
-            context, R.drawable.img_stone_wall_1797592980104,
-            albedoSize = 1024, mapSize = 512, profile = PbrSurfaceProfile.STONE_WALL,
-            albedoGain = 1.16f, macroNoise = true
-        )
-        wood = loadPbrDrawable(
-            context, R.drawable.img_dark_wood_1797695021394,
-            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.DARK_WOOD,
-            albedoGain = 1.38f
-        )
-        carpet = loadPbrDrawable(
-            context, R.drawable.img_crimson_carpet_1797695020455,
-            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.WOVEN_CARPET,
-            albedoGain = 1.18f
-        )
-        iron = loadPbrDrawable(
-            context, R.drawable.img_forged_iron_1797695019886,
-            albedoSize = 512, mapSize = 512, profile = PbrSurfaceProfile.FORGED_IRON,
-            albedoGain = 1.30f
-        )
-        stairs = uploadPbr(createStairsBitmap(512), PbrSurfaceProfile.STONE_STAIRS, repeat = false, mapSize = 512)
+        fun loadMat(name: String, fallbackColor: Int, nScale: Float = 1.0f, macro: Boolean = true): Pair<Int, Int> {
+            val pair = AssetLoader.loadPbrPair(
+                context = context,
+                lit = lit,
+                track = ::track,
+                albedoAsset = "textures/materials/${name}_albedo.png",
+                normalAsset = "textures/materials/${name}_normal.png",
+                repeat = true,
+                alphaAlbedo = false,
+                normalScale = nScale,
+                macroNoise = macro,
+                fallbackColor = fallbackColor
+            )
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(1024, 1024, rgb565 = true, mipmaps = true)
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(1024, 1024, rgb565 = false, mipmaps = true)
+            return pair
+        }
+
+        fun loadObjTex(name: String, fallbackColor: Int, alpha: Boolean = false, repeat: Boolean = true): Int {
+            val (albedoId, _) = AssetLoader.loadPbrPair(
+                context = context,
+                lit = lit,
+                track = ::track,
+                albedoAsset = "textures/objects/${name}_albedo.png",
+                normalAsset = "textures/objects/${name}_normal.png",
+                repeat = repeat,
+                alphaAlbedo = alpha,
+                normalScale = 1.0f,
+                macroNoise = false,
+                fallbackColor = fallbackColor
+            )
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = !alpha, mipmaps = true)
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+            return albedoId
+        }
+
+        val mDirt1 = loadMat("dirt_mud_01", Color.rgb(66, 52, 42))
+        dirtMud01 = mDirt1.first
+        dirtMud01Normal = mDirt1.second
+
+        dirtMud02 = loadMat("dirt_mud_02", Color.rgb(54, 43, 35)).first
+
+        val mGrass1 = loadMat("autumn_grass_01", Color.rgb(82, 72, 44))
+        autumnGrass01 = mGrass1.first
+        autumnGrass01Normal = mGrass1.second
+
+        autumnGrass02 = loadMat("autumn_grass_02", Color.rgb(68, 60, 38)).first
+
+        val mLeaves1 = loadMat("fallen_leaves_01", Color.rgb(104, 62, 34))
+        fallenLeaves01 = mLeaves1.first
+        fallenLeaves01Normal = mLeaves1.second
+
+        fallenLeaves02 = loadMat("fallen_leaves_02", Color.rgb(92, 54, 30)).first
+        brickPillar = loadMat("brick_pillar", Color.rgb(78, 70, 66)).first
+        rustedIron = loadMat("rusted_iron", Color.rgb(86, 82, 80)).first
+        weatheredWood = loadMat("weathered_wood", Color.rgb(88, 64, 44)).first
+        mossyStone = loadMat("mossy_stone", Color.rgb(70, 74, 66)).first
+        cryptSteps = loadMat("crypt_steps", Color.rgb(64, 66, 68)).first
+
+        // Preserve aliases for existing renderers
+        stoneFloor = mossyStone
+        stoneWall = brickPillar
+        wood = weatheredWood
+        iron = rustedIron
+
+        oakBark = loadObjTex("oak_bark", Color.rgb(72, 54, 40))
+        oakFoliage = loadObjTex("oak_foliage", Color.rgb(112, 62, 28), alpha = true, repeat = false)
+        spruceNeedles = loadObjTex("spruce_needles", Color.rgb(42, 58, 38), alpha = true, repeat = false)
+        crate = loadObjTex("crate", Color.rgb(94, 68, 44))
+        woodFence = loadObjTex("wood_fence", Color.rgb(84, 62, 42))
+        ironFence = loadObjTex("iron_fence", Color.rgb(78, 74, 72))
+        cryptGate = loadObjTex("crypt_gate", Color.rgb(76, 54, 38))
+        storehouseDoor = loadObjTex("storehouse_door", Color.rgb(82, 58, 40))
+        torchTex = loadObjTex("torch", Color.rgb(86, 58, 36))
+        debris = loadObjTex("debris", Color.rgb(76, 60, 46))
+
+        val gravesTexList = ArrayList<Int>(6)
+        val gravesMeshList = ArrayList<GlMesh>(6)
+        for (i in 1..6) {
+            val dir = "objects/graves/grave_0$i"
+            val (gTex, _) = AssetLoader.loadPbrPair(
+                context = context,
+                lit = lit,
+                track = ::track,
+                albedoAsset = "$dir/albedo.png",
+                normalAsset = "$dir/normal.png",
+                repeat = true,
+                alphaAlbedo = false,
+                normalScale = 1.0f,
+                macroNoise = false,
+                fallbackColor = Color.rgb(90, 88, 84)
+            )
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = true, mipmaps = true)
+            estimatedVramBytes += AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = false, mipmaps = true)
+            gravesTexList.add(gTex)
+
+            val mesh = AssetLoader.loadObjMesh(context, "$dir/grave_0$i.obj", convertXyZupToGl = true)
+            ownedMeshes.add(mesh)
+            gravesMeshList.add(mesh)
+        }
+        graveTextures = gravesTexList
+        graveMeshes = gravesMeshList
+
+        houndTex = AssetLoader.loadPbrPair(
+            context, lit, ::track,
+            "objects/enemies/hound_albedo.png",
+            "objects/enemies/hound_normal.png",
+            fallbackColor = Color.rgb(58, 44, 36)
+        ).first
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = true, mipmaps = true)
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+
+        gravediggerTex = AssetLoader.loadPbrPair(
+            context, lit, ::track,
+            "objects/enemies/gravedigger_albedo.png",
+            "objects/enemies/gravedigger_normal.png",
+            fallbackColor = Color.rgb(74, 60, 48)
+        ).first
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = true, mipmaps = true)
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+
+        armoredGuardTex = AssetLoader.loadPbrPair(
+            context, lit, ::track,
+            "objects/enemies/armored_guard_albedo.png",
+            "objects/enemies/armored_guard_normal.png",
+            fallbackColor = Color.rgb(94, 96, 102)
+        ).first
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = true, mipmaps = true)
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(512, 512, rgb565 = false, mipmaps = true)
+
+        shovelTex = AssetLoader.loadPbrPair(
+            context, lit, ::track,
+            "objects/enemies/shovel_albedo.png",
+            "objects/enemies/shovel_normal.png",
+            fallbackColor = Color.rgb(88, 72, 56)
+        ).first
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = true, mipmaps = true)
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = false, mipmaps = true)
+
+        shovelMesh = AssetLoader.loadObjMesh(context, "objects/enemies/gravedigger_shovel.obj", convertXyZupToGl = true)
+        ownedMeshes.add(shovelMesh)
+
         white = track(GlTextureHelper.upload2D(GlTextureHelper.createSolidBitmap(16, Color.WHITE), repeat = true, mipmap = false))
         radialGlow = track(GlTextureHelper.upload2D(createRadialGlowBitmap(128), repeat = false, mipmap = false))
         slashStreak = track(GlTextureHelper.upload2D(createSlashStreakBitmap(128), repeat = false, mipmap = false))
@@ -71,6 +232,10 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     }
 
     fun dispose() {
+        for (m in ownedMeshes) {
+            m.dispose()
+        }
+        ownedMeshes.clear()
         if (allTextureIds.isEmpty()) return
         val ids = IntArray(allTextureIds.size) { allTextureIds[it] }
         GLES20.glDeleteTextures(ids.size, ids, 0)
@@ -80,26 +245,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     private fun track(id: Int): Int {
         allTextureIds.add(id)
         return id
-    }
-
-    private fun loadPbrDrawable(
-        context: Context,
-        resId: Int,
-        albedoSize: Int,
-        mapSize: Int,
-        profile: PbrSurfaceProfile,
-        albedoGain: Float = 1.0f,
-        macroNoise: Boolean = false
-    ): Int {
-        val opts = BitmapFactory.Options().apply { inScaled = false }
-        val raw = BitmapFactory.decodeResource(context.resources, resId, opts)
-            ?: return track(GlTextureHelper.upload2D(GlTextureHelper.createSolidBitmap(64, Color.DKGRAY), repeat = true, mipmap = true))
-        val scaled = if (raw.width != albedoSize || raw.height != albedoSize) {
-            Bitmap.createScaledBitmap(raw, albedoSize, albedoSize, true).also { raw.recycle() }
-        } else {
-            raw
-        }
-        return uploadPbr(scaled, profile, repeat = true, mapSize = mapSize, albedoGain = albedoGain, macroNoise = macroNoise)
     }
 
     private fun loadBackdropDrawable(context: Context, resId: Int, maxDim: Int): Pair<Int, Float> {
@@ -118,78 +263,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         }
         val id = track(GlTextureHelper.upload2D(scaled, repeat = false, mipmap = false))
         return id to aspect
-    }
-
-    private fun uploadPbr(
-        src: Bitmap,
-        profile: PbrSurfaceProfile,
-        repeat: Boolean,
-        mapSize: Int,
-        albedoGain: Float = 1.0f,
-        macroNoise: Boolean = false
-    ): Int {
-        // Derive normal/ORM maps before albedo gain so bright highlights never clip relief
-        val (normalBmp, ormBmp) = PbrMapGenerator.generateBitmaps(src, mapSize, profile, wrap = repeat)
-        val albedoBmp = PbrMapGenerator.liftAlbedo(src, albedoGain)
-        if (albedoBmp !== src) src.recycle()
-
-        val albedoId = track(GlTextureHelper.upload2D(albedoBmp, repeat = repeat, mipmap = true))
-        val normalId = track(GlTextureHelper.upload2D(normalBmp, repeat = repeat, mipmap = true))
-        val ormId = track(GlTextureHelper.upload2D(ormBmp, repeat = repeat, mipmap = true))
-        lit.registerMaterial(albedoId, normalId, ormId, normalScale = 1.0f, macroNoise = macroNoise)
-        return albedoId
-    }
-
-    private fun createStairsBitmap(size: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val rng = Random(314)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val s = size / 128f
-        // Outer dressed stone rim
-        c.drawColor(Color.rgb(74, 68, 62))
-        val pad = 12f * s
-        val inner = size - pad * 2f
-        val steps = 6
-        val sh = inner / steps
-        for (i in 0 until steps) {
-            val top = pad + i * sh
-            val bot = pad + (i + 1) * sh
-            val shade = (98 - i * 14).coerceAtLeast(10)
-            p.shader = android.graphics.LinearGradient(
-                0f, top, 0f, bot,
-                Color.rgb((shade + 10).coerceAtMost(135), (shade + 5).coerceAtMost(126), shade),
-                Color.rgb((shade - 12).coerceAtLeast(4), (shade - 14).coerceAtLeast(4), (shade - 15).coerceAtLeast(4)),
-                Shader.TileMode.CLAMP
-            )
-            c.drawRect(pad, top, size - pad, bot, p)
-            p.shader = null
-            // Worn stone tread lip highlight & riser groove
-            p.color = Color.rgb((shade + 26).coerceAtMost(148), (shade + 20).coerceAtMost(138), (shade + 14).coerceAtMost(126))
-            c.drawRect(pad, top, size - pad, top + 3.2f * s, p)
-            p.color = Color.argb(145, 10, 9, 8)
-            c.drawRect(pad, bot - 2.0f * s, size - pad, bot, p)
-        }
-        // Subtle chiseled stone grain & wear speckle for crisp normal-map detail
-        val pts = FloatArray(1400 * 2)
-        for (i in 0 until 1400) {
-            pts[i * 2] = rng.nextFloat() * size
-            pts[i * 2 + 1] = rng.nextFloat() * size
-        }
-        p.strokeWidth = 1.6f * s
-        p.color = Color.argb(32, 18, 16, 14)
-        c.drawPoints(pts, 0, 1400, p)
-        p.color = Color.argb(26, 190, 182, 168)
-        c.drawPoints(pts, 1400, 1400, p)
-        // Weathered bronze stair border frame
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 6f * s
-        p.color = Color.rgb(174, 132, 60)
-        c.drawRect(pad, pad, size - pad, size - pad, p)
-        p.strokeWidth = 2f * s
-        p.color = Color.argb(130, 32, 24, 14)
-        c.drawRect(pad + 3.5f * s, pad + 3.5f * s, size - pad - 3.5f * s, size - pad - 3.5f * s, p)
-        return bmp
     }
 
     private fun createRadialGlowBitmap(size: Int): Bitmap {
@@ -213,14 +286,9 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         return bmp
     }
 
-    /**
-     * Feathered steel/air crescent smear: crisp outer leading edge (v=1), soft trailing fade (v=0),
-     * tapered smoothly at both arc ends (u=0..1).
-     */
     private fun createSlashStreakBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         for (y in 0 until size) {
-            // y=0 is top (v=0 -> inner), y=size-1 is bottom (v=1 -> outer edge)
             val v = y.toFloat() / (size - 1)
             val edgeAlpha = when {
                 v > 0.88f -> (1f - v) / 0.12f
@@ -229,7 +297,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
             }
             for (x in 0 until size) {
                 val u = x.toFloat() / (size - 1)
-                // Slight directional taper favoring the leading half of the arc
                 val tipFade = kotlin.math.sin(u * Math.PI).toFloat().coerceIn(0f, 1f)
                 val leadBias = (0.35f + 0.65f * u)
                 val a = (edgeAlpha * tipFade * leadBias * 255f).toInt().coerceIn(0, 255)
@@ -240,11 +307,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         return bmp
     }
 
-    /**
-     * Striated steel/air motion-blur ribbon for the 3D weapon trail:
-     * u=0 is oldest tail (transparent), u=1 is leading blade edge (crisp with soft AA tip);
-     * v=0 is inner/base edge (soft), v=1 is outer cutting edge (sharp bright ridge).
-     */
     private fun createWeaponTrailBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         for (y in 0 until size) {
@@ -254,7 +316,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
                 v > 0.80f -> 0.82f + 0.18f * ((v - 0.80f) / 0.12f)
                 else -> (v / 0.80f) * (v / 0.80f) * 0.82f
             }
-            // Subtle longitudinal steel-air speed striations (strictly non-magical)
             val streak = 0.84f + 0.10f * kotlin.math.sin(v * 29.0).toFloat() +
                 0.06f * kotlin.math.sin(v * 61.0 + 1.3).toFloat()
             val ridge = if (v in 0.82f..0.95f) 1f else 0f
@@ -270,10 +331,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         return bmp
     }
 
-    /**
-     * Sharp tapered piercing-air needle pointing toward v=1 (+Z), centered at u=0.5,
-     * fading cleanly to transparent at v=0 (rear tail) and side edges.
-     */
     private fun createThrustStreakBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         for (y in 0 until size) {
@@ -299,9 +356,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         return bmp
     }
 
-    /**
-     * Irregular organic soft dust/smoke puff (never reads as a hard glowing sphere).
-     */
     private fun createSmokePuffBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -326,9 +380,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         return bmp
     }
 
-    /**
-     * 2x2 checkerboard matching MeshBuilder's uvScale = 0.5f so every square equals exactly 1.0x1.0 tile.
-     */
     private fun createCheckerGridBitmap(size: Int): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -340,7 +391,6 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         p.color = light; c.drawRect(half, 0f, size.toFloat(), half, p)
         p.color = light; c.drawRect(0f, half, half, size.toFloat(), p)
         p.color = dark; c.drawRect(half, half, size.toFloat(), size.toFloat(), p)
-        // Subtle 1-tile hairline border for measuring dash distance accurately
         val border = (size / 64f).coerceAtLeast(1f)
         val inset = border * 0.5f
         p.style = Paint.Style.STROKE

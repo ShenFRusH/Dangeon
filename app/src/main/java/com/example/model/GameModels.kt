@@ -452,14 +452,6 @@ enum class Biome(
     val wallTintR: Float, val wallTintG: Float, val wallTintB: Float,
     val torchR: Float, val torchG: Float, val torchB: Float
 ) {
-    CEMETERY_DUSK(
-        title = "Кладбище замка",
-        ambientR = 0.16f, ambientG = 0.18f, ambientB = 0.24f,
-        fogR = 0.052f, fogG = 0.060f, fogB = 0.072f,
-        floorTintR = 0.62f, floorTintG = 0.58f, floorTintB = 0.50f,
-        wallTintR = 0.72f, wallTintG = 0.70f, wallTintB = 0.68f,
-        torchR = 1.0f, torchG = 0.62f, torchB = 0.28f
-    ),
     CASEMATE(
         title = "Сырые казематы",
         ambientR = 0.14f, ambientG = 0.16f, ambientB = 0.21f,
@@ -483,11 +475,19 @@ enum class Biome(
         floorTintR = 0.88f, floorTintG = 0.84f, floorTintB = 0.86f,
         wallTintR = 0.82f, wallTintG = 0.78f, wallTintB = 0.82f,
         torchR = 1.0f, torchG = 0.62f, torchB = 0.30f
+    ),
+    CEMETERY(
+        title = "Кладбище",
+        ambientR = 0.14f, ambientG = 0.16f, ambientB = 0.22f,
+        fogR = 0.055f, fogG = 0.060f, fogB = 0.082f,
+        floorTintR = 0.90f, floorTintG = 0.88f, floorTintB = 0.86f,
+        wallTintR = 0.88f, wallTintG = 0.84f, wallTintB = 0.82f,
+        torchR = 1.0f, torchG = 0.60f, torchB = 0.24f
     );
 
     companion object {
         fun forFloor(floor: Int): Biome = when {
-            floor == 1 -> CEMETERY_DUSK
+            floor == 1 -> CEMETERY
             floor <= 2 -> CASEMATE
             floor <= 4 -> ARMORY
             else -> CITADEL
@@ -514,12 +514,12 @@ enum class EnemyKind(
 ) {
     LOOTER("Мародёр", 44, 9, 2, 2.55f, 1.35f, 0.50f, 1.20f, 0.36f, 0.95f, 18),
     HOUND("Боевой пёс", 34, 8, 1, 3.65f, 1.20f, 0.40f, 1.05f, 0.32f, 0.78f, 16, inflictsBleed = true),
-    GRAVEDIGGER("Смотритель кладбища", 58, 12, 3, 2.35f, 1.45f, 0.65f, 1.30f, 0.38f, 1.05f, 26),
-    ARMORED_GUARD("Страж в латах", 140, 16, 10, 2.05f, 1.85f, 0.75f, 1.50f, 0.44f, 1.15f, 60, isElite = true),
     CROSSBOWMAN("Арбалетчик", 36, 12, 2, 2.05f, 6.8f, 0.95f, 2.30f, 0.35f, 0.96f, 24, isRanged = true),
     ZEALOT("Фанатик", 56, 12, 3, 3.05f, 1.50f, 0.55f, 1.15f, 0.36f, 1.02f, 28, inflictsBleed = true),
     SPEARMAN("Копейщик", 76, 14, 8, 2.25f, 2.25f, 0.70f, 1.40f, 0.40f, 1.05f, 34),
     EXECUTIONER("Кат в латах", 220, 19, 12, 1.85f, 2.05f, 1.00f, 1.90f, 0.48f, 1.30f, 80, isElite = true),
+    GRAVEDIGGER("Смотритель", 58, 11, 3, 2.35f, 1.65f, 0.62f, 1.35f, 0.38f, 1.00f, 30),
+    ARMORED_GUARD("Охранник в доспехах", 150, 17, 10, 2.05f, 1.95f, 0.85f, 1.65f, 0.44f, 1.16f, 65, isElite = true),
     // Boss base HP preserved (505 / 820) because decision 5.4 was not confirmed
     BOSS_WARDEN("Варден Корвус", 505, 21, 14, 2.15f, 2.35f, 0.90f, 1.60f, 0.62f, 1.58f, 260, isBoss = true),
     BOSS_INQUISITOR("Грегор Кровавый", 820, 27, 18, 2.35f, 2.75f, 0.85f, 1.50f, 0.68f, 1.72f, 400, isBoss = true, inflictsBleed = true)
@@ -584,26 +584,25 @@ data class EnemyBarItem(
 
 sealed interface InteractPrompt {
     data class PickupGear(val dropId: Int, val item: GearItem) : InteractPrompt
-    data class TakeRackWeapon(val obstacleId: Int, val item: GearItem) : InteractPrompt
-    data class OpenChest(val obstacleId: Int) : InteractPrompt
     data class DescendStairs(val nextFloor: Int, val lockedByBoss: Boolean) : InteractPrompt
-    data object UseAnvil : InteractPrompt
+    data class OpenChest(val chestId: Int, val guaranteedNextLevel: Boolean) : InteractPrompt
+    data object PickTorch : InteractPrompt
 }
 
-data class MinimapSnapshot(
-    val width: Int,
-    val height: Int,
-    val explored: ByteArray, // 0=hidden, 1=explored floor, 2=wall
-    val heroX: Float,
-    val heroZ: Float,
-    val stairsX: Float,
-    val stairsZ: Float,
-    val stairsExplored: Boolean,
-    val anvilX: Float?,
-    val anvilZ: Float?,
-    val anvilExplored: Boolean,
-    val enemyCoords: FloatArray, // pairs x, z
-    val bossCoord: Pair<Float, Float>?
+data class Level1DebugSnapshot(
+    val seed: Long = 0L,
+    val gridWidth: Int = 0,
+    val gridHeight: Int = 0,
+    val mapMetersW: Float = 0f,
+    val mapMetersH: Float = 0f,
+    val graveOrientationsSummary: String = "",
+    val cryptCellX: Int = 0,
+    val cryptCellY: Int = 0,
+    val storehouseCellX: Int = 0,
+    val storehouseCellY: Int = 0,
+    val levelTimerSec: Float = 0f,
+    val drawCalls: Int = 0,
+    val vramMiB: Float = 0f
 )
 
 data class StatBreakdown(
@@ -713,7 +712,6 @@ data class HudSnapshot(
     val interactPrompt: InteractPrompt? = null,
     val floatingTexts: List<FloatingTextItem> = emptyList(),
     val enemyBars: List<EnemyBarItem> = emptyList(),
-    val minimap: MinimapSnapshot? = null,
     val damageFlashAlpha: Float = 0f,
     val comboStep: Int = 0,
     val toastMessage: String? = null,
@@ -723,7 +721,13 @@ data class HudSnapshot(
     val heroSpeed: Float = 0f,
     val isDashing: Boolean = false,
     val touchingWall: Boolean = false,
-    val fps: Int = 0
+    val fps: Int = 0,
+    val hasTorch: Boolean = false,
+    val torchActive: Boolean = false,
+    val torchSwapFrac: Float = 0f,
+    val isLevel1PrototypeEnded: Boolean = false,
+    val level1FadeAlpha: Float = 0f,
+    val level1Debug: Level1DebugSnapshot? = null
 )
 
 data class LevelUpOffer(
@@ -758,7 +762,9 @@ data class InventoryState(
     val xpToNext: Int = 50,
     val currentHp: Int = stats.maxHp,
     val currentStamina: Int = stats.maxStamina.roundToInt(),
-    val floorNumber: Int = 1
+    val floorNumber: Int = 1,
+    val hasTorch: Boolean = false,
+    val torchActive: Boolean = false
 )
 
 data class RunSummaryData(
@@ -830,7 +836,15 @@ enum class AudioEvent {
     HIT_STONE,
     HIT_METAL_ENV,
     HIT_WOOD_ENV,
-    TORCH_CRACKLE
+    TORCH_CRACKLE,
+    WIND_AMBIENT,
+    STEP_MUD_LEAVES,
+    HOUND_BARK,
+    HOUND_LEAP,
+    SHOVEL_HIT,
+    GATE_BREAK,
+    CHEST_OPEN,
+    TORCH_EQUIP
 }
 
 data class ForgeUpgradeUi(

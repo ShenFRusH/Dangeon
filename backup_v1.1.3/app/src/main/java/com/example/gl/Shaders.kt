@@ -1,0 +1,601 @@
+package com.example.gl
+
+import android.graphics.Color
+import android.opengl.GLES20
+import android.opengl.Matrix
+
+/**
+ * OpenGL ES 2.0 Cook-Torrance GGX PBR shader with:
+ * - Screen-space cotangent-frame tangent-space normal mapping (`GL_OES_standard_derivatives`)
+ * - Packed ORM maps (R = AO, G = Roughness, B = Metallic) with rust/brass/gap profiles
+ * - Procedural dark-medieval dungeon IBL reflections
+ * - World-space macro noise & dampness breakup on stone surfaces
+ * - 3x3 PCF soft real-time directional shadow mapping (24-bit RGB packed depth)
+ * - Linear-space lighting with ACES filmic tone mapping and radial fog-of-war
+ *
+ * Also manages an indexed material registry keyed by albedo texture ID and transparently
+ * redirects `draw(...)` calls to `activeShadowProgram` during the shadow-map depth pass.
+ */
+class LitProgram {
+    val programId: Int
+    val aPos: Int
+    val aNormal: Int
+    val aUv: Int
+
+    val uMvp: Int
+    val uModel: Int
+    val uLightSpace: Int
+    val uTex: Int
+    val uNormalMap: Int
+    val uOrmMap: Int
+    val uShadowMap: Int
+    val uTint: Int
+    val uAmbient: Int
+    val uFogColor: Int
+    val uCameraPos: Int
+    val uHeroPos: Int
+    val uKeyLightDir: Int
+    val uLightPos: Int
+    val uLightColor: Int
+    val uLightRadius: Int
+    val uSpecStrength: Int
+    val uHitFlash: Int
+    val uFogStart: Int
+    val uFogEnd: Int
+    val uNormalScale: Int
+    val uUseOrmMap: Int
+    val uMacroNoise: Int
+    val uShadowStrength: Int
+    val uShadowTexelSize: Int
+
+    private val defaultFlatNormalId: Int
+    private val defaultOrmId: Int
+
+    private var normalMapIds = IntArray(64)
+    private var ormMapIds = IntArray(64)
+    private var normalScales = FloatArray(64)
+    private var useOrm = BooleanArray(64)
+    private var useMacro = BooleanArray(64)
+    private var lastBoundAlbedo = -1
+
+    private val scratchMvp = FloatArray(16)
+
+    /** When non-null, `draw(...)` writes clip-space depth into the active shadow pass instead of lit shading. */
+    var activeShadowProgram: ShadowProgram? = null
+
+    init {
+        val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
+        val fs = compileGlShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SRC)
+        programId = linkGlProgram(vs, fs)
+
+        aPos = GLES20.glGetAttribLocation(programId, "aPos")
+        aNormal = GLES20.glGetAttribLocation(programId, "aNormal")
+        aUv = GLES20.glGetAttribLocation(programId, "aUv")
+
+        uMvp = GLES20.glGetUniformLocation(programId, "uMvp")
+        uModel = GLES20.glGetUniformLocation(programId, "uModel")
+        uLightSpace = GLES20.glGetUniformLocation(programId, "uLightSpace")
+        uTex = GLES20.glGetUniformLocation(programId, "uTex")
+        uNormalMap = GLES20.glGetUniformLocation(programId, "uNormalMap")
+        uOrmMap = GLES20.glGetUniformLocation(programId, "uOrmMap")
+        uShadowMap = GLES20.glGetUniformLocation(programId, "uShadowMap")
+        uTint = GLES20.glGetUniformLocation(programId, "uTint")
+        uAmbient = GLES20.glGetUniformLocation(programId, "uAmbient")
+        uFogColor = GLES20.glGetUniformLocation(programId, "uFogColor")
+        uCameraPos = GLES20.glGetUniformLocation(programId, "uCameraPos")
+        uHeroPos = GLES20.glGetUniformLocation(programId, "uHeroPos")
+        uKeyLightDir = GLES20.glGetUniformLocation(programId, "uKeyLightDir")
+        uLightPos = GLES20.glGetUniformLocation(programId, "uLightPos")
+        uLightColor = GLES20.glGetUniformLocation(programId, "uLightColor")
+        uLightRadius = GLES20.glGetUniformLocation(programId, "uLightRadius")
+        uSpecStrength = GLES20.glGetUniformLocation(programId, "uSpecStrength")
+        uHitFlash = GLES20.glGetUniformLocation(programId, "uHitFlash")
+        uFogStart = GLES20.glGetUniformLocation(programId, "uFogStart")
+        uFogEnd = GLES20.glGetUniformLocation(programId, "uFogEnd")
+        uNormalScale = GLES20.glGetUniformLocation(programId, "uNormalScale")
+        uUseOrmMap = GLES20.glGetUniformLocation(programId, "uUseOrmMap")
+        uMacroNoise = GLES20.glGetUniformLocation(programId, "uMacroNoise")
+        uShadowStrength = GLES20.glGetUniformLocation(programId, "uShadowStrength")
+        uShadowTexelSize = GLES20.glGetUniformLocation(programId, "uShadowTexelSize")
+
+        defaultFlatNormalId = GlTextureHelper.upload2D(
+            GlTextureHelper.createSolidBitmap(1, Color.rgb(128, 128, 255)),
+            repeat = true,
+            mipmap = false
+        )
+        defaultOrmId = GlTextureHelper.upload2D(
+            GlTextureHelper.createSolidBitmap(1, Color.rgb(255, 200, 0)),
+            repeat = true,
+            mipmap = false
+        )
+    }
+
+    /**
+     * Associates a paired tangent-space normal map and packed ORM map with `albedoId`.
+     * Note that `PbrMapGenerator` already bakes `PbrSurfaceProfile.normalScale` into the normal
+     * map, so `normalScale` should normally be `1.0f` (a multiplier on top of the baked map).
+     */
+    fun registerMaterial(
+        albedoId: Int,
+        normalId: Int,
+        ormId: Int,
+        normalScale: Float = 1.0f,
+        macroNoise: Boolean = false
+    ) {
+        if (albedoId <= 0) return
+        if (albedoId >= normalMapIds.size) {
+            var next = normalMapIds.size
+            while (next <= albedoId) next *= 2
+            normalMapIds = normalMapIds.copyOf(next)
+            ormMapIds = ormMapIds.copyOf(next)
+            normalScales = normalScales.copyOf(next)
+            useOrm = useOrm.copyOf(next)
+            useMacro = useMacro.copyOf(next)
+        }
+        normalMapIds[albedoId] = normalId
+        ormMapIds[albedoId] = ormId
+        normalScales[albedoId] = normalScale
+        useOrm[albedoId] = ormId != 0
+        useMacro[albedoId] = macroNoise
+    }
+
+    fun resetFrameState() {
+        lastBoundAlbedo = -1
+    }
+
+    fun draw(
+        mesh: GlMesh,
+        modelMatrix: FloatArray,
+        vpMatrix: FloatArray,
+        texId: Int,
+        r: Float,
+        g: Float,
+        b: Float,
+        spec: Float,
+        flash: Float
+    ) {
+        val sp = activeShadowProgram
+        if (sp != null) {
+            Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(sp.uMvp, 1, false, scratchMvp, 0)
+            mesh.drawShadow(sp)
+            return
+        }
+
+        if (texId != lastBoundAlbedo) {
+            val hasEntry = texId > 0 && texId < normalMapIds.size
+            val nId = if (hasEntry && normalMapIds[texId] != 0) normalMapIds[texId] else defaultFlatNormalId
+            val oId = if (hasEntry && ormMapIds[texId] != 0) ormMapIds[texId] else defaultOrmId
+            val nScale = if (hasEntry) normalScales[texId] else 0f
+            val hasOrm = hasEntry && useOrm[texId]
+            val macro = hasEntry && useMacro[texId]
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, nId)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, oId)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+            GLES20.glUniform1f(uNormalScale, nScale)
+            GLES20.glUniform1f(uUseOrmMap, if (hasOrm) 1f else 0f)
+            GLES20.glUniform1f(uMacroNoise, if (macro) 1f else 0f)
+            lastBoundAlbedo = texId
+        }
+
+        Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, scratchMvp, 0)
+        GLES20.glUniform3f(uTint, r, g, b)
+        GLES20.glUniform1f(uSpecStrength, spec)
+        GLES20.glUniform1f(uHitFlash, flash)
+        mesh.drawLit(this)
+    }
+
+    fun dispose() {
+        val ids = intArrayOf(defaultFlatNormalId, defaultOrmId)
+        GLES20.glDeleteTextures(ids.size, ids, 0)
+        if (programId != 0) GLES20.glDeleteProgram(programId)
+    }
+
+    companion object {
+        private const val VERTEX_SRC = """
+            attribute vec3 aPos;
+            attribute vec3 aNormal;
+            attribute vec2 aUv;
+            uniform mat4 uMvp;
+            uniform mat4 uModel;
+            uniform mat4 uLightSpace;
+            varying vec3 vWorldPos;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            varying vec4 vLightSpacePos;
+            void main() {
+                vec4 wp = uModel * vec4(aPos, 1.0);
+                vWorldPos = wp.xyz;
+                vec3 wn = (uModel * vec4(aNormal, 0.0)).xyz;
+                float wnLen = max(length(wn), 0.0001);
+                vNormal = wn / wnLen;
+                vUv = aUv;
+                vLightSpacePos = uLightSpace * wp;
+                gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """
+
+        // `#extension` must appear before any precision qualifier or declaration in GLSL ES 1.00.
+        private const val FRAGMENT_SRC = "#extension GL_OES_standard_derivatives : enable\n" +
+            """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+const float PI = 3.14159265;
+
+uniform sampler2D uTex;
+uniform sampler2D uNormalMap;
+uniform sampler2D uOrmMap;
+uniform sampler2D uShadowMap;
+
+uniform vec3 uTint;
+uniform vec3 uAmbient;
+uniform vec3 uFogColor;
+uniform vec3 uCameraPos;
+uniform vec3 uHeroPos;
+uniform vec3 uKeyLightDir;
+uniform vec3 uLightPos[5];
+uniform vec3 uLightColor[5];
+uniform float uLightRadius[5];
+uniform float uSpecStrength;
+uniform float uHitFlash;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform float uNormalScale;
+uniform float uUseOrmMap;
+uniform float uMacroNoise;
+uniform float uShadowStrength;
+uniform float uShadowTexelSize;
+
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying vec2 vUv;
+varying vec4 vLightSpacePos;
+
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN) {
+#ifdef GL_OES_standard_derivatives
+    vec3 dp1 = dFdx(p);
+    vec3 dp2 = dFdy(p);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = inversesqrt(max(max(dot(T, T), dot(B, B)), 0.0000001));
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    vec3 pn = TBN * mapN;
+    return pn / max(length(pn), 0.0001);
+#else
+    return N;
+#endif
+}
+
+float distributionGGX(float ndh, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 0.00001);
+}
+
+float geometrySchlickGGX(float ndv, float k) {
+    return ndv / max(ndv * (1.0 - k) + k, 0.00001);
+}
+
+float geometrySmith(float ndv, float ndl, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return geometrySchlickGGX(ndv, k) * geometrySchlickGGX(ndl, k);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    float u = clamp(1.0 - cosTheta, 0.0, 1.0);
+    float u2 = u * u;
+    return F0 + (1.0 - F0) * (u2 * u2 * u);
+}
+
+vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
+    float u = clamp(1.0 - cosTheta, 0.0, 1.0);
+    float u2 = u * u;
+    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * (u2 * u2 * u);
+}
+
+float unpackDepth(vec3 rgb) {
+    return dot(rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+
+float sampleShadow(float ndlKey) {
+    if (uShadowStrength <= 0.001) return 1.0;
+    vec3 proj = vLightSpacePos.xyz / max(vLightSpacePos.w, 0.0001) * 0.5 + 0.5;
+    if (proj.z >= 0.998 || proj.z <= 0.001) return 1.0;
+    vec2 edgeD = abs(proj.xy - vec2(0.5)) * 2.0;
+    float edge = max(edgeD.x, edgeD.y);
+    if (edge >= 1.0) return 1.0;
+
+    float bias = max(0.0052 * (1.0 - ndlKey), 0.0018);
+    float current = proj.z - bias;
+    float litSum = 0.0;
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            vec2 off = vec2(float(x), float(y)) * uShadowTexelSize;
+            float closest = unpackDepth(texture2D(uShadowMap, proj.xy + off).rgb);
+            litSum += (current <= closest) ? 1.0 : 0.0;
+        }
+    }
+    float pcf = litSum / 9.0;
+    float fade = 1.0 - smoothstep(0.80, 0.98, edge);
+    float shadow = mix(1.0 - uShadowStrength, 1.0, pcf);
+    return mix(1.0, shadow, fade);
+}
+
+vec3 sampleDungeonEnv(vec3 R, float roughness, vec3 ambLin) {
+    float up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 floorCol = ambLin * vec3(0.70, 0.52, 0.38) + vec3(0.025, 0.015, 0.009);
+    vec3 horizCol = ambLin * vec3(1.18, 0.94, 0.72) + vec3(0.055, 0.036, 0.022);
+    vec3 vaultCol = ambLin * vec3(0.92, 1.06, 1.32) + vec3(0.032, 0.044, 0.068);
+    vec3 env = mix(floorCol, horizCol, smoothstep(0.0, 0.52, up));
+    env = mix(env, vaultCol, smoothstep(0.48, 1.0, up));
+    // Soft broad warm glaze on grazing reflections so forged steel & brass read cleanly
+    float band = pow(max(1.0 - abs(R.y), 0.0001), mix(6.0, 1.6, roughness));
+    env += vec3(0.11, 0.072, 0.040) * band * (1.0 - roughness * 0.65);
+    return env;
+}
+
+vec3 acesFilm(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+    vec4 texel = texture2D(uTex, vUv);
+    vec3 albedoSrgb = clamp(texel.rgb * uTint, 0.0, 1.0);
+    vec3 albedo = pow(max(albedoSrgb, vec3(0.0001)), vec3(2.2));
+
+    vec3 geomN = normalize(vNormal);
+    vec3 N = geomN;
+    if (uNormalScale > 0.001) {
+        vec3 mapN = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+        mapN.xy *= uNormalScale;
+        N = perturbNormal(geomN, vWorldPos, vUv, normalize(mapN));
+    }
+
+    float texAo = 1.0;
+    float roughness = 0.78;
+    float metallic = 0.0;
+    if (uUseOrmMap > 0.5) {
+        vec3 orm = texture2D(uOrmMap, vUv).rgb;
+        texAo = orm.r;
+        roughness = clamp(orm.g, 0.08, 0.98);
+        metallic = clamp(orm.b, 0.0, 1.0);
+    } else {
+        float sp = clamp(uSpecStrength, 0.0, 1.0);
+        roughness = clamp(mix(0.86, 0.24, sp), 0.12, 0.95);
+        metallic = smoothstep(0.32, 0.72, sp) * 0.85;
+    }
+
+    // World-space macro variation & dampness patches to break up stone tile repetition
+    if (uMacroNoise > 0.5) {
+        vec2 nCoord = vWorldPos.xz * 0.34 + vec2(vWorldPos.y * 0.27);
+        float n1 = valueNoise(nCoord);
+        float n2 = valueNoise(nCoord * 2.3 + vec2(17.1, 31.7));
+        float macro = n1 * 0.65 + n2 * 0.35;
+        albedo *= mix(0.76, 1.18, macro);
+        float damp = smoothstep(0.56, 0.84, n1) * clamp(1.25 - vWorldPos.y * 0.55, 0.0, 1.0);
+        roughness = clamp(roughness - damp * 0.26, 0.18, 0.96);
+        albedo *= (1.0 - damp * 0.16);
+    }
+
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    float ndv = max(dot(N, V), 0.001);
+
+    // Lift metallic F0 floor slightly so dark forged steel keeps authentic metallic glint
+    vec3 metalF0 = max(albedo, vec3(0.18));
+    vec3 F0 = mix(vec3(0.04), metalF0, metallic);
+
+    vec3 ambLin = pow(max(uAmbient, vec3(0.0001)), vec3(1.5)) * 1.65;
+
+    // 1. Directional moonlight/vault key light modulated by 3x3 PCF shadow map
+    vec3 keyL = normalize(uKeyLightDir);
+    float ndlKeyGeom = max(dot(geomN, keyL), 0.0);
+    float ndlKey = max(dot(N, keyL), 0.0);
+    float shadow = sampleShadow(ndlKeyGeom);
+
+    vec3 keyRadiance = vec3(0.42, 0.50, 0.68) * shadow;
+    vec3 Lo = vec3(0.0);
+    if (ndlKey > 0.001) {
+        vec3 H = normalize(V + keyL);
+        float ndh = max(dot(N, H), 0.0);
+        float hdv = max(dot(H, V), 0.0);
+        float NDF = distributionGGX(ndh, roughness);
+        float G = geometrySmith(ndv, ndlKey, roughness);
+        vec3 F = fresnelSchlick(hdv, F0);
+        vec3 spec = (NDF * G * F) / max(4.0 * ndv * ndlKey, 0.0001);
+        vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+        Lo += (kD * albedo / PI + spec) * keyRadiance * ndlKey;
+    }
+
+    // 2. Five dynamic point lights: 0 = hero lantern, 1..4 = nearest wall torches / moon windows
+    vec3 warmBounce = vec3(0.0);
+    float lightScale = 4.2;
+    for (int i = 0; i < 5; i++) {
+        float rad = uLightRadius[i];
+        if (rad > 0.01) {
+            vec3 toL = uLightPos[i] - vWorldPos;
+            float dist = length(toL);
+            if (dist < rad) {
+                vec3 L = toL / max(dist, 0.001);
+                float normD = dist / rad;
+                float att = 1.0 - normD;
+                att = att * att * (1.35 - 0.35 * normD) / (1.0 + normD * normD * 0.85);
+
+                // Gently couple hero lantern (i == 0) to directional shadow for grounded depth
+                float shadowWeight = (i == 0) ? 0.38 : 0.14;
+                float ptShadow = mix(1.0, shadow, shadowWeight);
+
+                vec3 lColLin = pow(max(uLightColor[i], vec3(0.0001)), vec3(1.32));
+                vec3 radiance = lColLin * lightScale * att * ptShadow;
+
+                float ndl = max(dot(N, L), 0.0);
+                // Mild wrap diffuse prevents dead-black vertical faces right beside a flickering torch
+                float wrap = (dot(N, L) + 0.16) / 1.16;
+                float diffFactor = max(ndl, max(wrap, 0.0) * 0.45);
+
+                vec3 H = normalize(V + L);
+                float ndh = max(dot(N, H), 0.0);
+                float hdv = max(dot(H, V), 0.0);
+                float NDF = distributionGGX(ndh, roughness);
+                float G = geometrySmith(ndv, max(ndl, 0.001), roughness);
+                vec3 F = fresnelSchlick(hdv, F0);
+                vec3 spec = (NDF * G * F) / max(4.0 * ndv * max(ndl, 0.05), 0.0001);
+                vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+
+                Lo += (kD * albedo / PI) * radiance * diffFactor + spec * radiance * ndl;
+
+                float bounceMask = clamp(1.0 - N.y * 0.65, 0.20, 1.0) * clamp(1.25 - vWorldPos.y * 0.45, 0.10, 1.0);
+                warmBounce += lColLin * att * bounceMask * 0.055;
+            }
+        }
+    }
+
+    // 3. Hemisphere ambient diffuse + procedural dungeon IBL specular reflection
+    float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 hemiTint = mix(vec3(0.76, 0.64, 0.56), vec3(0.88, 0.96, 1.12), hemi);
+    vec3 fillL = normalize(vec3(0.55, 0.42, 0.72));
+    float fillDiff = max(dot(N, fillL), 0.0);
+    vec3 F_ibl = fresnelSchlickRoughness(ndv, F0, roughness);
+    vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
+
+    vec3 irradiance = ambLin * hemiTint * (0.86 + 0.14 * shadow) + vec3(0.022, 0.030, 0.048) * fillDiff + warmBounce;
+    vec3 R = reflect(-V, N);
+    vec3 prefiltered = sampleDungeonEnv(R, roughness, ambLin);
+    float specAtten = mix(1.0, 0.30, roughness * roughness);
+    float heightAo = clamp(0.78 + vWorldPos.y * 0.16, 0.78, 1.04);
+    float ao = clamp(texAo * heightAo, 0.12, 1.04);
+
+    vec3 ambient = (kD_ibl * albedo * irradiance + F_ibl * prefiltered * specAtten * (0.72 + 0.28 * shadow)) * ao;
+    vec3 color = ambient + Lo * (0.55 + 0.45 * texAo);
+
+    // ACES filmic tone mapping & linear -> sRGB
+    color = acesFilm(color);
+    color = pow(max(color, vec3(0.0001)), vec3(1.0 / 2.2));
+
+    // Restrained warm impact flash
+    color = mix(color, vec3(0.86, 0.78, 0.70), clamp(uHitFlash * 0.50, 0.0, 0.50));
+
+    // Radial fog-of-war centered around hero (blended in sRGB to match glClearColor)
+    float heroDist = length(vWorldPos.xz - uHeroPos.xz);
+    float fogFactor = clamp((heroDist - uFogStart) / max(uFogEnd - uFogStart, 0.1), 0.0, 1.0);
+    fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
+    color = mix(color, uFogColor, fogFactor);
+
+    gl_FragColor = vec4(color, 1.0);
+}
+"""
+    }
+}
+
+class UnlitProgram {
+    val programId: Int
+    val aPos: Int
+    val aUv: Int
+    val uMvp: Int
+    val uTex: Int
+    val uColor: Int
+
+    init {
+        val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
+        val fs = compileGlShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SRC)
+        programId = linkGlProgram(vs, fs)
+        aPos = GLES20.glGetAttribLocation(programId, "aPos")
+        aUv = GLES20.glGetAttribLocation(programId, "aUv")
+        uMvp = GLES20.glGetUniformLocation(programId, "uMvp")
+        uTex = GLES20.glGetUniformLocation(programId, "uTex")
+        uColor = GLES20.glGetUniformLocation(programId, "uColor")
+    }
+
+    fun dispose() {
+        if (programId != 0) GLES20.glDeleteProgram(programId)
+    }
+
+    companion object {
+        private const val VERTEX_SRC = """
+            attribute vec3 aPos;
+            attribute vec2 aUv;
+            uniform mat4 uMvp;
+            varying vec2 vUv;
+            void main() {
+                vUv = aUv;
+                gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val FRAGMENT_SRC = """
+            precision mediump float;
+            uniform sampler2D uTex;
+            uniform vec4 uColor;
+            varying vec2 vUv;
+            void main() {
+                vec4 t = texture2D(uTex, vUv);
+                gl_FragColor = vec4(t.rgb * uColor.rgb, t.a * uColor.a);
+            }
+        """
+    }
+}
+
+internal fun compileGlShader(type: Int, src: String): Int {
+    val shader = GLES20.glCreateShader(type)
+    GLES20.glShaderSource(shader, src)
+    GLES20.glCompileShader(shader)
+    val status = IntArray(1)
+    GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0)
+    if (status[0] == 0) {
+        val log = GLES20.glGetShaderInfoLog(shader)
+        GLES20.glDeleteShader(shader)
+        throw RuntimeException("Shader compile error: $log")
+    }
+    return shader
+}
+
+internal fun linkGlProgram(vs: Int, fs: Int): Int {
+    val program = GLES20.glCreateProgram()
+    GLES20.glAttachShader(program, vs)
+    GLES20.glAttachShader(program, fs)
+    GLES20.glLinkProgram(program)
+    val status = IntArray(1)
+    GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, status, 0)
+    if (status[0] == 0) {
+        val log = GLES20.glGetProgramInfoLog(program)
+        GLES20.glDeleteProgram(program)
+        throw RuntimeException("Program link error: $log")
+    }
+    GLES20.glDeleteShader(vs)
+    GLES20.glDeleteShader(fs)
+    return program
+}

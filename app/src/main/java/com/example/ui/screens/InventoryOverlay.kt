@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -565,7 +566,7 @@ private fun BagPanel(
     val slotCount = maxOf(state.bagCapacity, state.bag.size).coerceAtLeast(8)
     val columns = if (singleRow && slotCount <= 8) 8 else 4
     val rows = (slotCount + columns - 1) / columns
-    val showUtilityRow = damagedEquippedCount > 0 || totalPerkStacks > 0
+    val showUtilityRow = damagedEquippedCount > 0 || totalPerkStacks > 0 || state.hasTorch
 
     OrnateMedievalPanel(
         modifier = modifier.testTag("inventory_bag_panel"),
@@ -651,6 +652,41 @@ private fun BagPanel(
                         tag = "inventory_perks_chip",
                         onClick = onOpenDetails
                     )
+                }
+                if (state.hasTorch) {
+                    Surface(
+                        color = CharcoalIron.copy(alpha = 0.86f),
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.torchActive) TorchEmber.copy(alpha = 0.85f) else BrassDim.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("inventory_torch_status")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = stringResource(R.string.hud_torch_cd),
+                                tint = if (state.torchActive) TorchEmber else AshLinen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (state.torchActive) R.string.inventory_torch_active else R.string.inventory_torch_sheathed
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.torchActive) TorchEmber else ParchmentInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

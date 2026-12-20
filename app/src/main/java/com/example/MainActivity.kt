@@ -69,6 +69,8 @@ private fun IronVowApp(viewModel: GameViewModel) {
     val updateRepoSlug by viewModel.updateRepoSlug.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val availableUpdateVersion by viewModel.availableUpdateVersion.collectAsStateWithLifecycle()
+    val debugLevel1Enabled by viewModel.debugLevel1Enabled.collectAsStateWithLifecycle()
+    val stressTestStatus by viewModel.stressTestStatus.collectAsStateWithLifecycle()
 
     // Keep screen awake during active 3D descent
     val view = LocalView.current
@@ -131,7 +133,9 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 settings = settings,
                 onUpdateSettings = viewModel::updateSettings,
                 onResetProgress = viewModel::resetAllProgress,
-                onBack = { viewModel.navigateTo(ScreenRoute.CAMP) }
+                onBack = { viewModel.navigateTo(ScreenRoute.CAMP) },
+                debugLevel1Enabled = debugLevel1Enabled,
+                onToggleDebugLevel1 = viewModel::setDebugLevel1Enabled
             )
             ScreenRoute.GAME -> GameScreen(
                 simulation = viewModel.simulation,
@@ -166,7 +170,14 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onSaveAndExit = viewModel::saveAndExitToCamp,
                 onAbandonRun = viewModel::abandonRun,
                 onSummaryToCamp = viewModel::onSummaryToCamp,
-                onSummaryRetry = viewModel::onSummaryRetry
+                onSummaryRetry = viewModel::onSummaryRetry,
+                debugLevel1Enabled = debugLevel1Enabled,
+                stressTestStatus = stressTestStatus,
+                onToggleDebugLevel1 = viewModel::setDebugLevel1Enabled,
+                onToggleTorch = viewModel::triggerTorch,
+                onRegenerateLevel1 = { viewModel.regenerateLevel1() },
+                onRunStressTest = viewModel::run200SeedStressTest,
+                onRestartLevel1 = { viewModel.regenerateLevel1() }
             )
         }
         }

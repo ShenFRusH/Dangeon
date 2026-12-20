@@ -50,6 +50,14 @@ class HeroRenderer(
         private set
     var trailTipZ = 0f
         private set
+    var hasTorchTip = false
+        private set
+    var torchTipX = 0f
+        private set
+    var torchTipY = 0f
+        private set
+    var torchTipZ = 0f
+        private set
 
     private var mr = 0f; private var mg = 0f; private var mb = 0f; private var ms = 0f
     private var tr = 0f; private var tg = 0f; private var tb = 0f
@@ -120,9 +128,11 @@ class HeroRenderer(
         vpMatrix: FloatArray,
         textures: TextureAtlas,
         sim: DungeonSimulation,
-        pose: HeroPose
+        pose: HeroPose,
+        groundY: Float = 0f
     ) {
         hasWeaponTrailSample = false
+        hasTorchTip = false
         val h = sim.hero
         val flash = h.hitFlash
         val origin = sim.origin
@@ -195,7 +205,7 @@ class HeroRenderer(
 
         top = 0
         Matrix.setIdentityM(stack[0], 0)
-        translate(h.x, 0f, h.z)
+        translate(h.x, groundY, h.z)
         rotY(h.yaw * (180f / PI.toFloat()) + pose.extraSpinYaw)
         // 1.880 * 0.92 = 1.73 world units tall
         scale(0.92f, 0.92f, 0.92f)
@@ -614,13 +624,40 @@ class HeroRenderer(
                 drawWeapon(lit, vpMatrix, textures, wpnKind, pose, tr * wpnWear, tg * wpnWear, tb * wpnWear, wpnWear, flash)
             }
         } else {
-            if (offhandItem != null) {
+            if (offhandItem != null && !pose.holdingTorch) {
                 drawShield(lit, vpMatrix, offhandItem, pose, flash)
             }
             if (pose.holdingFlask) {
                 drawFlask(lit, vpMatrix, flash)
+            } else if (pose.holdingTorch) {
+                drawHeldTorch(lit, vpMatrix, textures, flash)
             }
         }
+        pop()
+    }
+
+    private fun drawHeldTorch(
+        lit: LitProgram,
+        vpMatrix: FloatArray,
+        textures: TextureAtlas,
+        flash: Float
+    ) {
+        push()
+        translate(0.02f, -0.02f, 0.05f)
+        // Angle torch upright relative to world while gripped in the raised right hand
+        rotX(108f)
+        // Wooden handle & pitch-soaked burning head
+        emitScaled(lit, vpMatrix, meshes.cylinder, textures.torchTex, 0f, 0.16f, 0f, 0.055f, 0.52f, 0.055f, 0.90f, 0.78f, 0.66f, 0.12f, flash)
+        emitScaled(lit, vpMatrix, meshes.cylinder, textures.iron, 0f, 0.36f, 0f, 0.095f, 0.045f, 0.095f, 0.50f, 0.46f, 0.44f, 0.45f, flash)
+        emitScaled(lit, vpMatrix, meshes.cylinder, heroTex.linen, 0f, 0.42f, 0f, 0.115f, 0.12f, 0.115f, 0.24f, 0.16f, 0.12f, 0.06f, flash)
+        emitScaled(lit, vpMatrix, meshes.cylinder, textures.iron, 0f, 0.47f, 0f, 0.092f, 0.045f, 0.092f, 0.95f, 0.36f, 0.08f, 0.22f, flash)
+
+        trailIn[0] = 0f; trailIn[1] = 0.56f; trailIn[2] = 0f; trailIn[3] = 1f
+        Matrix.multiplyMV(trailOut, 0, stack[top], 0, trailIn, 0)
+        torchTipX = trailOut[0]
+        torchTipY = trailOut[1]
+        torchTipZ = trailOut[2]
+        hasTorchTip = true
         pop()
     }
 

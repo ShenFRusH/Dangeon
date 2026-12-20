@@ -4,42 +4,14 @@ import com.example.model.Biome
 import com.example.model.EnemyKind
 import com.example.model.FloatingTextKind
 import com.example.model.GearItem
+import kotlin.math.atan
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sqrt
 
 const val TILE_VOID: Byte = 0
 const val TILE_FLOOR: Byte = 1
 const val TILE_WALL: Byte = 2
-const val TILE_PILLAR: Byte = 3
-const val TILE_CARPET: Byte = 4
-const val TILE_STAIRS: Byte = 5
-
-enum class RoomRole {
-    START,
-    COMBAT,
-    TREASURE,
-    ANVIL,
-    STAIRS,
-    BOSS
-}
-
-data class DungeonRoom(
-    val x: Int,
-    val z: Int,
-    val w: Int,
-    val h: Int,
-    var role: RoomRole = RoomRole.COMBAT
-) {
-    val cx: Float get() = x + w * 0.5f
-    val cz: Float get() = z + h * 0.5f
-    val centerTileX: Int get() = x + w / 2
-    val centerTileZ: Int get() = z + h / 2
-
-    fun intersects(other: DungeonRoom, pad: Int = 2): Boolean {
-        return x - pad < other.x + other.w &&
-            x + w + pad > other.x &&
-            z - pad < other.z + other.h &&
-            z + h + pad > other.z
-    }
-}
 
 data class BrazierLight(
     val x: Float,
@@ -47,22 +19,9 @@ data class BrazierLight(
     val phase: Float,
     val wallNormalX: Float = 0f,
     val wallNormalZ: Float = 1f,
-    val mountY: Float = 1.54f
-)
-
-data class MoonWindow(
-    val x: Float,
-    val z: Float,
-    val normalX: Float,
-    val normalZ: Float,
-    val width: Float = 0.80f,
-    val sillY: Float = 1.06f,
-    val height: Float = 0.94f
-)
-
-data class AnvilProp(
-    val x: Float,
-    val z: Float
+    val mountY: Float = 1.54f,
+    val lit: Boolean = true,
+    val isFreeStanding: Boolean = false
 )
 
 enum class PropKind {
@@ -79,7 +38,8 @@ class PropSim(
     val rotY: Float = 0f,
     var lootKind: LootKind? = null,
     var lootAmount: Int = 0,
-    var lootItem: GearItem? = null
+    var lootItem: GearItem? = null,
+    var hp: Float = LEVEL1_CONFIG.crateHp
 )
 
 enum class ObstacleMaterial {
@@ -90,23 +50,15 @@ enum class ObstacleMaterial {
 
 enum class ObstacleKind(val material: ObstacleMaterial) {
     RUBBLE(ObstacleMaterial.STONE),
-    SHELF(ObstacleMaterial.WOOD),
-    CABINET(ObstacleMaterial.WOOD),
-    WEAPON_RACK(ObstacleMaterial.METAL),
-    TABLE(ObstacleMaterial.WOOD),
-    TOMB(ObstacleMaterial.STONE),
-    DOOR_STOREHOUSE(ObstacleMaterial.WOOD),
-    GATE_STAIRS(ObstacleMaterial.WOOD),
-    CHEST(ObstacleMaterial.WOOD),
-    TREE_DEAD(ObstacleMaterial.WOOD),
-    FENCE_PILLAR(ObstacleMaterial.STONE),
-    FENCE_IRON(ObstacleMaterial.METAL),
-    GRAVE_CROSS(ObstacleMaterial.STONE),
-    GRAVE_SLAB(ObstacleMaterial.STONE),
-    GRAVE_OBELISK(ObstacleMaterial.STONE),
-    GRAVE_MOUND(ObstacleMaterial.STONE),
-    GRAVE_SARCOPHAGUS(ObstacleMaterial.STONE),
-    GRAVE_HEADSTONE(ObstacleMaterial.STONE)
+    WOOD_FENCE(ObstacleMaterial.WOOD),
+    IRON_FENCE(ObstacleMaterial.METAL),
+    BRICK_PILLAR(ObstacleMaterial.STONE),
+    WALL_SEGMENT(ObstacleMaterial.STONE),
+    STOREHOUSE_DOOR(ObstacleMaterial.WOOD),
+    CRYPT_GATE(ObstacleMaterial.WOOD),
+    ENTRANCE_IRON_GATE(ObstacleMaterial.METAL),
+    TREE_TRUNK(ObstacleMaterial.WOOD),
+    GRAVE_STONE(ObstacleMaterial.STONE)
 }
 
 class ObstacleSim(
@@ -122,70 +74,248 @@ class ObstacleSim(
     val isDestructible: Boolean = isDestructibleKind(kind),
     var hp: Float = defaultHpForKind(kind),
     var alive: Boolean = true,
-    var breakAnim: Float = 0f, // 0 = intact, counts 0 -> 1 while collapsing/shattering
+    var breakAnim: Float = 0f,
     var hitShake: Float = 0f,
     var storedGear: GearItem? = null,
     var storedGold: Int = 0,
     var storedIron: Int = 0,
-    var storedBandages: Int = 0
+    var storedBandages: Int = 0,
+    val playerOnlyDamage: Boolean = isPlayerOnlyDamageKind(kind),
+    val variant: Int = 0
 ) {
     val hasDebris: Boolean get() = isDestructible && !alive
 
     val effectiveHeight: Float
         get() = when {
             alive -> height
-            isDestructible -> 0.28f
             else -> 0f
         }
 
     fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
-        // Broken doors, gates, and chests leave visual debris but have ZERO collision so the player cannot be blocked
-        if (!alive && (kind == ObstacleKind.DOOR_STOREHOUSE || kind == ObstacleKind.GATE_STAIRS || kind == ObstacleKind.CHEST)) {
-            return false
+        if (!alive) return false // Broken doors, fences, and crates leave zero collision
+        if (kind == ObstacleKind.TREE_TRUNK) {
+            val dx = cx - x
+            val dz = cz - z
+            val rr = halfW + r
+            return dx * dx + dz * dz < rr * rr
         }
-        val scale = when {
-            alive -> 1f
-            isDestructible -> 0.72f
-            else -> return false
-        }
-        val hw = halfW * scale
-        val hd = halfD * scale
-        val closestX = cx.coerceIn(x - hw, x + hw)
-        val closestZ = cz.coerceIn(z - hd, z + hd)
+        val closestX = cx.coerceIn(x - halfW, x + halfW)
+        val closestZ = cz.coerceIn(z - halfD, z + halfD)
         val dx = cx - closestX
         val dz = cz - closestZ
         return dx * dx + dz * dz < r * r
     }
 
     fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
-        if (!alive && (kind == ObstacleKind.DOOR_STOREHOUSE || kind == ObstacleKind.GATE_STAIRS || kind == ObstacleKind.CHEST)) {
-            return false
-        }
-        val scale = when {
-            alive -> 1f
-            isDestructible -> 0.72f
-            else -> return false
-        }
-        return kotlin.math.abs(cx - x) < halfW * scale + r && kotlin.math.abs(cz - z) < halfD * scale + r
+        if (!alive) return false
+        return kotlin.math.abs(cx - x) < halfW + r && kotlin.math.abs(cz - z) < halfD + r
     }
 
     companion object {
-        fun isDestructibleKind(kind: ObstacleKind): Boolean =
-            kind == ObstacleKind.SHELF ||
-                kind == ObstacleKind.CABINET ||
-                kind == ObstacleKind.TABLE ||
-                kind == ObstacleKind.WEAPON_RACK ||
-                kind == ObstacleKind.DOOR_STOREHOUSE ||
-                kind == ObstacleKind.GATE_STAIRS ||
-                kind == ObstacleKind.CHEST
+        fun isDestructibleKind(kind: ObstacleKind): Boolean = when (kind) {
+            ObstacleKind.WOOD_FENCE,
+            ObstacleKind.STOREHOUSE_DOOR,
+            ObstacleKind.CRYPT_GATE -> true
+            else -> false
+        }
+
+        fun isPlayerOnlyDamageKind(kind: ObstacleKind): Boolean = when (kind) {
+            ObstacleKind.STOREHOUSE_DOOR,
+            ObstacleKind.CRYPT_GATE -> true
+            else -> false
+        }
 
         fun defaultHpForKind(kind: ObstacleKind): Float = when (kind) {
-            ObstacleKind.DOOR_STOREHOUSE -> 50f
-            ObstacleKind.GATE_STAIRS -> 70f
-            ObstacleKind.CHEST -> 15f
-            ObstacleKind.SHELF, ObstacleKind.CABINET, ObstacleKind.TABLE, ObstacleKind.WEAPON_RACK -> 20f
-            else -> 9999f
+            ObstacleKind.WOOD_FENCE -> LEVEL1_CONFIG.woodFenceHp
+            ObstacleKind.STOREHOUSE_DOOR -> LEVEL1_CONFIG.storehouseDoorHp
+            ObstacleKind.CRYPT_GATE -> LEVEL1_CONFIG.cryptGateHp
+            else -> 20f
         }
+    }
+}
+
+class ChestSim(
+    val id: Int,
+    val x: Float,
+    val z: Float,
+    val yaw: Float = 0f,
+    val guaranteedNextLevel: Boolean = false,
+    var opened: Boolean = false,
+    var openAnim: Float = 0f
+)
+
+class TorchPickupSim(
+    val x: Float,
+    val z: Float,
+    var picked: Boolean = false
+)
+
+// =========================================================================
+// Pure-data Level 1 structures (Ground plane X/Y, vertical +Z up)
+// =========================================================================
+
+enum class GraveOrientation { HORIZONTAL, VERTICAL }
+enum class FenceMode { WOOD, IRON, NONE }
+enum class TreeSpecies { OAK, SPRUCE }
+
+data class GraveBlockData(
+    val id: Int,
+    val cellX: Int,
+    val cellY: Int,
+    val widthCells: Int,
+    val heightCells: Int,
+    val orientation: GraveOrientation,
+    val fenceMode: FenceMode,
+    val litCornerIndex: Int
+)
+
+data class GraveData(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val variant: Int,
+    val yawDeg: Float,
+    val halfWidth: Float,
+    val halfDepth: Float
+)
+
+data class TreeBlockData(
+    val id: Int,
+    val cellX: Int,
+    val cellY: Int,
+    val widthCells: Int,
+    val heightCells: Int,
+    val species: TreeSpecies
+)
+
+data class TreeData(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val species: TreeSpecies,
+    val scale: Float,
+    val yawDeg: Float,
+    val trunkRadius: Float,
+    val isOuterForest: Boolean = false
+)
+
+data class CryptData(
+    val cellX: Int,
+    val cellY: Int,
+    val widthCells: Int,
+    val depthCells: Int,
+    val floorZ: Float,
+    val minX: Float,
+    val minY: Float,
+    val maxX: Float,
+    val maxY: Float,
+    val doorX: Float,
+    val doorY: Float,
+    val doorFacingDirY: Int, // -1 (north/up) or +1 (south/down)
+    val stairTopX: Float,
+    val stairTopY: Float,
+    val stairBottomX: Float,
+    val stairBottomY: Float,
+    val stairWidth: Float,
+    val wallHeight: Float = 3.5f
+)
+
+data class StorehouseData(
+    val cellX: Int,
+    val cellY: Int,
+    val widthCells: Int,
+    val depthCells: Int,
+    val floorZ: Float,
+    val minX: Float,
+    val minY: Float,
+    val maxX: Float,
+    val maxY: Float,
+    val doorX: Float,
+    val doorY: Float,
+    val doorFacingDirY: Int,
+    val wallHeight: Float = 2.8f
+)
+
+data class EntranceGateData(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val horizontal: Boolean,
+    val widthMeters: Float
+)
+
+data class Level1Data(
+    val seed: Long,
+    val gridWidth: Int,
+    val gridHeight: Int,
+    val cellSize: Float,
+    val samplesPerCell: Int,
+    val heightSamplesW: Int,
+    val heightSamplesH: Int,
+    val sampleStepMeters: Float,
+    val skirtMeters: Float,
+    val heightGrid: FloatArray,   // +Z up in meters
+    val splatWeights: FloatArray, // 4 floats/sample: mud01, autumnGrass01, fallenLeaves01, wetMud02
+    val walkableMask: BooleanArray,
+    val spawnX: Float,
+    val spawnY: Float,
+    val spawnZ: Float,
+    val entranceGate: EntranceGateData,
+    val crypt: CryptData,
+    val storehouse: StorehouseData,
+    val graveBlocks: List<GraveBlockData>,
+    val graves: List<GraveData>,
+    val treeBlocks: List<TreeBlockData>,
+    val trees: List<TreeData>,
+    val paths: List<List<Pair<Float, Float>>>
+) {
+    val mapMetersW: Float get() = gridWidth * cellSize
+    val mapMetersH: Float get() = gridHeight * cellSize
+
+    /** Bilinear ground elevation +Z(x, y) in meters. */
+    fun terrainZ(wx: Float, wy: Float): Float {
+        val fx = ((wx + skirtMeters) / sampleStepMeters).coerceIn(0f, (heightSamplesW - 1.001f))
+        val fy = ((wy + skirtMeters) / sampleStepMeters).coerceIn(0f, (heightSamplesH - 1.001f))
+        val ix = fx.toInt()
+        val iy = fy.toInt()
+        val tx = fx - ix
+        val ty = fy - iy
+        val i00 = iy * heightSamplesW + ix
+        val i10 = i00 + 1
+        val i01 = i00 + heightSamplesW
+        val i11 = i01 + 1
+        val h0 = heightGrid[i00] * (1f - tx) + heightGrid[i10] * tx
+        val h1 = heightGrid[i01] * (1f - tx) + heightGrid[i11] * tx
+        return h0 * (1f - ty) + h1 * ty
+    }
+
+    /** Surface normal in X/Y/+Z coordinates from finite differences on the heightmap. */
+    fun terrainNormalXyz(wx: Float, wy: Float): Triple<Float, Float, Float> {
+        val eps = sampleStepMeters * 0.5f
+        val dhdx = (terrainZ(wx + eps, wy) - terrainZ(wx - eps, wy)) / (2f * eps)
+        val dhdy = (terrainZ(wx, wy + eps) - terrainZ(wx, wy - eps)) / (2f * eps)
+        val nx = -dhdx
+        val ny = -dhdy
+        val nz = 1f
+        val inv = 1f / sqrt(nx * nx + ny * ny + nz * nz)
+        return Triple(nx * inv, ny * inv, nz * inv)
+    }
+
+    /** Maximum slope angle in degrees across the playable grid area. */
+    fun maxPlayableSlopeDegrees(): Float {
+        var maxGrad = 0f
+        val minIdx = (skirtMeters / sampleStepMeters).toInt().coerceAtLeast(1)
+        val maxIdxX = (heightSamplesW - 1 - minIdx).coerceAtLeast(minIdx)
+        val maxIdxY = (heightSamplesH - 1 - minIdx).coerceAtLeast(minIdx)
+        for (sy in minIdx until maxIdxY) {
+            for (sx in minIdx until maxIdxX) {
+                val idx = sy * heightSamplesW + sx
+                val gx = (heightGrid[idx + 1] - heightGrid[idx]) / sampleStepMeters
+                val gy = (heightGrid[idx + heightSamplesW] - heightGrid[idx]) / sampleStepMeters
+                maxGrad = max(maxGrad, hypot(gx, gy))
+            }
+        }
+        return Math.toDegrees(atan(maxGrad.toDouble())).toFloat()
     }
 }
 
@@ -204,9 +334,9 @@ enum class BossAttackPattern {
 }
 
 enum class EnemyAttackShape {
-    CIRCLE, // Unique heavy AoE (Executioner rare slam, Boss SLAM)
-    CONE,   // Frontal sector sweep (basic slashing attacks, Boss SWEEP)
-    LINE    // Narrow forward strip (overhead chop, spear thrust, hound lunge, crossbow bolt, Boss LUNGE)
+    CIRCLE,
+    CONE,
+    LINE
 }
 
 class EnemySim(
@@ -250,7 +380,9 @@ class EnemySim(
     var pathIndex: Int = 0,
     var pathTimer: Float = 0f,
     var pathGoalTx: Int = -1,
-    var pathGoalTz: Int = -1
+    var pathGoalTz: Int = -1,
+    val aggroRadius: Float = 22f,
+    val packId: Int = -1
 )
 
 enum class LootKind {
@@ -418,7 +550,15 @@ class HeroSim(
     var isBlocking: Boolean = false,
     var parryWindowTimer: Float = 0f,
     var parryRefundReady: Boolean = false,
-    var parryFlashTimer: Float = 0f
+    var parryFlashTimer: Float = 0f,
+    // Level 1 offhand Torch & Exit transition state
+    var hasTorch: Boolean = false,
+    var torchActive: Boolean = false,
+    var torchSwapTimer: Float = 0f,
+    var level1StairsTriggered: Boolean = false,
+    var level1FadeAlpha: Float = 0f,
+    var level1PrototypeEnded: Boolean = false,
+    var level1ElapsedSec: Float = 0f
 ) {
     var radius: Float = 0.25f
 }
@@ -429,36 +569,33 @@ class DungeonFloor(
     val width: Int,
     val height: Int,
     val tiles: ByteArray,
-    val explored: ByteArray, // 0=hidden, 1=floor, 2=wall
-    val rooms: List<DungeonRoom>,
     val spawnX: Float,
     val spawnZ: Float,
     val stairsX: Float,
     val stairsZ: Float,
     val isBossFloor: Boolean,
     val braziers: List<BrazierLight>,
-    val anvil: AnvilProp?,
     val props: MutableList<PropSim>,
     val enemies: MutableList<EnemySim>,
     val generationId: Long,
     val obstacles: List<ObstacleSim> = emptyList(),
-    val windows: List<MoonWindow> = emptyList()
+    val level1: Level1Data? = null,
+    val chests: MutableList<ChestSim> = mutableListOf(),
+    val torchPickup: TorchPickupSim? = null
 ) {
+    val cellSizeMeters: Float get() = level1?.cellSize ?: 1.0f
+
+    fun terrainHeightAtSim(simX: Float, simZ: Float): Float = level1?.terrainZ(simX, simZ) ?: 0f
+
     fun tileAt(tx: Int, tz: Int): Byte {
         if (tx < 0 || tz < 0 || tx >= width || tz >= height) return TILE_VOID
         return tiles[tz * width + tx]
     }
 
     fun isWalkable(tx: Int, tz: Int): Boolean {
-        val t = tileAt(tx, tz)
-        return t == TILE_FLOOR || t == TILE_CARPET || t == TILE_STAIRS
+        return tileAt(tx, tz) == TILE_FLOOR
     }
 
-    /**
-     * Camera sits at (+X, +Y, +Z) looking toward (-X, 0, -Z).
-     * Any wall tile immediately in front of a walkable tile (closer to +X or +Z)
-     * is rendered as a low cutaway wall so it never occludes combat.
-     */
     fun isCutawayWall(tx: Int, tz: Int): Boolean {
         return isWalkable(tx - 1, tz) ||
             isWalkable(tx, tz - 1) ||

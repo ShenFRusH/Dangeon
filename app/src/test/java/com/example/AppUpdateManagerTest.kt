@@ -194,7 +194,7 @@ class AppUpdateManagerTest {
 
     @Test
     fun rollbackCheckpointNeverOverridesNewerLine() {
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("1.1."))
+        assertTrue(BuildConfig.VERSION_NAME.startsWith("1.2."))
         assertTrue(BuildConfig.VERSION_CODE >= 1_010_000)
 
         assertTrue(AppUpdateManager.compareVersions("v1.1.0", "1.0.99") > 0)

@@ -1,16 +1,18 @@
 package com.example.gl
 
 import android.opengl.GLES20
+import com.example.game.CryptData
 import com.example.game.DungeonFloor
-import com.example.game.TILE_CARPET
+import com.example.game.Level1Data
+import com.example.game.StorehouseData
 import com.example.game.TILE_FLOOR
-import com.example.game.TILE_PILLAR
-import com.example.game.TILE_STAIRS
 import com.example.game.TILE_WALL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -73,20 +75,113 @@ class GlMesh(data: FloatArray) {
     }
 }
 
-class DungeonMeshSet(
+class GreyboxMeshSet(
     val floorMesh: GlMesh,
-    val carpetMesh: GlMesh,
     val wallMesh: GlMesh,
-    val capMesh: GlMesh,
-    val stairsMesh: GlMesh
+    val capMesh: GlMesh
 ) {
     fun dispose() {
         floorMesh.dispose()
-        carpetMesh.dispose()
         wallMesh.dispose()
         capMesh.dispose()
-        stairsMesh.dispose()
     }
+}
+
+/**
+ * Interleaved terrain vertex buffer: pos(3), normal(3), uv(2), splatWeights(4) = 12 floats = 48 bytes.
+ * Supports smooth 4-texture blending (mud_01, autumn_grass_01, fallen_leaves_01, wet mud_02).
+ */
+class TerrainGlMesh(data: FloatArray) {
+    val vertexCount: Int = data.size / 12
+    val vboId: Int
+
+    init {
+        val ids = IntArray(1)
+        GLES20.glGenBuffers(1, ids, 0)
+        vboId = ids[0]
+        if (vertexCount > 0) {
+            val buf = ByteBuffer.allocateDirect(data.size * 4)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .put(data)
+            buf.position(0)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        }
+    }
+
+    fun drawTerrain(prog: TerrainProgram) {
+        if (vertexCount == 0) return
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+        GLES20.glEnableVertexAttribArray(prog.aPos)
+        GLES20.glVertexAttribPointer(prog.aPos, 3, GLES20.GL_FLOAT, false, 48, 0)
+        GLES20.glEnableVertexAttribArray(prog.aNormal)
+        GLES20.glVertexAttribPointer(prog.aNormal, 3, GLES20.GL_FLOAT, false, 48, 12)
+        GLES20.glEnableVertexAttribArray(prog.aUv)
+        GLES20.glVertexAttribPointer(prog.aUv, 2, GLES20.GL_FLOAT, false, 48, 24)
+        GLES20.glEnableVertexAttribArray(prog.aWeights)
+        GLES20.glVertexAttribPointer(prog.aWeights, 4, GLES20.GL_FLOAT, false, 48, 32)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
+    fun drawShadow(prog: ShadowProgram) {
+        if (vertexCount == 0) return
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+        GLES20.glEnableVertexAttribArray(prog.aPos)
+        GLES20.glVertexAttribPointer(prog.aPos, 3, GLES20.GL_FLOAT, false, 48, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
+    fun dispose() {
+        if (vboId != 0) {
+            GLES20.glDeleteBuffers(1, intArrayOf(vboId), 0)
+        }
+    }
+}
+
+class CemeteryMeshSet(
+    val terrainMesh: TerrainGlMesh,
+    val cryptWallsMesh: GlMesh,
+    val cryptRoofMesh: GlMesh,
+    val storehouseWallsMesh: GlMesh,
+    val storehouseRoofMesh: GlMesh,
+    val stepsMesh: GlMesh
+) {
+    fun dispose() {
+        terrainMesh.dispose()
+        cryptWallsMesh.dispose()
+        cryptRoofMesh.dispose()
+        storehouseWallsMesh.dispose()
+        storehouseRoofMesh.dispose()
+        stepsMesh.dispose()
+    }
+}
+
+private class TerrainVertexAcc(initialFloats: Int = 8192) {
+    private var arr = FloatArray(initialFloats)
+    private var size = 0
+
+    private fun ensure(extra: Int) {
+        if (size + extra > arr.size) {
+            arr = arr.copyOf((arr.size * 2).coerceAtLeast(size + extra))
+        }
+    }
+
+    fun vert(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        u: Float, v: Float,
+        w0: Float, w1: Float, w2: Float, w3: Float
+    ) {
+        ensure(12)
+        arr[size++] = x; arr[size++] = y; arr[size++] = z
+        arr[size++] = nx; arr[size++] = ny; arr[size++] = nz
+        arr[size++] = u; arr[size++] = v
+        arr[size++] = w0; arr[size++] = w1; arr[size++] = w2; arr[size++] = w3
+    }
+
+    fun toArray(): FloatArray = arr.copyOf(size)
 }
 
 internal class VertexAcc(initialFloats: Int = 2048) {
@@ -125,14 +220,12 @@ internal class VertexAcc(initialFloats: Int = 2048) {
 }
 
 object MeshBuilder {
-    fun buildDungeon(floor: DungeonFloor): DungeonMeshSet {
-        val floors = VertexAcc(8192)
-        val carpets = VertexAcc(2048)
-        val walls = VertexAcc(16384)
-        val caps = VertexAcc(4096)
-        val stairs = VertexAcc(128)
+    fun buildGreyboxArena(floor: DungeonFloor): GreyboxMeshSet {
+        val floors = VertexAcc(4096)
+        val walls = VertexAcc(4096)
+        val caps = VertexAcc(2048)
 
-        val uvScale = 0.5f // 2 tiles per texture repeat for crisp flagstone density
+        val uvScale = 0.5f
         for (tz in 0 until floor.height) {
             for (tx in 0 until floor.width) {
                 val t = floor.tileAt(tx, tz)
@@ -151,52 +244,271 @@ object MeshBuilder {
                             0f, 1f, 0f
                         )
                     }
-                    TILE_CARPET -> {
-                        carpets.quad(
-                            x0, 0.008f, z0, x0 * 0.5f, z0 * 0.5f,
-                            x0, 0.008f, z1, x0 * 0.5f, z1 * 0.5f,
-                            x1, 0.008f, z1, x1 * 0.5f, z1 * 0.5f,
-                            x1, 0.008f, z0, x1 * 0.5f, z0 * 0.5f,
-                            0f, 1f, 0f
-                        )
-                    }
-                    TILE_STAIRS -> {
-                        stairs.quad(
-                            x0, 0.012f, z0, 0f, 0f,
-                            x0, 0.012f, z1, 0f, 1f,
-                            x1, 0.012f, z1, 1f, 1f,
-                            x1, 0.012f, z0, 1f, 0f,
-                            0f, 1f, 0f
-                        )
-                    }
                     TILE_WALL -> {
                         val cutaway = floor.isCutawayWall(tx, tz)
                         val h = if (cutaway) 0.52f else 2.25f
                         addBoxFaces(walls, caps, x0, 0f, z0, x1, h, z1, floor, tx, tz, cullHidden = true)
                     }
-                    TILE_PILLAR -> {
-                        // Draw floor beneath pillar, then a sturdy inset stone column
-                        floors.quad(
-                            x0, 0f, z0, x0 * uvScale, z0 * uvScale,
-                            x0, 0f, z1, x0 * uvScale, z1 * uvScale,
-                            x1, 0f, z1, x1 * uvScale, z1 * uvScale,
-                            x1, 0f, z0, x1 * uvScale, z0 * uvScale,
-                            0f, 1f, 0f
-                        )
-                        val pad = 0.18f
-                        addBoxFaces(walls, caps, x0 + pad, 0f, z0 + pad, x1 - pad, 1.55f, z1 - pad, floor, tx, tz, cullHidden = false)
-                    }
                 }
             }
         }
 
-        return DungeonMeshSet(
+        return GreyboxMeshSet(
             floorMesh = GlMesh(floors.toArray()),
-            carpetMesh = GlMesh(carpets.toArray()),
             wallMesh = GlMesh(walls.toArray()),
-            capMesh = GlMesh(caps.toArray()),
-            stairsMesh = GlMesh(stairs.toArray())
+            capMesh = GlMesh(caps.toArray())
         )
+    }
+
+    /**
+     * Builds the Level 1 cemetery terrain heightmap mesh and continuous masonry building shells.
+     * Converts pure logic/generator coordinates `(x, y, zUp)` -> OpenGL `(x, yUp=zUp, z=y)`.
+     */
+    fun buildCemeteryMeshes(level1: Level1Data): CemeteryMeshSet {
+        val terrain = TerrainVertexAcc(level1.heightSamplesW * level1.heightSamplesH * 72)
+        val wCount = level1.heightSamplesW
+        val hCount = level1.heightSamplesH
+        val step = level1.sampleStepMeters
+        val skirt = level1.skirtMeters
+        val uvScale = 0.25f
+
+        val crypt = level1.crypt
+        val stairMinY = min(crypt.stairTopY, crypt.stairBottomY) - 0.12f
+        val stairMaxY = max(crypt.stairTopY, crypt.stairBottomY) + 0.15f
+        val stairHalfW = (crypt.stairWidth * 0.5f).coerceAtLeast(1.4f)
+        val holeMinX = crypt.doorX - stairHalfW
+        val holeMaxX = crypt.doorX + stairHalfW
+
+        fun emitTerrainVert(sx: Int, sy: Int) {
+            val wx = sx * step - skirt
+            val wy = sy * step - skirt
+            val wz = level1.heightGrid[sy * wCount + sx]
+            val (nx, ny, nz) = level1.terrainNormalXyz(wx, wy)
+            val wi = (sy * wCount + sx) * 4
+            // X/Y/+Z -> GL (x, zUp, y)
+            terrain.vert(
+                wx, wz, wy,
+                nx, nz, ny,
+                wx * uvScale, wy * uvScale,
+                level1.splatWeights[wi],
+                level1.splatWeights[wi + 1],
+                level1.splatWeights[wi + 2],
+                level1.splatWeights[wi + 3]
+            )
+        }
+
+        for (sy in 0 until hCount - 1) {
+            val cy = (sy + 0.5f) * step - skirt
+            for (sx in 0 until wCount - 1) {
+                val cx = (sx + 0.5f) * step - skirt
+                if (cx in holeMinX..holeMaxX && cy in stairMinY..stairMaxY) {
+                    continue
+                }
+                emitTerrainVert(sx, sy)
+                emitTerrainVert(sx, sy + 1)
+                emitTerrainVert(sx + 1, sy + 1)
+                emitTerrainVert(sx, sy)
+                emitTerrainVert(sx + 1, sy + 1)
+                emitTerrainVert(sx + 1, sy)
+            }
+        }
+
+        val cryptWalls = VertexAcc(4096)
+        val cryptRoof = VertexAcc(1024)
+        val steps = VertexAcc(2048)
+        buildCryptGeometry(crypt, cryptWalls, cryptRoof, steps)
+
+        val storeWalls = VertexAcc(2048)
+        val storeRoof = VertexAcc(1024)
+        buildStorehouseGeometry(level1.storehouse, storeWalls, storeRoof)
+
+        return CemeteryMeshSet(
+            terrainMesh = TerrainGlMesh(terrain.toArray()),
+            cryptWallsMesh = GlMesh(cryptWalls.toArray()),
+            cryptRoofMesh = GlMesh(cryptRoof.toArray()),
+            storehouseWallsMesh = GlMesh(storeWalls.toArray()),
+            storehouseRoofMesh = GlMesh(storeRoof.toArray()),
+            stepsMesh = GlMesh(steps.toArray())
+        )
+    }
+
+    private fun addSolidBox(
+        acc: VertexAcc,
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        uvScale: Float = 0.38f
+    ) {
+        val uX0 = x0 * uvScale; val uX1 = x1 * uvScale
+        val uZ0 = z0 * uvScale; val uZ1 = z1 * uvScale
+        val vBot = (y1 - y0) * uvScale
+        // Top (+Y)
+        acc.quad(x0, y1, z0, uX0, uZ0, x0, y1, z1, uX0, uZ1, x1, y1, z1, uX1, uZ1, x1, y1, z0, uX1, uZ0, 0f, 1f, 0f)
+        // Bottom (-Y)
+        acc.quad(x0, y0, z1, uX0, uZ1, x0, y0, z0, uX0, uZ0, x1, y0, z0, uX1, uZ0, x1, y0, z1, uX1, uZ1, 0f, -1f, 0f)
+        // +Z
+        acc.quad(x0, y0, z1, uX0, vBot, x1, y0, z1, uX1, vBot, x1, y1, z1, uX1, 0f, x0, y1, z1, uX0, 0f, 0f, 0f, 1f)
+        // -Z
+        acc.quad(x1, y0, z0, uX1, vBot, x0, y0, z0, uX0, vBot, x0, y1, z0, uX0, 0f, x1, y1, z0, uX1, 0f, 0f, 0f, -1f)
+        // +X
+        acc.quad(x1, y0, z1, uZ1, vBot, x1, y0, z0, uZ0, vBot, x1, y1, z0, uZ0, 0f, x1, y1, z1, uZ1, 0f, 1f, 0f, 0f)
+        // -X
+        acc.quad(x0, y0, z0, uZ0, vBot, x0, y0, z1, uZ1, vBot, x0, y1, z1, uZ1, 0f, x0, y1, z0, uZ0, 0f, -1f, 0f, 0f)
+    }
+
+    private fun addPitchedRoof(
+        acc: VertexAcc,
+        minX: Float, maxX: Float,
+        minZ: Float, maxZ: Float,
+        eaveY: Float, ridgeY: Float,
+        overhang: Float = 0.45f,
+        uvScale: Float = 0.30f
+    ) {
+        val x0 = minX - overhang
+        val x1 = maxX + overhang
+        val z0 = minZ - overhang
+        val z1 = maxZ + overhang
+        val midX = (x0 + x1) * 0.5f
+        val slopeDx = (x1 - x0) * 0.5f
+        val slopeDy = ridgeY - eaveY
+        val slopeLen = kotlin.math.sqrt(slopeDx * slopeDx + slopeDy * slopeDy)
+        val nUp = slopeDx / slopeLen
+        val nSide = slopeDy / slopeLen
+
+        // West slope (-X facing)
+        acc.quad(
+            x0, eaveY, z0, z0 * uvScale, 0f,
+            x0, eaveY, z1, z1 * uvScale, 0f,
+            midX, ridgeY, z1, z1 * uvScale, slopeLen * uvScale,
+            midX, ridgeY, z0, z0 * uvScale, slopeLen * uvScale,
+            -nSide, nUp, 0f
+        )
+        // East slope (+X facing)
+        acc.quad(
+            midX, ridgeY, z0, z0 * uvScale, slopeLen * uvScale,
+            midX, ridgeY, z1, z1 * uvScale, slopeLen * uvScale,
+            x1, eaveY, z1, z1 * uvScale, 0f,
+            x1, eaveY, z0, z0 * uvScale, 0f,
+            nSide, nUp, 0f
+        )
+        // North gable (-Z)
+        acc.vert(x0, eaveY, z0, 0f, 0f, -1f, 0f, 0f)
+        acc.vert(midX, ridgeY, z0, 0f, 0f, -1f, 0.5f, 1f)
+        acc.vert(x1, eaveY, z0, 0f, 0f, -1f, 1f, 0f)
+        // South gable (+Z)
+        acc.vert(x1, eaveY, z1, 0f, 0f, 1f, 0f, 0f)
+        acc.vert(midX, ridgeY, z1, 0f, 0f, 1f, 0.5f, 1f)
+        acc.vert(x0, eaveY, z1, 0f, 0f, 1f, 1f, 0f)
+        // Eave fascia trim
+        addSolidBox(acc, x0, eaveY - 0.14f, z0, x1, eaveY + 0.04f, z0 + 0.16f, 0.4f)
+        addSolidBox(acc, x0, eaveY - 0.14f, z1 - 0.16f, x1, eaveY + 0.04f, z1, 0.4f)
+    }
+
+    private fun buildCryptGeometry(c: CryptData, walls: VertexAcc, roof: VertexAcc, steps: VertexAcc) {
+        val minX = c.minX
+        val maxX = c.maxX
+        val minZ = c.minY
+        val maxZ = c.maxY
+        val fY = c.floorZ
+        val topY = fY + c.wallHeight
+        val baseY = fY - 0.85f
+        val wt = 0.52f
+        val doorHalf = 2.02f // 4m double gate opening
+
+        val stairMinZ = min(c.stairTopY, c.stairBottomY) - 0.10f
+        val stairMaxZ = max(c.stairTopY, c.stairBottomY) + 0.16f
+        val stairHalfW = (c.stairWidth * 0.5f).coerceAtLeast(1.4f)
+        val holeMinX = c.doorX - stairHalfW
+        val holeMaxX = c.doorX + stairHalfW
+        val pitFloorY = fY - 1.75f
+
+        // West & East continuous stone walls
+        addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(walls, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+
+        // North / South walls with 4m gate opening on doorway side
+        val doorOnNorth = c.doorFacingDirY < 0
+        if (doorOnNorth) {
+            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, c.doorX - doorHalf, topY, minZ + wt * 0.5f)
+            addSolidBox(walls, c.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            // Stone lintel beam above the double gate
+            addSolidBox(walls, c.doorX - doorHalf - 0.15f, fY + 2.55f, minZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, minZ + wt * 0.55f)
+            // Flat stone floor vestibule ahead of the descending stairs
+            addSolidBox(steps, minX, fY - 0.16f, minZ, maxX, fY + 0.02f, stairMinZ)
+        } else {
+            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, c.doorX - doorHalf, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, c.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, c.doorX - doorHalf - 0.15f, fY + 2.55f, maxZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, maxZ + wt * 0.55f)
+            addSolidBox(steps, minX, fY - 0.16f, stairMaxZ, maxX, fY + 0.02f, maxZ)
+        }
+
+        // Flanking raised walkways alongside the stairwell opening
+        addSolidBox(steps, minX, fY - 0.16f, stairMinZ, holeMinX, fY + 0.02f, stairMaxZ)
+        addSolidBox(steps, holeMaxX, fY - 0.16f, stairMinZ, maxX, fY + 0.02f, stairMaxZ)
+
+        // Deep dark stairwell cheek walls + bottom landing cap
+        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMinZ, holeMinX + 0.02f, fY + 0.02f, stairMaxZ)
+        addSolidBox(walls, holeMaxX - 0.02f, pitFloorY, stairMinZ, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ)
+        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMaxZ - 0.02f, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ + 0.22f)
+        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMinZ - 0.22f, holeMaxX + 0.18f, fY + 0.02f, stairMinZ + 0.02f)
+        addSolidBox(walls, holeMinX - 0.1f, pitFloorY - 0.10f, stairMinZ - 0.1f, holeMaxX + 0.1f, pitFloorY + 0.02f, stairMaxZ + 0.1f)
+
+        // 8 descending stone steps leading into the dark crypt pit
+        val stepCount = 8
+        val startZ = c.stairTopY
+        val endZ = c.stairBottomY
+        val dz = (endZ - startZ) / stepCount
+        val totalDrop = 1.65f
+        val dy = totalDrop / stepCount
+        for (i in 0 until stepCount) {
+            val sz0 = startZ + i * dz
+            val sz1 = sz0 + dz
+            val stepTopY = fY - i * dy
+            addSolidBox(
+                steps,
+                holeMinX + 0.02f, pitFloorY, min(sz0, sz1),
+                holeMaxX - 0.02f, stepTopY, max(sz0, sz1),
+                uvScale = 0.50f
+            )
+        }
+
+        // Pitched masonry roof (hidden automatically when the hero steps inside)
+        addPitchedRoof(roof, minX, maxX, minZ, maxZ, topY, topY + 1.35f, overhang = 0.50f)
+    }
+
+    private fun buildStorehouseGeometry(s: StorehouseData, walls: VertexAcc, roof: VertexAcc) {
+        val minX = s.minX
+        val maxX = s.maxX
+        val minZ = s.minY
+        val maxZ = s.maxY
+        val fY = s.floorZ
+        val topY = fY + s.wallHeight
+        val baseY = fY - 0.80f
+        val wt = 0.44f
+        val doorHalf = 1.02f // 2m single door opening
+
+        // Solid interior flagstone slab
+        addSolidBox(walls, minX, fY - 0.18f, minZ, maxX, fY + 0.02f, maxZ, uvScale = 0.45f)
+
+        // West & East walls
+        addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(walls, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+
+        val doorOnNorth = s.doorFacingDirY < 0
+        if (doorOnNorth) {
+            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, s.doorX - doorHalf, topY, minZ + wt * 0.5f)
+            addSolidBox(walls, s.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            addSolidBox(walls, s.doorX - doorHalf - 0.12f, fY + 2.15f, minZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, minZ + wt * 0.55f)
+        } else {
+            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, s.doorX - doorHalf, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, s.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(walls, s.doorX - doorHalf - 0.12f, fY + 2.15f, maxZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, maxZ + wt * 0.55f)
+        }
+
+        addPitchedRoof(roof, minX, maxX, minZ, maxZ, topY, topY + 1.05f, overhang = 0.42f)
     }
 
     private fun addBoxFaces(

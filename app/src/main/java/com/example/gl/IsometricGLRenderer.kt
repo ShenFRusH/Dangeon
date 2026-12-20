@@ -18,8 +18,8 @@ import com.example.game.BrazierLight
 import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
+import com.example.game.LEVEL1_CONFIG
 import com.example.game.LootKind
-import com.example.game.MoonWindow
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
 import com.example.game.ParticleKind
@@ -72,11 +72,13 @@ class IsometricGLRenderer(
     private val simulation: DungeonSimulation,
     private val onHudSnapshot: (HudSnapshot) -> Unit,
     @Volatile var greyboxMode: Boolean = false,
-    private val heroPreview: HeroPreviewController = HeroPreviewController()
+    private val heroPreview: HeroPreviewController = HeroPreviewController(),
+    @Volatile var debugLevel1Enabled: Boolean = false
 ) : GLSurfaceView.Renderer {
 
     private lateinit var lit: LitProgram
     private lateinit var unlit: UnlitProgram
+    private lateinit var terrainProgram: TerrainProgram
     private lateinit var shadowMap: ShadowMap
     private lateinit var textures: TextureAtlas
 
@@ -101,7 +103,8 @@ class IsometricGLRenderer(
     private lateinit var weaponTrailRenderer: WeaponTrailRenderer
     private val heroAnimator = HeroAnimator()
 
-    private var dungeonMeshes: DungeonMeshSet? = null
+    private var dungeonMeshes: GreyboxMeshSet? = null
+    private var cemeteryMeshes: CemeteryMeshSet? = null
     private var builtGenerationId: Long = -1L
 
     private val projMatrix = FloatArray(16)
@@ -114,19 +117,22 @@ class IsometricGLRenderer(
     private val tmpVecIn = FloatArray(4)
     private val tmpVecOut = FloatArray(4)
 
-    private val lightPos = FloatArray(15)
-    private val lightCol = FloatArray(15)
-    private val lightRad = FloatArray(5)
-    private val nearestBrazierIdx = IntArray(4)
-    private val nearestBrazierDist = FloatArray(4)
+    private val lightPos = FloatArray(18)
+    private val lightCol = FloatArray(18)
+    private val lightRad = FloatArray(6)
+    private val nearestBrazierIdx = IntArray(5)
+    private val nearestBrazierDist = FloatArray(5)
 
     private var viewWidth = 1
     private var viewHeight = 1
     private var lastAppliedFov = -1f
     private var lastAppliedAspect = -1f
     private var camX = 0f
+    private var camY = 0f
     private var camZ = 0f
     private var camInitialized = false
+    private var torchLightBlend = 0f
+    private var lastFrameDrawCalls = 0
     private var lastFrameMs = 0L
     private var lastHudEmitMs = 0L
     private var fpsFrameCount = 0
@@ -146,6 +152,7 @@ class IsometricGLRenderer(
         GlTextureHelper.refreshAnisotropy()
         lit = LitProgram()
         unlit = UnlitProgram()
+        terrainProgram = TerrainProgram()
         shadowMap = ShadowMap(ShadowMap.DEFAULT_SIZE)
         textures = TextureAtlas(context, lit)
 
@@ -171,7 +178,9 @@ class IsometricGLRenderer(
 
         builtGenerationId = -1L
         dungeonMeshes = null
+        cemeteryMeshes = null
         camInitialized = false
+        torchLightBlend = 0f
         lastFrameMs = SystemClock.uptimeMillis()
     }
 
@@ -219,14 +228,33 @@ class IsometricGLRenderer(
             val hero = simulation.hero
             val biome = floor.biome
             val time = simulation.elapsedTime
+            val l1 = floor.level1
+            val vramMiB = textures.estimatedVramBytes / (1024f * 1024f)
 
             if (builtGenerationId != floor.generationId) {
                 dungeonMeshes?.dispose()
-                dungeonMeshes = MeshBuilder.buildDungeon(floor)
+                cemeteryMeshes?.dispose()
+                if (l1 != null) {
+                    dungeonMeshes = null
+                    cemeteryMeshes = MeshBuilder.buildCemeteryMeshes(l1)
+                } else {
+                    cemeteryMeshes = null
+                    dungeonMeshes = MeshBuilder.buildGreyboxArena(floor)
+                }
                 builtGenerationId = floor.generationId
                 camX = hero.x
                 camZ = hero.z
+                camY = floor.terrainHeightAtSim(hero.x, hero.z)
                 camInitialized = true
+            }
+
+            val heroGroundY = floor.terrainHeightAtSim(hero.x, hero.z)
+            val torchTarget = if (hero.torchActive) 1f else 0f
+            val torchRate = 1f / LEVEL1_CONFIG.torchSwapDurationSec.coerceAtLeast(0.05f)
+            if (torchLightBlend < torchTarget) {
+                torchLightBlend = (torchLightBlend + dt * torchRate).coerceAtMost(torchTarget)
+            } else if (torchLightBlend > torchTarget) {
+                torchLightBlend = (torchLightBlend - dt * torchRate).coerceAtLeast(torchTarget)
             }
 
             val cfg = simulation.tuning
@@ -241,11 +269,13 @@ class IsometricGLRenderer(
             if (!camInitialized) {
                 camX = hero.x
                 camZ = hero.z
+                camY = heroGroundY
                 camInitialized = true
             } else {
                 val smooth = (1f - kotlin.math.exp(-cfg.cameraSmoothRate * dt))
                 camX += (hero.x - camX) * smooth
                 camZ += (hero.z - camZ) * smooth
+                camY += (heroGroundY - camY) * smooth
             }
 
             val shake = if (greyboxMode) 0f else simulation.shakeIntensity * cfg.cameraShakeFactor
@@ -255,66 +285,95 @@ class IsometricGLRenderer(
             val baseZoom = if (aspect < 0.85f) 1.20f else 1.0f
             val zoom = baseZoom * cfg.cameraZoomFactor
             val camEyeX = camX + cfg.cameraDistOffset * zoom + shakeX
-            val camEyeY = cfg.cameraHeight * zoom + shakeY
+            val camEyeY = camY + cfg.cameraHeight * zoom + shakeY
             val camEyeZ = camZ + cfg.cameraDistOffset * zoom
 
             Matrix.setLookAtM(
                 viewMatrix, 0,
                 camEyeX, camEyeY, camEyeZ,
-                camX + shakeX * 0.5f, 0.55f, camZ,
+                camX + shakeX * 0.5f, camY + 0.55f, camZ,
                 0f, 1f, 0f
             )
             Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
             activeVp = vpMatrix
 
             val heroPose = heroAnimator.update(simulation, dt)
+            lit.resetDrawCalls()
+            var extraDrawCalls = 0
 
             if (greyboxMode) {
                 renderGreyboxFrame(camEyeX, camEyeY, camEyeZ, heroPose, dt)
                 if (now - lastHudEmitMs >= 38L) {
                     lastHudEmitMs = now
-                    pendingSnapshot = simulation.buildHudSnapshot(::projectWorldToNormScreen).copy(fps = currentFps)
+                    pendingSnapshot = simulation.buildHudSnapshot(
+                        drawCalls = lit.drawCalls,
+                        vramMiB = vramMiB,
+                        includeLevel1Debug = debugLevel1Enabled,
+                        projectToScreen = ::projectWorldToNormScreen
+                    ).copy(fps = currentFps)
                 }
                 return@synchronized
             }
 
             // Real-time directional shadow pass before clearing the main framebuffer
             if (shadowMap.isAvailable) {
-                renderShadowPass(hero.x, hero.z, heroPose, time, includeWorldProps = true)
+                renderShadowPass(hero.x, heroGroundY, hero.z, heroPose, time, includeWorldProps = true)
             }
 
-            GLES20.glClearColor(biome.fogR, biome.fogG, biome.fogB, 1f)
+            val isLevel1 = l1 != null
+            val clearR = if (isLevel1) 0.06f else biome.fogR
+            val clearG = if (isLevel1) 0.07f else biome.fogG
+            val clearB = if (isLevel1) 0.09f else biome.fogB
+            GLES20.glClearColor(clearR, clearG, clearB, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-            // Setup 5 point lights: 0 = hero warm lantern, 1..4 = nearest flickering braziers
+            // Setup 6 point lights: 0 = hero lantern/torch, 1..5 = nearest lit torches
             val heroFlicker = 1.0f + sin(time * 5.7f) * 0.045f + sin(time * 13.3f) * 0.025f + sin(time * 23.1f) * 0.015f
             val heroSwayX = sin(time * 3.1f) * 0.05f
             val heroSwayZ = cos(time * 2.7f) * 0.05f
-            lightPos[0] = hero.x + heroSwayX; lightPos[1] = 1.88f + sin(time * 4.3f) * 0.04f; lightPos[2] = hero.z + heroSwayZ
-            lightCol[0] = biome.torchR * 1.46f * heroFlicker
-            lightCol[1] = biome.torchG * 1.40f * (heroFlicker * 0.98f + 0.02f)
-            lightCol[2] = biome.torchB * 1.32f * heroFlicker * heroFlicker
-            lightRad[0] = 9.8f
+            if (isLevel1) {
+                val tb = torchLightBlend
+                val useTip = hero.torchActive && heroRenderer.hasTorchTip
+                lightPos[0] = if (useTip) heroRenderer.torchTipX else hero.x + heroSwayX
+                lightPos[1] = if (useTip) heroRenderer.torchTipY else heroGroundY + 1.65f + sin(time * 4.3f) * 0.03f
+                lightPos[2] = if (useTip) heroRenderer.torchTipZ else hero.z + heroSwayZ
+                val dimK = 0.24f
+                val k = dimK + (1.42f - dimK) * tb
+                lightCol[0] = biome.torchR * k * heroFlicker
+                lightCol[1] = biome.torchG * (k * 0.90f) * heroFlicker
+                lightCol[2] = biome.torchB * (dimK * 1.15f + (0.95f - dimK * 1.15f) * tb) * heroFlicker
+                lightRad[0] = LEVEL1_CONFIG.torchDimLightRadius +
+                    (LEVEL1_CONFIG.torchLitLightRadius - LEVEL1_CONFIG.torchDimLightRadius) * tb
+            } else {
+                lightPos[0] = hero.x + heroSwayX
+                lightPos[1] = heroGroundY + 1.88f + sin(time * 4.3f) * 0.04f
+                lightPos[2] = hero.z + heroSwayZ
+                lightCol[0] = biome.torchR * 1.46f * heroFlicker
+                lightCol[1] = biome.torchG * 1.40f * (heroFlicker * 0.98f + 0.02f)
+                lightCol[2] = biome.torchB * 1.32f * heroFlicker * heroFlicker
+                lightRad[0] = 9.8f
+            }
 
-            for (k in 0 until 4) {
+            for (k in 0 until 5) {
                 nearestBrazierIdx[k] = -1
                 nearestBrazierDist[k] = Float.MAX_VALUE
             }
             val braziers = floor.braziers
             for (bi in braziers.indices) {
                 val b = braziers[bi]
+                if (!b.lit) continue
                 val dx = b.x - hero.x
                 val dz = b.z - hero.z
                 val dSq = dx * dx + dz * dz
                 var insertAt = -1
-                for (k in 0 until 4) {
+                for (k in 0 until 5) {
                     if (dSq < nearestBrazierDist[k]) {
                         insertAt = k
                         break
                     }
                 }
                 if (insertAt >= 0) {
-                    for (k in 3 downTo insertAt + 1) {
+                    for (k in 4 downTo insertAt + 1) {
                         nearestBrazierDist[k] = nearestBrazierDist[k - 1]
                         nearestBrazierIdx[k] = nearestBrazierIdx[k - 1]
                     }
@@ -322,32 +381,8 @@ class IsometricGLRenderer(
                     nearestBrazierIdx[insertAt] = bi
                 }
             }
-            // Also consider nearest moonlit windows (encoded as -2 - wi) with mild warm-torch preference
-            val windows = floor.windows
-            for (wi in windows.indices) {
-                val w = windows[wi]
-                val dx = (w.x + w.normalX * 0.9f) - hero.x
-                val dz = (w.z + w.normalZ * 0.9f) - hero.z
-                val dSq = dx * dx + dz * dz
-                if (dSq > 121f) continue
-                val score = dSq + 14f
-                var insertAt = -1
-                for (k in 0 until 4) {
-                    if (score < nearestBrazierDist[k]) {
-                        insertAt = k
-                        break
-                    }
-                }
-                if (insertAt >= 0) {
-                    for (k in 3 downTo insertAt + 1) {
-                        nearestBrazierDist[k] = nearestBrazierDist[k - 1]
-                        nearestBrazierIdx[k] = nearestBrazierIdx[k - 1]
-                    }
-                    nearestBrazierDist[insertAt] = score
-                    nearestBrazierIdx[insertAt] = -2 - wi
-                }
-            }
-            for (i in 0 until 4) {
+            // Up to 5 nearest lit torches (indices 1..5 in shader alongside player torch at index 0)
+            for (i in 0 until 5) {
                 val idx = (i + 1) * 3
                 val encoded = nearestBrazierIdx[i]
                 when {
@@ -361,24 +396,13 @@ class IsometricGLRenderer(
                         val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.06f
                         val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
                         val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
-                        lightPos[idx] = b.x + b.wallNormalX * 0.36f + swayX
+                        lightPos[idx] = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.36f) + swayX
                         lightPos[idx + 1] = b.mountY + 0.22f + swayY
-                        lightPos[idx + 2] = b.z + b.wallNormalZ * 0.36f + swayZ
+                        lightPos[idx + 2] = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.36f) + swayZ
                         lightCol[idx] = 1.42f * fl
                         lightCol[idx + 1] = (0.56f + warmth * 0.18f) * fl
                         lightCol[idx + 2] = (0.16f + warmth * 0.14f) * fl
-                        lightRad[i + 1] = 7.8f
-                    }
-                    encoded <= -2 -> {
-                        val w = windows[-2 - encoded]
-                        val shimmer = 0.94f + sin(time * 0.85f + w.x * 1.7f + w.z * 2.3f) * 0.06f
-                        lightPos[idx] = w.x + w.normalX * 1.15f
-                        lightPos[idx + 1] = w.sillY + 0.35f
-                        lightPos[idx + 2] = w.z + w.normalZ * 1.15f
-                        lightCol[idx] = 0.42f * shimmer
-                        lightCol[idx + 1] = 0.58f * shimmer
-                        lightCol[idx + 2] = 0.98f * shimmer
-                        lightRad[i + 1] = 6.4f
+                        lightRad[i + 1] = if (isLevel1) LEVEL1_CONFIG.envTorchLightRadius else 7.8f
                     }
                     else -> {
                         lightRad[i + 1] = 0f
@@ -386,78 +410,138 @@ class IsometricGLRenderer(
                 }
             }
 
+            val ambR = if (isLevel1) 0.15f else biome.ambientR
+            val ambG = if (isLevel1) 0.16f else biome.ambientG
+            val ambB = if (isLevel1) 0.20f else biome.ambientB
+            val fogStart = if (isLevel1) {
+                LEVEL1_CONFIG.fogStartDim + (LEVEL1_CONFIG.fogStartTorch - LEVEL1_CONFIG.fogStartDim) * torchLightBlend
+            } else 8.2f
+            val fogEnd = if (isLevel1) {
+                LEVEL1_CONFIG.fogEndDim + (LEVEL1_CONFIG.fogEndTorch - LEVEL1_CONFIG.fogEndDim) * torchLightBlend
+            } else 15.8f
+            val shadowStrength = if (shadowMap.isAvailable) 0.78f else 0f
+
+            // Level 1 multi-texture terrain heightmap pass
+            val cm = cemeteryMeshes
+            if (l1 != null && cm != null) {
+                drawTerrainPass(
+                    cm.terrainMesh,
+                    camEyeX, camEyeY, camEyeZ,
+                    hero.x, heroGroundY, hero.z,
+                    ambR, ambG, ambB,
+                    clearR, clearG, clearB,
+                    fogStart, fogEnd, shadowStrength
+                )
+                extraDrawCalls++
+                // Restore unit 3 (uShadowMap) immediately because TerrainProgram binds uMud2Tex on unit 3
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            }
+
             // Begin lit PBR pass
             beginLitPass(
                 camEyeX, camEyeY, camEyeZ,
                 hero.x, hero.z,
-                biome.ambientR, biome.ambientG, biome.ambientB,
-                biome.fogR, biome.fogG, biome.fogB,
-                fogStart = 8.2f, fogEnd = 15.8f,
-                shadowStrength = if (shadowMap.isAvailable) 0.78f else 0f
+                ambR, ambG, ambB,
+                clearR, clearG, clearB,
+                fogStart = fogStart, fogEnd = fogEnd,
+                shadowStrength = shadowStrength,
+                heroY = heroGroundY
             )
 
-            // Draw batched static dungeon meshes
-            dungeonMeshes?.let { dm ->
-                drawStaticLit(dm.floorMesh, textures.stoneFloor, biome.floorTintR, biome.floorTintG, biome.floorTintB, 0.04f)
-                drawStaticLit(dm.carpetMesh, textures.carpet, 0.92f, 0.86f, 0.84f, 0.0f)
-                drawStaticLit(dm.wallMesh, textures.stoneWall, biome.wallTintR, biome.wallTintG, biome.wallTintB, 0.03f)
-                drawStaticLit(dm.capMesh, textures.iron, 0.36f, 0.32f, 0.30f, 0.0f)
-                drawStaticLit(dm.stairsMesh, textures.stairs, 1.0f, 0.96f, 0.90f, 0.08f)
-            }
-
-            // Locked boss iron bars across stairs
-            val bossAlive = floor.enemies.any { it.kind.isBoss }
-            if (bossAlive) {
-                for (i in -1..1) {
-                    drawBox(floor.stairsX + i * 0.25f, 0.08f, floor.stairsZ, 0f, 0.06f, 0.08f, 0.9f, textures.iron, 0.6f, 0.56f, 0.52f, 0.35f)
+            if (l1 != null && cm != null) {
+                val inCrypt = hero.x in l1.crypt.minX..l1.crypt.maxX && hero.z in l1.crypt.minY..l1.crypt.maxY
+                val inStore = hero.x in l1.storehouse.minX..l1.storehouse.maxX && hero.z in l1.storehouse.minY..l1.storehouse.maxY
+                drawStaticLit(cm.cryptWallsMesh, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.stepsMesh, textures.cryptSteps, 0.82f, 0.82f, 0.84f, 0.12f)
+                drawStaticLit(cm.storehouseWallsMesh, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                if (!inCrypt) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
+                if (!inStore) drawStaticLit(cm.storehouseRoofMesh, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
+            } else {
+                dungeonMeshes?.let { dm ->
+                    drawStaticLit(dm.floorMesh, textures.stoneFloor, biome.floorTintR, biome.floorTintG, biome.floorTintB, 0.04f)
+                    drawStaticLit(dm.wallMesh, textures.stoneWall, biome.wallTintR, biome.wallTintG, biome.wallTintB, 0.03f)
+                    drawStaticLit(dm.capMesh, textures.iron, 0.36f, 0.32f, 0.30f, 0.0f)
+                }
+                val bossAlive = floor.enemies.any { it.kind.isBoss }
+                if (bossAlive) {
+                    for (i in -1..1) {
+                        drawBox(floor.stairsX + i * 0.25f, 0.08f, floor.stairsZ, 0f, 0.06f, 0.08f, 0.9f, textures.iron, 0.6f, 0.56f, 0.52f, 0.35f)
+                    }
                 }
             }
 
-            // Field Anvil prop
-            floor.anvil?.let { anvil ->
-                drawCylinder(anvil.x, 0.22f, anvil.z, 0.68f, 0.44f, textures.wood, 0.72f, 0.52f, 0.36f, 0.05f)
-                drawBox(anvil.x, 0.52f, anvil.z, 0.3f, 0.58f, 0.22f, 0.28f, textures.iron, 0.78f, 0.76f, 0.74f, 0.55f)
-                drawBox(anvil.x, 0.66f, anvil.z, 0.3f, 0.82f, 0.14f, 0.34f, textures.iron, 0.92f, 0.88f, 0.84f, 0.65f)
-            }
-
-            // Barred gothic moonlit windows mounted on outer full-height walls
-            for (w in floor.windows) {
-                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
-                envRenderer.drawMoonWindowFrame(lit, vpMatrix, w)
-            }
-
-            // Wall-mounted wrought-iron torches
+            // Torches (wall sconces or free-standing cemetery corner poles)
+            val torchCull = if (isLevel1) 24f else 16.5f
             for (b in floor.braziers) {
-                if (hypot(b.x - hero.x, b.z - hero.z) > 16.5f) continue
-                envRenderer.drawWallTorch(lit, vpMatrix, b)
+                if (hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
+                if (b.isFreeStanding) {
+                    envRenderer.drawStandingTorch(lit, vpMatrix, b, floor.terrainHeightAtSim(b.x, b.z))
+                } else {
+                    envRenderer.drawWallTorch(lit, vpMatrix, b)
+                }
             }
 
-            // Level obstacles (corridor rubble, shelves, cabinets, weapon racks, tables, stone tombs + debris piles)
+            // Trees (autumn oaks & dark spruces)
+            if (l1 != null) {
+                for (t in l1.trees) {
+                    if (hypot(t.x - hero.x, t.y - hero.z) > 25f) continue
+                    envRenderer.drawTree(lit, vpMatrix, t)
+                }
+            }
+
+            // Level obstacles
+            val obsCull = if (isLevel1) 24f else 17.5f
             for (o in floor.obstacles) {
-                if (hypot(o.x - hero.x, o.z - hero.z) > 17.5f) continue
-                drawObstacle(o, time)
+                if (hypot(o.x - hero.x, o.z - hero.z) > obsCull) continue
+                if (isLevel1) {
+                    envRenderer.drawLevel1Obstacle(lit, vpMatrix, o, floor.terrainHeightAtSim(o.x, o.z), time)
+                } else {
+                    drawObstacle(o, time)
+                }
             }
 
-            // Breakable props (and low broken plank/stave piles once shattered)
+            // Breakable props (crates on Level 1; crates & barrels elsewhere)
             for (p in floor.props) {
-                if (hypot(p.x - hero.x, p.z - hero.z) > 16f) continue
+                if (hypot(p.x - hero.x, p.z - hero.z) > 22f) continue
+                val py = floor.terrainHeightAtSim(p.x, p.z)
                 if (!p.alive) {
-                    envRenderer.drawBrokenPropDebris(lit, vpMatrix, p)
+                    if (isLevel1) {
+                        envRenderer.drawLevel1CrateDebris(lit, vpMatrix, p, py)
+                    } else {
+                        envRenderer.drawBrokenPropDebris(lit, vpMatrix, p)
+                    }
                     continue
                 }
-                if (p.kind == PropKind.BARREL) {
-                    drawCylinder(p.x, 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
-                    drawCylinder(p.x, 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
-                    drawCylinder(p.x, 0.50f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
+                if (p.kind == PropKind.BARREL && !isLevel1) {
+                    drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
+                    drawCylinder(p.x, py + 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
+                    drawCylinder(p.x, py + 0.50f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
                 } else {
-                    drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.wood, 0.88f, 0.74f, 0.56f, 0.05f)
-                    drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.61f, 0.08f, 0.61f, textures.iron, 0.50f, 0.48f, 0.46f, 0.36f)
+                    val crateTex = if (isLevel1) textures.crate else textures.wood
+                    drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, crateTex, 0.92f, 0.84f, 0.74f, 0.06f)
+                    drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.61f, 0.08f, 0.61f, textures.rustedIron, 0.56f, 0.52f, 0.50f, 0.42f)
                 }
             }
 
-            // Loot drops (textured multi-part 3D models for every item type — zero abstract cubes)
+            // Loot chests
+            for (c in floor.chests) {
+                if (hypot(c.x - hero.x, c.z - hero.z) > 22f) continue
+                envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
+            }
+
+            // Pickable offhand Torch at cemetery entrance
+            floor.torchPickup?.let { tp ->
+                if (!tp.picked && hypot(tp.x - hero.x, tp.z - hero.z) <= 22f) {
+                    envRenderer.drawTorchPickup(lit, vpMatrix, tp, floor.terrainHeightAtSim(tp.x, tp.z), time)
+                }
+            }
+
+            // Loot drops (height-matched to ground terrain)
             for (d in simulation.lootDrops) {
-                val bob = d.y + sin(time * 3.4f + d.id) * 0.045f
+                val dy = floor.terrainHeightAtSim(d.x, d.z)
+                val bob = dy + d.y + sin(time * 3.4f + d.id) * 0.045f
                 when (d.kind) {
                     LootKind.GOLD -> heroRenderer.drawDroppedGold(lit, vpMatrix, d.x, bob, d.z, time * 32f + d.id * 47f, d.amount)
                     LootKind.IRON -> heroRenderer.drawDroppedIron(lit, vpMatrix, textures, d.x, bob, d.z, time * 26f + d.id * 61f)
@@ -470,22 +554,25 @@ class IsometricGLRenderer(
 
             // Projectiles (steel crossbow bolts)
             for (p in simulation.projectiles) {
+                val py = floor.terrainHeightAtSim(p.x, p.z)
                 val yaw = atan2(p.vx, p.vz)
                 val (r, g, b) = if (p.fromHero) Triple(0.96f, 0.84f, 0.45f) else Triple(0.96f, 0.36f, 0.26f)
-                drawBox(p.x, 0.78f, p.z, yaw, 0.09f, 0.08f, 0.62f, textures.white, r, g, b, 0.6f)
+                drawBox(p.x, py + 0.78f, p.z, yaw, 0.09f, 0.08f, 0.62f, textures.white, r, g, b, 0.6f)
             }
 
             // Articulated Hero
-            drawHero(heroPose, dt)
+            drawHero(heroPose, dt, heroGroundY)
 
             // Articulated Enemies & Bosses
+            val enemyCull = if (isLevel1) 24f else 16.5f
             for (e in floor.enemies) {
-                if (hypot(e.x - hero.x, e.z - hero.z) > 16.5f) continue
-                enemyRenderer.draw(lit, vpMatrix, textures, e, time)
+                if (hypot(e.x - hero.x, e.z - hero.z) > enemyCull) continue
+                enemyRenderer.draw(lit, vpMatrix, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
             }
 
             // Solid physical debris particles (lit pass, NO glow/hitFlash)
             for (pt in simulation.particles) {
+                val pty = pt.y + (if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f)
                 when (pt.kind) {
                     ParticleKind.BLOOD -> {
                         val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
@@ -493,19 +580,19 @@ class IsometricGLRenderer(
                         val yaw = atan2(pt.vx, pt.vz)
                         val speed = hypot(pt.vx, pt.vz)
                         val stretch = (1.1f + speed * 0.35f).coerceAtMost(2.8f)
-                        drawBox(pt.x, pt.y, pt.z, yaw, s * 0.72f, s * 0.72f, s * stretch, textures.white, pt.r, pt.g, pt.b, 0.25f)
+                        drawBox(pt.x, pty, pt.z, yaw, s * 0.72f, s * 0.72f, s * stretch, textures.white, pt.r, pt.g, pt.b, 0.25f)
                     }
                     ParticleKind.SPLINTER -> {
                         val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
                         val s = pt.size * (0.55f + frac * 0.45f)
                         val spin = pt.life * 9f + pt.x * 3f
-                        drawBox(pt.x, pt.y, pt.z, spin, s * 1.9f, s * 0.32f, s * 0.68f, textures.wood, pt.r, pt.g, pt.b, 0.04f)
+                        drawBox(pt.x, pty, pt.z, spin, s * 1.9f, s * 0.32f, s * 0.68f, textures.wood, pt.r, pt.g, pt.b, 0.04f)
                     }
                     ParticleKind.STONE -> {
                         val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
                         val s = pt.size * (0.60f + frac * 0.40f)
                         val spin = pt.life * 11f + pt.z * 5f
-                        drawBox(pt.x, pt.y, pt.z, spin, s * 1.15f, s * 0.85f, s * 0.92f, textures.stoneWall, pt.r, pt.g, pt.b, 0.08f)
+                        drawBox(pt.x, pty, pt.z, spin, s * 1.15f, s * 0.85f, s * 0.92f, textures.stoneWall, pt.r, pt.g, pt.b, 0.08f)
                     }
                     else -> Unit
                 }
@@ -520,11 +607,13 @@ class IsometricGLRenderer(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
             // Soft boot contact AO complementing the real-time directional shadow map
-            drawGroundSprite(hero.x, 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, 0.34f)
-            for (e in floor.enemies) {
-                if (hypot(e.x - hero.x, e.z - hero.z) > 16f) continue
-                val s = e.kind.scale * 0.95f
-                drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.32f)
+            drawGroundSprite(hero.x, heroGroundY + 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, if (isLevel1) 0.28f else 0.34f)
+            if (!isLevel1) {
+                for (e in floor.enemies) {
+                    if (hypot(e.x - hero.x, e.z - hero.z) > 16f) continue
+                    val s = e.kind.scale * 0.95f
+                    drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.32f)
+                }
             }
 
             // Ground decals (blood stains, impact dust scuffs, scorch marks)
@@ -532,25 +621,21 @@ class IsometricGLRenderer(
                 val frac = (dec.life / dec.maxLife).coerceIn(0f, 1f)
                 val alpha = dec.maxAlpha * (if (frac > 0.85f) 1f else frac / 0.85f)
                 val d = dec.radius * 2f
-                drawGroundSprite(dec.x, 0.024f, dec.z, d, d, dec.yaw, textures.smokePuff, dec.r, dec.g, dec.b, alpha)
+                val dy = floor.terrainHeightAtSim(dec.x, dec.z)
+                drawGroundSprite(dec.x, dy + 0.024f, dec.z, d, d, dec.yaw, textures.smokePuff, dec.r, dec.g, dec.b, alpha)
             }
 
-            // Soft contact shadows beneath dropped items
-            for (d in simulation.lootDrops) {
-                val s = if (d.kind == LootKind.GEAR) 0.78f else 0.48f
-                drawGroundSprite(d.x, 0.025f, d.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.46f)
-            }
-
-            // Moonlit window panes & projected cool floor patches with iron bar shadows
-            for (w in floor.windows) {
-                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
-                envRenderer.drawMoonWindowAlpha(unlit, vpMatrix, w, time)
-            }
-
-            // Stairs warm lantern beacon when unlocked
-            if (!bossAlive) {
-                val pulse = 0.35f + sin(time * 3.2f) * 0.12f
-                drawGroundSprite(floor.stairsX, 0.03f, floor.stairsZ, 1.55f, 1.55f, 0f, textures.radialGlow, 0.92f, 0.66f, 0.28f, pulse)
+            // Soft contact shadows beneath dropped items (skipped on Level 1 to avoid fake circles)
+            if (!isLevel1) {
+                for (d in simulation.lootDrops) {
+                    val s = if (d.kind == LootKind.GEAR) 0.78f else 0.48f
+                    drawGroundSprite(d.x, 0.025f, d.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.46f)
+                }
+                val bossAlive = floor.enemies.any { it.kind.isBoss }
+                if (!bossAlive) {
+                    val pulse = 0.35f + sin(time * 3.2f) * 0.12f
+                    drawGroundSprite(floor.stairsX, 0.03f, floor.stairsZ, 1.55f, 1.55f, 0f, textures.radialGlow, 0.92f, 0.66f, 0.28f, pulse)
+                }
             }
 
             // Enemy ground telegraphs (matched exactly to attack hitbox shape)
@@ -558,13 +643,14 @@ class IsometricGLRenderer(
                 if (!e.telegraphActive) continue
                 val p = e.telegraphProgress.coerceIn(0f, 1f)
                 val yaw = atan2(e.aimDirX, e.aimDirZ)
+                val ey = floor.terrainHeightAtSim(e.x, e.z)
                 when {
                     e.telegraphIsCircle -> {
                         val outer = e.telegraphRadius * 2f
-                        drawGroundSprite(e.x, 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
+                        drawGroundSprite(e.x, ey + 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
                         val inner = outer * (0.25f + p * 0.75f)
-                        drawGroundSprite(e.x, 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
-                        drawRing(e.x, 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
+                        drawGroundSprite(e.x, ey + 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
+                        drawRing(e.x, ey + 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
                     }
                     e.telegraphIsCone -> {
                         val r = e.telegraphRadius
@@ -575,116 +661,121 @@ class IsometricGLRenderer(
                             e.telegraphArcDeg >= 110f -> { fillMesh = coneFill115; rimMesh = coneRim115 }
                             else -> { fillMesh = coneFill105; rimMesh = coneRim105 }
                         }
-                        drawSector(fillMesh, e.x, 0.035f, e.z, r, yaw, 0.78f, 0.14f, 0.10f, 0.20f + p * 0.16f)
+                        drawSector(fillMesh, e.x, ey + 0.035f, e.z, r, yaw, 0.78f, 0.14f, 0.10f, 0.20f + p * 0.16f)
                         val innerR = r * (0.22f + p * 0.78f)
-                        drawSector(fillMesh, e.x, 0.040f, e.z, innerR, yaw, 0.98f, 0.28f, 0.16f, 0.24f + p * 0.36f)
-                        drawSector(rimMesh, e.x, 0.045f, e.z, r, yaw, 0.98f, 0.24f, 0.14f, 0.74f)
+                        drawSector(fillMesh, e.x, ey + 0.040f, e.z, innerR, yaw, 0.98f, 0.28f, 0.16f, 0.24f + p * 0.36f)
+                        drawSector(rimMesh, e.x, ey + 0.045f, e.z, r, yaw, 0.98f, 0.24f, 0.14f, 0.74f)
                     }
                     e.telegraphIsLine -> {
                         val len = e.telegraphLength
                         val w = (e.telegraphRadius * 2f).coerceAtLeast(0.28f)
                         val cx = e.x + e.aimDirX * (len * 0.5f)
                         val cz = e.z + e.aimDirZ * (len * 0.5f)
-                        drawGroundSprite(cx, 0.035f, cz, w, len, yaw, textures.white, 0.78f, 0.14f, 0.10f, 0.18f + p * 0.14f)
+                        drawGroundSprite(cx, ey + 0.035f, cz, w, len, yaw, textures.white, 0.78f, 0.14f, 0.10f, 0.18f + p * 0.14f)
                         val fillLen = len * (0.18f + p * 0.82f)
                         val fx = e.x + e.aimDirX * (fillLen * 0.5f)
                         val fz = e.z + e.aimDirZ * (fillLen * 0.5f)
-                        drawGroundSprite(fx, 0.040f, fz, w * 0.94f, fillLen, yaw, textures.white, 0.98f, 0.26f, 0.15f, 0.26f + p * 0.40f)
-                        // Bright forward tip bar for crisp timing read
+                        drawGroundSprite(fx, ey + 0.040f, fz, w * 0.94f, fillLen, yaw, textures.white, 0.98f, 0.26f, 0.15f, 0.26f + p * 0.40f)
                         val tx = e.x + e.aimDirX * (len - 0.05f)
                         val tz = e.z + e.aimDirZ * (len - 0.05f)
-                        drawGroundSprite(tx, 0.045f, tz, w, 0.09f, yaw, textures.white, 0.98f, 0.22f, 0.14f, 0.76f)
+                        drawGroundSprite(tx, ey + 0.045f, tz, w, 0.09f, yaw, textures.white, 0.98f, 0.22f, 0.14f, 0.76f)
                     }
                 }
             }
 
-            // War cry active aura ring (restrained muted brass dust ring)
+            // War cry active aura ring
             if (hero.cryActiveTimer > 0f) {
-                drawRing(hero.x, 0.045f, hero.z, 0.74f + sin(time * 6f) * 0.03f, 0.80f, 0.66f, 0.42f, 0.30f)
+                drawRing(hero.x, heroGroundY + 0.045f, hero.z, 0.74f + sin(time * 6f) * 0.03f, 0.80f, 0.66f, 0.42f, 0.30f)
             }
 
             // Soft camera-facing billboards for dust, smoke, and bandage mist
             val camBillboardYaw = (PI / 4.0).toFloat()
-            drawSoftParticles(camBillboardYaw)
+            drawSoftParticles(camBillboardYaw, isLevel1)
 
             // Real 3D weapon blade trail ribbon & piercing thrust wake
             weaponTrailRenderer.draw(unlit, vpMatrix, textures)
 
-            // Restrained feathered steel/air slash smears (non-additive, synced via delay)
+            // Restrained feathered steel/air slash smears
             for (s in simulation.slashEffects) {
                 if (s.additive || s.delay > 0f) continue
-                drawSlashEffect(s)
+                drawSlashEffect(s, if (isLevel1) floor.terrainHeightAtSim(s.x, s.z) else 0f)
             }
 
             // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-            // Wall torch flames (dual-layer flickering fire at the sconce tip + warm floor/wall glow)
+            // Only lit environment torches emit fire flames
             for (b in floor.braziers) {
-                if (hypot(b.x - hero.x, b.z - hero.z) > 16.5f) continue
+                if (!b.lit || hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
                 val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
                 val swayX = sin(time * 5.2f + b.phase) * 0.025f
                 val swayZ = cos(time * 4.4f + b.phase) * 0.025f
-                val fx = b.x + b.wallNormalX * 0.145f
-                val fz = b.z + b.wallNormalZ * 0.145f
+                val fx = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.145f)
+                val fz = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.145f)
                 val fy = b.mountY + 0.19f
                 drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.44f * fl, 0.64f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.86f)
                 drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.24f * fl, 0.40f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.84f, 0.38f, 0.96f)
-                // Soft warm amber halo against the wall & subtle floor pool below the torch
-                drawVerticalSprite(fx + b.wallNormalX * 0.04f, fy - 0.32f, fz + b.wallNormalZ * 0.04f, 1.25f * fl, 1.25f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.18f * fl)
-                drawGroundSprite(b.x + b.wallNormalX * 0.55f, 0.036f, b.z + b.wallNormalZ * 0.55f, 2.2f * (0.9f + fl * 0.1f), 2.2f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.14f * fl)
+                drawVerticalSprite(fx, fy - 0.32f, fz, 1.25f * fl, 1.25f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.18f * fl)
+                val gy = floor.terrainHeightAtSim(b.x, b.z)
+                drawGroundSprite(b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.55f), gy + 0.036f, b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.55f), 2.2f * (0.9f + fl * 0.1f), 2.2f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.14f * fl)
             }
 
-            // Diagonal volumetric moonlight shafts from barred windows
-            for (w in floor.windows) {
-                if (hypot(w.x - hero.x, w.z - hero.z) > 17.5f) continue
-                envRenderer.drawMoonWindowShafts(unlit, vpMatrix, w, time)
+            // Pickable torch flame at cemetery entrance
+            floor.torchPickup?.let { tp ->
+                if (!tp.picked && hypot(tp.x - hero.x, tp.z - hero.z) <= 22f) {
+                    val ty = floor.terrainHeightAtSim(tp.x, tp.z) + 0.96f + 0.03f * sin(time * 3.0f)
+                    val fl = 0.86f + sin(time * 10.5f) * 0.12f
+                    drawVerticalSprite(tp.x - 0.09f, ty, tp.z, 0.34f * fl, 0.50f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.86f)
+                    drawVerticalSprite(tp.x - 0.09f, ty + 0.04f, tp.z, 0.18f * fl, 0.30f * fl, camBillboardYaw + 0.1f, textures.radialGlow, 1.0f, 0.86f, 0.40f, 0.96f)
+                }
             }
 
-            // Rising glowing embers from wall torches
+            // Hero held offhand Torch flame
+            if (hero.torchActive && heroRenderer.hasTorchTip && torchLightBlend > 0.15f) {
+                val fl = (0.85f + sin(time * 11.3f) * 0.12f + sin(time * 19.7f) * 0.06f) * torchLightBlend
+                val tx = heroRenderer.torchTipX
+                val ty = heroRenderer.torchTipY
+                val tz = heroRenderer.torchTipZ
+                drawVerticalSprite(tx, ty - 0.04f, tz, 0.40f * fl, 0.56f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.46f, 0.10f, 0.88f)
+                drawVerticalSprite(tx, ty + 0.01f, tz, 0.22f * fl, 0.36f * fl, camBillboardYaw + 0.18f, textures.radialGlow, 1.0f, 0.86f, 0.42f, 0.98f)
+                drawVerticalSprite(tx, ty - 0.08f, tz, 0.95f * fl, 0.95f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.52f, 0.16f, 0.16f * fl)
+            }
+
+            // Rising glowing embers from lit torches
             for (pt in simulation.particles) {
                 if (pt.kind != ParticleKind.EMBER) continue
                 val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
                 val alpha = (pt.alpha * frac * (if (frac > 0.85f) (1f - frac) / 0.15f else 1f)).coerceIn(0f, 0.95f)
                 val s = pt.size * (0.55f + frac * 0.75f) * 2.8f
-                drawVerticalSprite(pt.x, pt.y, pt.z, s, s * 1.15f, camBillboardYaw, textures.radialGlow, pt.r, pt.g, pt.b, alpha)
+                val py = pt.y + (if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f)
+                drawVerticalSprite(pt.x, py, pt.z, s, s * 1.15f, camBillboardYaw, textures.radialGlow, pt.r, pt.g, pt.b, alpha)
             }
 
-            // Highlight weapon racks holding a random lootable weapon
-            for (o in floor.obstacles) {
-                val weapon = o.storedWeapon ?: continue
-                if (!o.alive || hypot(o.x - hero.x, o.z - hero.z) > 16f) continue
-                val (rr, gg, bb) = rarityRgb(weapon.rarity)
-                val pulse = 0.70f + 0.30f * sin(time * 3.8f + o.id)
-                val hx = o.x + sin(o.rotY) * 0.22f
-                val hz = o.z + cos(o.rotY) * 0.22f
-                drawGroundSprite(hx, 0.045f, hz, 1.25f, 1.25f, 0f, textures.radialGlow, rr, gg, bb, 0.20f * pulse)
-                drawVerticalSprite(hx, 0.82f, hz, 0.38f * pulse, 0.95f, camBillboardYaw, textures.radialGlow, rr, gg, bb, 0.18f * pulse)
-            }
-
-            // Loot drop subtle ground rings & vertical sheen for crisp floor readability
-            for (d in simulation.lootDrops) {
-                when (d.kind) {
-                    LootKind.GEAR -> {
-                        val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
-                        val pulse = 0.45f + sin(time * 4.5f + d.id) * 0.18f
-                        drawRing(d.x, 0.04f, d.z, 0.48f, r, g, b, pulse)
-                        drawGroundSprite(d.x, 0.034f, d.z, 0.92f, 0.92f, 0f, textures.radialGlow, r, g, b, 0.16f * pulse)
-                        if ((d.item?.rarity?.ordinal ?: 0) >= 2) {
-                            drawVerticalSprite(d.x, 0.15f, d.z, 0.22f, 1.35f, camBillboardYaw, textures.radialGlow, r, g, b, 0.38f * pulse)
+            // Loot sheen rings (dungeon mode only; Level 1 uses clean 3D grounded models)
+            if (!isLevel1) {
+                for (d in simulation.lootDrops) {
+                    when (d.kind) {
+                        LootKind.GEAR -> {
+                            val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
+                            val pulse = 0.45f + sin(time * 4.5f + d.id) * 0.18f
+                            drawRing(d.x, 0.04f, d.z, 0.48f, r, g, b, pulse)
+                            drawGroundSprite(d.x, 0.034f, d.z, 0.92f, 0.92f, 0f, textures.radialGlow, r, g, b, 0.16f * pulse)
+                            if ((d.item?.rarity?.ordinal ?: 0) >= 2) {
+                                drawVerticalSprite(d.x, 0.15f, d.z, 0.22f, 1.35f, camBillboardYaw, textures.radialGlow, r, g, b, 0.38f * pulse)
+                            }
                         }
-                    }
-                    LootKind.BANDAGE -> {
-                        val pulse = 0.32f + sin(time * 3.6f + d.id) * 0.10f
-                        drawGroundSprite(d.x, 0.034f, d.z, 0.68f, 0.68f, 0f, textures.radialGlow, 0.88f, 0.28f, 0.24f, pulse)
-                    }
-                    LootKind.GOLD -> {
-                        val pulse = 0.26f + sin(time * 5.1f + d.id) * 0.10f
-                        drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.98f, 0.78f, 0.24f, pulse)
-                    }
-                    LootKind.IRON -> {
-                        val pulse = 0.22f + sin(time * 3.8f + d.id) * 0.08f
-                        drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.62f, 0.72f, 0.88f, pulse)
+                        LootKind.BANDAGE -> {
+                            val pulse = 0.32f + sin(time * 3.6f + d.id) * 0.10f
+                            drawGroundSprite(d.x, 0.034f, d.z, 0.68f, 0.68f, 0f, textures.radialGlow, 0.88f, 0.28f, 0.24f, pulse)
+                        }
+                        LootKind.GOLD -> {
+                            val pulse = 0.26f + sin(time * 5.1f + d.id) * 0.10f
+                            drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.98f, 0.78f, 0.24f, pulse)
+                        }
+                        LootKind.IRON -> {
+                            val pulse = 0.22f + sin(time * 3.8f + d.id) * 0.08f
+                            drawGroundSprite(d.x, 0.034f, d.z, 0.54f, 0.54f, 0f, textures.radialGlow, 0.62f, 0.72f, 0.88f, pulse)
+                        }
                     }
                 }
             }
@@ -692,26 +783,33 @@ class IsometricGLRenderer(
             // Crisp velocity-aligned metallic sparks
             for (pt in simulation.particles) {
                 if (pt.kind != ParticleKind.SPARK) continue
-                drawSparkStreak(pt)
+                drawSparkStreak(pt, if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f)
             }
 
             // Subtle leading-edge glint for bladed hero weapons
             weaponTrailRenderer.drawGlint(unlit, vpMatrix, textures)
 
-            // Any additive slash overlays (reserved for rare heavy impacts)
+            // Any additive slash overlays
             for (s in simulation.slashEffects) {
                 if (!s.additive || s.delay > 0f) continue
-                drawSlashEffect(s)
+                drawSlashEffect(s, if (isLevel1) floor.terrainHeightAtSim(s.x, s.z) else 0f)
             }
 
             GLES20.glDepthMask(true)
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
 
+            lastFrameDrawCalls = lit.drawCalls + extraDrawCalls
+
             // Emit throttled HUD snapshot (~25 Hz)
             if (now - lastHudEmitMs >= 38L) {
                 lastHudEmitMs = now
-                pendingSnapshot = simulation.buildHudSnapshot(::projectWorldToNormScreen).copy(fps = currentFps)
+                pendingSnapshot = simulation.buildHudSnapshot(
+                    drawCalls = lastFrameDrawCalls,
+                    vramMiB = vramMiB,
+                    includeLevel1Debug = debugLevel1Enabled,
+                    projectToScreen = ::projectWorldToNormScreen
+                ).copy(fps = currentFps)
             }
         }
 
@@ -892,6 +990,7 @@ class IsometricGLRenderer(
             lightRad[3] = 6.2f
 
             lightRad[4] = 0f
+            lightRad[5] = 0f
 
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             beginLitPass(
@@ -935,7 +1034,7 @@ class IsometricGLRenderer(
         val hero = simulation.hero
         val time = simulation.elapsedTime
         if (shadowMap.isAvailable) {
-            renderShadowPass(hero.x, hero.z, heroPose, time, includeWorldProps = false)
+            renderShadowPass(hero.x, 0f, hero.z, heroPose, time, includeWorldProps = false)
         }
         val bgR = 0.078f; val bgG = 0.086f; val bgB = 0.098f
         GLES20.glClearColor(bgR, bgG, bgB, 1f)
@@ -945,7 +1044,7 @@ class IsometricGLRenderer(
         lightPos[0] = hero.x + 3.0f; lightPos[1] = 14.0f; lightPos[2] = hero.z - 2.0f
         lightCol[0] = 0.44f; lightCol[1] = 0.45f; lightCol[2] = 0.48f
         lightRad[0] = 42.0f
-        for (i in 1..4) lightRad[i] = 0f
+        for (i in 1..5) lightRad[i] = 0f
 
         beginLitPass(
             camEyeX, camEyeY, camEyeZ,
@@ -993,57 +1092,135 @@ class IsometricGLRenderer(
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
+    private fun drawTerrainPass(
+        terrainMesh: TerrainGlMesh,
+        camEyeX: Float, camEyeY: Float, camEyeZ: Float,
+        heroX: Float, heroY: Float, heroZ: Float,
+        ambR: Float, ambG: Float, ambB: Float,
+        fogR: Float, fogG: Float, fogB: Float,
+        fogStart: Float, fogEnd: Float,
+        shadowStrength: Float
+    ) {
+        GLES20.glUseProgram(terrainProgram.programId)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(true)
+        GLES20.glUniformMatrix4fv(terrainProgram.uModel, 1, false, identityMatrix, 0)
+        GLES20.glUniformMatrix4fv(terrainProgram.uMvp, 1, false, activeVp, 0)
+        GLES20.glUniformMatrix4fv(terrainProgram.uLightSpace, 1, false, shadowMap.lightSpaceMatrix, 0)
+        GLES20.glUniform3f(terrainProgram.uKeyLightDir, ShadowMap.KEY_LIGHT_DIR[0], ShadowMap.KEY_LIGHT_DIR[1], ShadowMap.KEY_LIGHT_DIR[2])
+        GLES20.glUniform3f(terrainProgram.uAmbient, ambR, ambG, ambB)
+        GLES20.glUniform3f(terrainProgram.uFogColor, fogR, fogG, fogB)
+        GLES20.glUniform3f(terrainProgram.uCameraPos, camEyeX, camEyeY, camEyeZ)
+        GLES20.glUniform3f(terrainProgram.uHeroPos, heroX, heroY, heroZ)
+        GLES20.glUniform3fv(terrainProgram.uLightPos, LitProgram.MAX_LIGHTS, lightPos, 0)
+        GLES20.glUniform3fv(terrainProgram.uLightColor, LitProgram.MAX_LIGHTS, lightCol, 0)
+        GLES20.glUniform1fv(terrainProgram.uLightRadius, LitProgram.MAX_LIGHTS, lightRad, 0)
+        GLES20.glUniform1f(terrainProgram.uFogStart, fogStart)
+        GLES20.glUniform1f(terrainProgram.uFogEnd, fogEnd)
+        GLES20.glUniform1f(terrainProgram.uShadowStrength, shadowStrength)
+        GLES20.glUniform1f(terrainProgram.uShadowTexelSize, 1f / shadowMap.size)
+
+        GLES20.glUniform1i(terrainProgram.uMudTex, 0)
+        GLES20.glUniform1i(terrainProgram.uGrassTex, 1)
+        GLES20.glUniform1i(terrainProgram.uLeavesTex, 2)
+        GLES20.glUniform1i(terrainProgram.uMud2Tex, 3)
+        GLES20.glUniform1i(terrainProgram.uMudNorm, 4)
+        GLES20.glUniform1i(terrainProgram.uGrassNorm, 5)
+        GLES20.glUniform1i(terrainProgram.uLeavesNorm, 6)
+        GLES20.glUniform1i(terrainProgram.uShadowMap, 7)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.dirtMud01)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.autumnGrass01)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.fallenLeaves01)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.dirtMud02)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.dirtMud01Normal)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.autumnGrass01Normal)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.fallenLeaves01Normal)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE7)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+        terrainMesh.drawTerrain(terrainProgram)
+    }
+
     private fun renderShadowPass(
         heroX: Float,
+        heroY: Float,
         heroZ: Float,
         heroPose: HeroPose,
         time: Float,
         includeWorldProps: Boolean
     ) {
-        shadowMap.updateLightMatrix(heroX, 0f, heroZ)
+        shadowMap.updateLightMatrix(heroX, heroY, heroZ)
         shadowMap.begin()
         lit.activeShadowProgram = shadowMap.program
         activeVp = shadowMap.lightSpaceMatrix
         try {
-            dungeonMeshes?.let { dm ->
-                drawStaticLit(dm.wallMesh, textures.white, 1f, 1f, 1f, 0f)
-                drawStaticLit(dm.capMesh, textures.white, 1f, 1f, 1f, 0f)
+            val floor = simulation.floor
+            val l1 = floor.level1
+            val cm = cemeteryMeshes
+            if (l1 != null && cm != null) {
+                val inCrypt = heroX in l1.crypt.minX..l1.crypt.maxX && heroZ in l1.crypt.minY..l1.crypt.maxY
+                val inStore = heroX in l1.storehouse.minX..l1.storehouse.maxX && heroZ in l1.storehouse.minY..l1.storehouse.maxY
+                drawStaticLit(cm.cryptWallsMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storehouseWallsMesh, textures.brickPillar, 1f, 1f, 1f, 0f)
+                if (!inCrypt) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (!inStore) drawStaticLit(cm.storehouseRoofMesh, textures.weatheredWood, 1f, 1f, 1f, 0f)
+            } else {
+                dungeonMeshes?.let { dm ->
+                    drawStaticLit(dm.wallMesh, textures.white, 1f, 1f, 1f, 0f)
+                    drawStaticLit(dm.capMesh, textures.white, 1f, 1f, 1f, 0f)
+                }
             }
             if (includeWorldProps) {
-                val floor = simulation.floor
-                floor.anvil?.let { anvil ->
-                    if (hypot(anvil.x - heroX, anvil.z - heroZ) <= 10.5f) {
-                        drawCylinder(anvil.x, 0.22f, anvil.z, 0.68f, 0.44f, textures.wood, 1f, 1f, 1f, 0f)
-                        drawBox(anvil.x, 0.52f, anvil.z, 0.3f, 0.58f, 0.22f, 0.28f, textures.iron, 1f, 1f, 1f, 0f)
-                        drawBox(anvil.x, 0.66f, anvil.z, 0.3f, 0.82f, 0.14f, 0.34f, textures.iron, 1f, 1f, 1f, 0f)
+                for (b in floor.braziers) {
+                    if (hypot(b.x - heroX, b.z - heroZ) > 10.5f) continue
+                    if (b.isFreeStanding) {
+                        envRenderer.drawStandingTorch(lit, activeVp, b, floor.terrainHeightAtSim(b.x, b.z))
+                    } else {
+                        envRenderer.drawWallTorch(lit, activeVp, b)
                     }
                 }
-                for (w in floor.windows) {
-                    if (hypot(w.x - heroX, w.z - heroZ) > 10.5f) continue
-                    envRenderer.drawMoonWindowFrame(lit, activeVp, w)
-                }
-                for (b in floor.braziers) {
-                    if (hypot(b.x - heroX, b.z - heroZ) > 10.0f) continue
-                    envRenderer.drawWallTorch(lit, activeVp, b)
+                if (l1 != null) {
+                    for (t in l1.trees) {
+                        if (hypot(t.x - heroX, t.y - heroZ) > 12f) continue
+                        envRenderer.drawTree(lit, activeVp, t)
+                    }
                 }
                 for (o in floor.obstacles) {
-                    if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > 10.5f) continue
-                    drawObstacle(o, time)
+                    if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > 11.0f) continue
+                    if (l1 != null) {
+                        envRenderer.drawLevel1Obstacle(lit, activeVp, o, floor.terrainHeightAtSim(o.x, o.z), time)
+                    } else {
+                        drawObstacle(o, time)
+                    }
                 }
                 for (p in floor.props) {
                     if (!p.alive || hypot(p.x - heroX, p.z - heroZ) > 10.5f) continue
-                    if (p.kind == PropKind.BARREL) {
-                        drawCylinder(p.x, 0.34f, p.z, 0.54f, 0.68f, textures.wood, 1f, 1f, 1f, 0f)
+                    val py = floor.terrainHeightAtSim(p.x, p.z)
+                    if (p.kind == PropKind.BARREL && l1 == null) {
+                        drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 1f, 1f, 1f, 0f)
                     } else {
-                        drawBox(p.x, 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.wood, 1f, 1f, 1f, 0f)
+                        drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.crate, 1f, 1f, 1f, 0f)
                     }
                 }
+                for (c in floor.chests) {
+                    if (hypot(c.x - heroX, c.z - heroZ) > 10.5f) continue
+                    envRenderer.drawChest(lit, activeVp, c, floor.terrainHeightAtSim(c.x, c.z))
+                }
                 for (e in floor.enemies) {
-                    if (hypot(e.x - heroX, e.z - heroZ) > 9.5f) continue
-                    enemyRenderer.draw(lit, activeVp, textures, e, time)
+                    if (hypot(e.x - heroX, e.z - heroZ) > 10.0f) continue
+                    enemyRenderer.draw(lit, activeVp, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
                 }
             }
-            heroRenderer.draw(lit, activeVp, textures, simulation, heroPose)
+            heroRenderer.draw(lit, activeVp, textures, simulation, heroPose, heroY)
         } finally {
             lit.activeShadowProgram = null
             activeVp = vpMatrix
@@ -1057,7 +1234,8 @@ class IsometricGLRenderer(
         ambR: Float, ambG: Float, ambB: Float,
         fogR: Float, fogG: Float, fogB: Float,
         fogStart: Float, fogEnd: Float,
-        shadowStrength: Float
+        shadowStrength: Float,
+        heroY: Float = 0f
     ) {
         GLES20.glUseProgram(lit.programId)
         lit.resetFrameState()
@@ -1068,10 +1246,10 @@ class IsometricGLRenderer(
         GLES20.glUniform3f(lit.uAmbient, ambR, ambG, ambB)
         GLES20.glUniform3f(lit.uFogColor, fogR, fogG, fogB)
         GLES20.glUniform3f(lit.uCameraPos, camEyeX, camEyeY, camEyeZ)
-        GLES20.glUniform3f(lit.uHeroPos, heroX, 0f, heroZ)
-        GLES20.glUniform3fv(lit.uLightPos, 5, lightPos, 0)
-        GLES20.glUniform3fv(lit.uLightColor, 5, lightCol, 0)
-        GLES20.glUniform1fv(lit.uLightRadius, 5, lightRad, 0)
+        GLES20.glUniform3f(lit.uHeroPos, heroX, heroY, heroZ)
+        GLES20.glUniform3fv(lit.uLightPos, LitProgram.MAX_LIGHTS, lightPos, 0)
+        GLES20.glUniform3fv(lit.uLightColor, LitProgram.MAX_LIGHTS, lightCol, 0)
+        GLES20.glUniform1fv(lit.uLightRadius, LitProgram.MAX_LIGHTS, lightRad, 0)
         GLES20.glUniform1f(lit.uFogStart, fogStart)
         GLES20.glUniform1f(lit.uFogEnd, fogEnd)
         GLES20.glUniform1f(lit.uShadowStrength, shadowStrength)
@@ -1085,8 +1263,8 @@ class IsometricGLRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
-    private fun drawHero(pose: HeroPose, dt: Float) {
-        heroRenderer.draw(lit, vpMatrix, textures, simulation, pose)
+    private fun drawHero(pose: HeroPose, dt: Float, groundY: Float = 0f) {
+        heroRenderer.draw(lit, vpMatrix, textures, simulation, pose, groundY)
         weaponTrailRenderer.update(
             pose = pose,
             heroRenderer = heroRenderer,
@@ -1131,11 +1309,6 @@ class IsometricGLRenderer(
 
         val w = o.halfW * 2f
         val d = o.halfD * 2f
-        // For rotated furniture placed along -X wall, local width/depth align to X/Z cleanly
-        val isRotated = kotlin.math.abs(sin(o.rotY)) > 0.5f
-        val lw = if (isRotated) d else w
-        val ld = if (isRotated) w else d
-
         when (o.kind) {
             ObstacleKind.RUBBLE -> {
                 // Dark crushed stone base + stacked tilted masonry slabs
@@ -1145,213 +1318,7 @@ class IsometricGLRenderer(
                 partBox(0.02f, 0.38f, -0.02f, w * 0.34f, 0.22f, d * 0.38f, textures.stoneWall, 0.70f, 0.66f, 0.60f, 0.08f, 0.52f, 14f, 9f)
                 partBox(-w * 0.14f, 0.14f, d * 0.30f, w * 0.24f, 0.16f, d * 0.26f, textures.stoneFloor, 0.50f, 0.46f, 0.44f, 0.04f, 0.9f, -6f, 5f)
             }
-            ObstacleKind.SHELF -> {
-                val h = o.height
-                // Back board & side uprights
-                partBox(0f, h * 0.5f, -ld * 0.42f, lw, h, 0.06f, textures.wood, 0.52f, 0.38f, 0.26f, 0.04f)
-                partBox(-lw * 0.46f, h * 0.5f, 0f, 0.08f, h, ld, textures.wood, 0.64f, 0.46f, 0.32f, 0.05f)
-                partBox(lw * 0.46f, h * 0.5f, 0f, 0.08f, h, ld, textures.wood, 0.64f, 0.46f, 0.32f, 0.05f)
-                // Top cornice & 3 shelves
-                partBox(0f, h - 0.05f, 0.02f, lw + 0.08f, 0.10f, ld + 0.08f, textures.wood, 0.58f, 0.42f, 0.28f, 0.06f)
-                partBox(0f, 0.12f, 0f, lw, 0.08f, ld, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
-                partBox(0f, 0.56f, 0f, lw - 0.06f, 0.06f, ld - 0.04f, textures.wood, 0.62f, 0.45f, 0.30f, 0.05f)
-                partBox(0f, 1.00f, 0f, lw - 0.06f, 0.06f, ld - 0.04f, textures.wood, 0.62f, 0.45f, 0.30f, 0.05f)
-                // Tomes & scrolls stacked neatly on shelves
-                partBox(-lw * 0.28f, 0.72f, 0.02f, 0.14f, 0.26f, 0.20f, textures.white, 0.42f, 0.14f, 0.12f, 0.04f)
-                partBox(-lw * 0.16f, 0.71f, 0.02f, 0.11f, 0.24f, 0.20f, textures.wood, 0.30f, 0.24f, 0.18f, 0.04f)
-                partBox(lw * 0.18f, 0.69f, 0.03f, 0.22f, 0.20f, 0.22f, textures.white, 0.62f, 0.56f, 0.44f, 0.05f)
-                partBox(-lw * 0.24f, 1.15f, 0.02f, 0.16f, 0.24f, 0.20f, textures.white, 0.18f, 0.24f, 0.34f, 0.04f)
-                partBox(-lw * 0.02f, 1.14f, 0.02f, 0.12f, 0.22f, 0.20f, textures.white, 0.48f, 0.18f, 0.14f, 0.04f)
-                partBox(lw * 0.24f, 1.13f, 0.02f, 0.14f, 0.20f, 0.18f, textures.white, 0.58f, 0.50f, 0.36f, 0.04f)
-                partBox(lw * 0.06f, 0.29f, 0.03f, 0.26f, 0.24f, 0.24f, textures.wood, 0.56f, 0.42f, 0.28f, 0.05f)
-            }
-            ObstacleKind.CABINET -> {
-                val h = o.height
-                // Main heavy timber chest/wardrobe
-                partBox(0f, h * 0.5f, 0f, lw, h - 0.10f, ld, textures.wood, 0.56f, 0.40f, 0.28f, 0.06f)
-                // Base plinth & stepped crown
-                partBox(0f, 0.08f, 0.02f, lw + 0.06f, 0.16f, ld + 0.06f, textures.wood, 0.42f, 0.30f, 0.20f, 0.05f)
-                partBox(0f, h - 0.05f, 0.03f, lw + 0.10f, 0.12f, ld + 0.10f, textures.wood, 0.48f, 0.34f, 0.22f, 0.06f)
-                // Iron strap hinges & double-door seam
-                partBox(0f, h * 0.5f, ld * 0.505f, 0.04f, h - 0.24f, 0.03f, textures.iron, 0.24f, 0.22f, 0.20f, 0.25f)
-                partBox(0f, h * 0.72f, ld * 0.505f, lw * 0.96f, 0.06f, 0.03f, textures.iron, 0.44f, 0.42f, 0.40f, 0.45f)
-                partBox(0f, h * 0.32f, ld * 0.505f, lw * 0.96f, 0.06f, 0.03f, textures.iron, 0.44f, 0.42f, 0.40f, 0.45f)
-                // Brass door pulls
-                partBox(-0.10f, h * 0.52f, ld * 0.53f, 0.05f, 0.12f, 0.05f, textures.iron, 0.80f, 0.64f, 0.28f, 0.60f)
-                partBox(0.10f, h * 0.52f, ld * 0.53f, 0.05f, 0.12f, 0.05f, textures.iron, 0.80f, 0.64f, 0.28f, 0.60f)
-            }
-            ObstacleKind.WEAPON_RACK -> {
-                // Sturdy oak frame
-                partBox(-lw * 0.44f, 0.62f, 0f, 0.09f, 1.24f, ld * 0.85f, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
-                partBox(lw * 0.44f, 0.62f, 0f, 0.09f, 1.24f, ld * 0.85f, textures.wood, 0.58f, 0.42f, 0.28f, 0.05f)
-                partBox(0f, 0.10f, 0f, lw, 0.12f, ld * 0.92f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
-                partBox(0f, 0.82f, 0f, lw, 0.08f, 0.10f, textures.wood, 0.62f, 0.44f, 0.30f, 0.05f)
-                partBox(0f, 1.18f, -0.06f, lw, 0.08f, 0.10f, textures.wood, 0.62f, 0.44f, 0.30f, 0.05f)
-                // Leaning spears & swords (gleaming forged blades!)
-                for (i in -2..2) {
-                    val ox = i * (lw * 0.18f)
-                    if (i % 2 == 0) {
-                        // Spear
-                        partBox(ox, 0.78f, 0.02f, 0.04f, 1.44f, 0.04f, textures.wood, 0.52f, 0.38f, 0.26f, 0.05f, 0f, -6f, 0f)
-                        partBox(ox, 1.54f, -0.06f, 0.09f, 0.24f, 0.03f, heroTextures.bladeSteel, 0.88f, 0.90f, 0.94f, 0.78f, 0f, -6f, 0f)
-                    } else {
-                        // Sword
-                        partBox(ox, 0.54f, 0.05f, 0.06f, 0.78f, 0.025f, heroTextures.bladeSteel, 0.86f, 0.88f, 0.92f, 0.76f, 0f, -8f, 0f)
-                        partBox(ox, 0.92f, 0.0f, 0.22f, 0.04f, 0.04f, textures.iron, 0.66f, 0.60f, 0.48f, 0.55f, 0f, -8f, 0f)
-                        partBox(ox, 1.04f, -0.02f, 0.04f, 0.20f, 0.04f, textures.wood, 0.36f, 0.24f, 0.16f, 0.08f, 0f, -8f, 0f)
-                    }
-                }
-                // Highlighted lootable weapon rendered as its actual 3D model leaning against the rack
-                val rackLoot = o.storedWeapon
-                if (rackLoot != null) {
-                    val loz = 0.21f * spreadMul
-                    val wx = o.x + shakeX + loz * sy
-                    val wz = o.z + shakeZ + loz * cy
-                    val wy = (0.48f * scaleFade - dropY).coerceAtLeast(0.08f)
-                    heroRenderer.drawWeaponOnRack(
-                        lit = lit,
-                        vpMatrix = activeVp,
-                        textures = textures,
-                        weapon = rackLoot,
-                        x = wx,
-                        y = wy,
-                        z = wz,
-                        rackYawDeg = o.rotY * (180f / PI.toFloat()),
-                        scaleFade = scaleFade,
-                        breakPitchDeg = if (breaking) bt * 48f else 0f,
-                        breakRollDeg = if (breaking) bt * 36f else 0f
-                    )
-                }
-            }
-            ObstacleKind.TABLE -> {
-                // Thick dark oak plank tabletop + 4 sturdy trestle legs + cross-stretcher
-                partBox(0f, 0.62f, 0f, lw, 0.09f, ld, textures.wood, 0.68f, 0.48f, 0.32f, 0.08f)
-                val lx = lw * 0.40f
-                val lz = ld * 0.34f
-                partBox(-lx, 0.30f, -lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
-                partBox(lx, 0.30f, -lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
-                partBox(-lx, 0.30f, lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
-                partBox(lx, 0.30f, lz, 0.10f, 0.60f, 0.10f, textures.wood, 0.50f, 0.36f, 0.24f, 0.04f)
-                partBox(0f, 0.22f, 0f, lw * 0.78f, 0.06f, 0.08f, textures.wood, 0.46f, 0.32f, 0.22f, 0.04f)
-                // Tabletop clutter: parchment scroll & iron tankard/candle
-                partBox(-lw * 0.16f, 0.675f, 0.02f, 0.42f, 0.02f, 0.30f, textures.white, 0.78f, 0.70f, 0.54f, 0.02f, 0.18f)
-                partBox(lw * 0.24f, 0.72f, -0.06f, 0.11f, 0.14f, 0.11f, textures.iron, 0.62f, 0.58f, 0.52f, 0.50f)
-                partBox(lw * 0.12f, 0.71f, 0.12f, 0.08f, 0.12f, 0.08f, textures.white, 0.84f, 0.78f, 0.64f, 0.08f)
-            }
-            ObstacleKind.TOMB -> {
-                // Stepped carved stone sarcophagus with overhanging beveled lid & iron cross inlay
-                partBox(0f, 0.08f, 0f, lw + 0.08f, 0.16f, ld + 0.08f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
-                partBox(0f, 0.32f, 0f, lw * 0.92f, 0.36f, ld * 0.90f, textures.stoneWall, 0.64f, 0.62f, 0.58f, 0.07f)
-                partBox(0f, 0.55f, 0f, lw + 0.06f, 0.12f, ld + 0.06f, textures.stoneWall, 0.72f, 0.68f, 0.64f, 0.10f)
-                // Raised cross relief on lid
-                partBox(0f, 0.62f, 0f, lw * 0.66f, 0.04f, 0.09f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
-                partBox(-lw * 0.14f, 0.62f, 0f, 0.09f, 0.04f, ld * 0.58f, textures.iron, 0.48f, 0.46f, 0.44f, 0.38f)
-            }
-            ObstacleKind.DOOR_STOREHOUSE -> {
-                // Stone doorway frame
-                partBox(-lw * 0.52f, 1.05f, 0f, 0.14f, 2.10f, ld * 0.90f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
-                partBox(lw * 0.52f, 1.05f, 0f, 0.14f, 2.10f, ld * 0.90f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
-                partBox(0f, 2.10f, 0f, lw + 0.28f, 0.16f, ld * 0.94f, textures.stoneWall, 0.64f, 0.62f, 0.60f, 0.10f)
-                // Heavy oak plank door leaf (50 HP)
-                partBox(0f, 1.0f, 0f, lw * 0.94f, 1.95f, 0.12f, textures.wood, 0.52f, 0.36f, 0.24f, 0.05f)
-                // Wrought-iron strap hinges
-                partBox(-lw * 0.10f, 1.55f, 0.07f, lw * 0.75f, 0.08f, 0.03f, textures.iron, 0.32f, 0.30f, 0.28f, 0.45f)
-                partBox(-lw * 0.10f, 0.45f, 0.07f, lw * 0.75f, 0.08f, 0.03f, textures.iron, 0.32f, 0.30f, 0.28f, 0.45f)
-                // Wooden diagonal cross-brace
-                partBox(0f, 1.0f, -0.07f, lw * 0.85f, 0.10f, 0.04f, textures.wood, 0.46f, 0.32f, 0.20f, 0.04f, 0f, 0f, 40f)
-                // Iron ring latch
-                partBox(lw * 0.28f, 1.0f, 0.08f, 0.08f, 0.12f, 0.04f, textures.iron, 0.70f, 0.65f, 0.55f, 0.60f)
-            }
-            ObstacleKind.GATE_STAIRS -> {
-                // Stone crypt portal frame
-                partBox(-lw * 0.54f, 1.15f, 0f, 0.18f, 2.30f, ld, textures.stoneWall, 0.58f, 0.56f, 0.54f, 0.08f)
-                partBox(lw * 0.54f, 1.15f, 0f, 0.18f, 2.30f, ld, textures.stoneWall, 0.58f, 0.56f, 0.54f, 0.08f)
-                partBox(0f, 2.25f, 0f, lw + 0.36f, 0.20f, ld * 1.05f, textures.stoneWall, 0.62f, 0.60f, 0.58f, 0.10f)
-                // Double wooden gate leaves (70 HP)
-                partBox(-lw * 0.24f, 1.05f, 0f, lw * 0.46f, 2.05f, 0.12f, textures.wood, 0.48f, 0.34f, 0.22f, 0.05f)
-                partBox(lw * 0.24f, 1.05f, 0f, lw * 0.46f, 2.05f, 0.12f, textures.wood, 0.48f, 0.34f, 0.22f, 0.05f)
-                // Central locking crossbar & studded iron banding
-                partBox(0f, 1.05f, 0.08f, lw * 0.62f, 0.10f, 0.04f, textures.iron, 0.42f, 0.40f, 0.38f, 0.52f)
-                partBox(0f, 1.70f, 0.07f, lw * 0.90f, 0.07f, 0.03f, textures.iron, 0.36f, 0.34f, 0.32f, 0.48f)
-                partBox(0f, 0.40f, 0.07f, lw * 0.90f, 0.07f, 0.03f, textures.iron, 0.36f, 0.34f, 0.32f, 0.48f)
-            }
-            ObstacleKind.CHEST -> {
-                // Heavy oak chest body & curved lid
-                partBox(0f, 0.24f, 0f, lw * 0.90f, 0.44f, ld * 0.88f, textures.wood, 0.60f, 0.42f, 0.28f, 0.06f)
-                partBox(0f, 0.50f, 0f, lw * 0.94f, 0.12f, ld * 0.92f, textures.wood, 0.64f, 0.45f, 0.30f, 0.08f)
-                // Wrought-iron corner fittings & lid band
-                partBox(-lw * 0.42f, 0.24f, 0f, 0.04f, 0.46f, ld * 0.90f, textures.iron, 0.44f, 0.42f, 0.40f, 0.55f)
-                partBox(lw * 0.42f, 0.24f, 0f, 0.04f, 0.46f, ld * 0.90f, textures.iron, 0.44f, 0.42f, 0.40f, 0.55f)
-                partBox(0f, 0.51f, 0f, 0.08f, 0.13f, ld * 0.94f, textures.iron, 0.48f, 0.46f, 0.44f, 0.58f)
-                // Brass lock hasp
-                partBox(0f, 0.36f, ld * 0.45f, 0.12f, 0.16f, 0.03f, textures.iron, 0.84f, 0.68f, 0.30f, 0.70f)
-            }
-            ObstacleKind.TREE_DEAD -> {
-                // Base root flare, crooked trunk, and bare autumn branches
-                partBox(0f, 0.18f, 0f, lw * 0.90f, 0.36f, ld * 0.90f, textures.wood, 0.36f, 0.28f, 0.22f, 0.04f)
-                partBox(0f, 0.90f, 0f, lw * 0.50f, 1.40f, ld * 0.50f, textures.wood, 0.40f, 0.30f, 0.24f, 0.04f)
-                partBox(0.08f, 1.80f, -0.04f, lw * 0.38f, 1.20f, ld * 0.38f, textures.wood, 0.38f, 0.28f, 0.22f, 0.04f, 0f, 6f, -8f)
-                partBox(-0.35f, 2.50f, 0.15f, 0.14f, 1.10f, 0.14f, textures.wood, 0.34f, 0.26f, 0.20f, 0.03f, 0f, 28f, 38f)
-                partBox(0.42f, 2.65f, -0.18f, 0.13f, 1.20f, 0.13f, textures.wood, 0.34f, 0.26f, 0.20f, 0.03f, 0f, -32f, -42f)
-                partBox(0.12f, 3.10f, 0.22f, 0.09f, 0.95f, 0.09f, textures.wood, 0.32f, 0.24f, 0.18f, 0.03f, 0f, 44f, -18f)
-            }
-            ObstacleKind.FENCE_PILLAR -> {
-                // Brick/stone perimeter column with stepped capital and pyramidal cap
-                partBox(0f, 0.14f, 0f, lw, 0.28f, ld, textures.stoneFloor, 0.54f, 0.50f, 0.46f, 0.05f)
-                partBox(0f, 0.95f, 0f, lw * 0.78f, 1.62f, ld * 0.78f, textures.stoneWall, 0.62f, 0.58f, 0.54f, 0.08f)
-                partBox(0f, 1.80f, 0f, lw * 0.88f, 0.12f, ld * 0.88f, textures.stoneWall, 0.66f, 0.62f, 0.58f, 0.10f)
-                partBox(0f, 1.94f, 0f, lw * 0.62f, 0.16f, ld * 0.62f, textures.stoneWall, 0.70f, 0.66f, 0.62f, 0.12f)
-            }
-            ObstacleKind.FENCE_IRON -> {
-                // Wrought-iron railing with stone curb and gothic spear pickets
-                partBox(0f, 0.08f, 0f, lw, 0.16f, ld * 0.40f, textures.stoneWall, 0.52f, 0.50f, 0.48f, 0.05f)
-                partBox(0f, 0.28f, 0f, lw, 0.04f, 0.04f, textures.iron, 0.36f, 0.34f, 0.32f, 0.45f)
-                partBox(0f, 1.45f, 0f, lw, 0.04f, 0.04f, textures.iron, 0.36f, 0.34f, 0.32f, 0.45f)
-                for (i in -2..2) {
-                    val ox = i * (lw * 0.20f)
-                    partBox(ox, 0.88f, 0f, 0.035f, 1.25f, 0.035f, textures.iron, 0.32f, 0.30f, 0.28f, 0.48f)
-                    partBox(ox, 1.56f, 0f, 0.065f, 0.14f, 0.025f, textures.iron, 0.52f, 0.50f, 0.48f, 0.65f)
-                }
-            }
-            ObstacleKind.GRAVE_CROSS -> {
-                // Stone mound base with weathered stone cross
-                partBox(0f, 0.10f, 0f, 0.52f, 0.20f, 0.52f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
-                partBox(0f, 0.68f, 0f, 0.12f, 1.16f, 0.10f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
-                partBox(0f, 0.88f, 0f, 0.54f, 0.12f, 0.10f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
-            }
-            ObstacleKind.GRAVE_SLAB -> {
-                // Flat mossy ground slab with carved border rim & pillow block
-                partBox(0f, 0.08f, 0f, lw, 0.16f, ld, textures.stoneFloor, 0.52f, 0.54f, 0.50f, 0.04f)
-                partBox(0f, 0.17f, 0f, lw * 0.94f, 0.04f, ld * 0.94f, textures.stoneWall, 0.64f, 0.62f, 0.58f, 0.08f)
-                partBox(0f, 0.22f, -ld * 0.36f, lw * 0.72f, 0.08f, ld * 0.20f, textures.stoneWall, 0.68f, 0.66f, 0.62f, 0.10f)
-            }
-            ObstacleKind.GRAVE_OBELISK -> {
-                // Stepped gothic monument obelisk
-                partBox(0f, 0.10f, 0f, lw, 0.20f, ld, textures.stoneFloor, 0.48f, 0.46f, 0.44f, 0.04f)
-                partBox(0f, 0.26f, 0f, lw * 0.80f, 0.14f, ld * 0.80f, textures.stoneWall, 0.56f, 0.54f, 0.52f, 0.06f)
-                partBox(0f, 0.75f, 0f, lw * 0.58f, 0.85f, ld * 0.58f, textures.stoneWall, 0.64f, 0.62f, 0.60f, 0.08f)
-                partBox(0f, 1.30f, 0f, lw * 0.42f, 0.70f, ld * 0.42f, textures.stoneWall, 0.68f, 0.66f, 0.64f, 0.10f)
-                partBox(0f, 1.72f, 0f, lw * 0.26f, 0.22f, ld * 0.26f, textures.stoneWall, 0.74f, 0.72f, 0.70f, 0.14f)
-            }
-            ObstacleKind.GRAVE_MOUND -> {
-                // Fresh earthen/grassy mound with border stones
-                partBox(0f, 0.12f, 0f, lw, 0.24f, ld, textures.carpet, 0.38f, 0.34f, 0.24f, 0.02f)
-                partBox(0f, 0.26f, 0f, lw * 0.70f, 0.18f, ld * 0.80f, textures.carpet, 0.32f, 0.28f, 0.20f, 0.02f)
-                partBox(-lw * 0.48f, 0.08f, 0f, 0.12f, 0.14f, ld * 0.90f, textures.stoneFloor, 0.46f, 0.44f, 0.42f, 0.04f)
-                partBox(lw * 0.48f, 0.08f, 0f, 0.12f, 0.14f, ld * 0.90f, textures.stoneFloor, 0.46f, 0.44f, 0.42f, 0.04f)
-            }
-            ObstacleKind.GRAVE_SARCOPHAGUS -> {
-                // Stone carved sarcophagus with effigy relief
-                partBox(0f, 0.26f, 0f, lw * 0.88f, 0.52f, ld * 0.88f, textures.stoneWall, 0.60f, 0.58f, 0.56f, 0.08f)
-                partBox(0f, 0.58f, 0f, lw * 0.96f, 0.14f, ld * 0.96f, textures.stoneWall, 0.68f, 0.66f, 0.64f, 0.10f)
-                partBox(0f, 0.68f, 0f, lw * 0.45f, 0.08f, ld * 0.70f, textures.stoneWall, 0.72f, 0.70f, 0.68f, 0.12f)
-            }
-            ObstacleKind.GRAVE_HEADSTONE -> {
-                // Classical rounded arched tomb headstone
-                partBox(0f, 0.08f, 0f, lw, 0.16f, ld * 1.15f, textures.stoneFloor, 0.50f, 0.48f, 0.46f, 0.04f)
-                partBox(0f, 0.52f, 0f, lw * 0.85f, 0.75f, ld * 0.65f, textures.stoneWall, 0.62f, 0.60f, 0.58f, 0.08f)
-                partBox(0f, 0.94f, 0f, lw * 0.65f, 0.16f, ld * 0.65f, textures.stoneWall, 0.66f, 0.64f, 0.62f, 0.10f)
-            }
+            else -> envRenderer.drawLevel1Obstacle(lit, activeVp, o, simulation.floor.terrainHeightAtSim(o.x, o.z), time)
         }
     }
 
@@ -1452,7 +1419,8 @@ class IsometricGLRenderer(
         mesh.drawUnlit(unlit)
     }
 
-    private fun drawSoftParticles(camBillboardYaw: Float) {
+    private fun drawSoftParticles(camBillboardYaw: Float, isLevel1: Boolean = false) {
+        val floor = simulation.floor
         for (pt in simulation.particles) {
             if (pt.kind != ParticleKind.DUST && pt.kind != ParticleKind.SMOKE && pt.kind != ParticleKind.MIST) continue
             val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
@@ -1460,11 +1428,12 @@ class IsometricGLRenderer(
             val alpha = (pt.alpha * env).coerceIn(0f, 0.72f)
             if (alpha <= 0.01f) continue
             val s = pt.size * (1f + (1f - frac) * pt.growRate)
-            drawVerticalSprite(pt.x, (pt.y - s * 0.42f).coerceAtLeast(0.01f), pt.z, s, s * 0.88f, camBillboardYaw, textures.smokePuff, pt.r, pt.g, pt.b, alpha)
+            val groundOffset = if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f
+            drawVerticalSprite(pt.x, (pt.y + groundOffset - s * 0.42f).coerceAtLeast(groundOffset + 0.01f), pt.z, s, s * 0.88f, camBillboardYaw, textures.smokePuff, pt.r, pt.g, pt.b, alpha)
         }
     }
 
-    private fun drawSparkStreak(pt: ParticleSim) {
+    private fun drawSparkStreak(pt: ParticleSim, groundOffset: Float = 0f) {
         val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
         val horiz = hypot(pt.vx, pt.vz)
         val speed = hypot(horiz, pt.vy)
@@ -1473,7 +1442,7 @@ class IsometricGLRenderer(
         val len = pt.size * (2.6f + speed * 0.55f).coerceAtMost(8.5f) * (0.4f + frac * 0.6f)
         val thick = pt.size * (0.55f + frac * 0.45f)
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, pt.x, pt.y, pt.z)
+        Matrix.translateM(modelMatrix, 0, pt.x, pt.y + groundOffset, pt.z)
         Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
         Matrix.scaleM(modelMatrix, 0, thick, thick, len)
@@ -1484,7 +1453,7 @@ class IsometricGLRenderer(
         cube.drawUnlit(unlit)
     }
 
-    private fun drawSlashEffect(s: com.example.game.SlashEffectSim) {
+    private fun drawSlashEffect(s: com.example.game.SlashEffectSim, groundOffset: Float = 0f) {
         val frac = (s.life / s.maxLife).coerceIn(0f, 1f)
         val env = sin(frac * PI).toFloat().coerceIn(0f, 1f)
         val alpha = (s.alpha * env).coerceIn(0f, 0.85f)
@@ -1497,7 +1466,7 @@ class IsometricGLRenderer(
             GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, alpha)
             for (pass in 0..1) {
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
+                Matrix.translateM(modelMatrix, 0, s.x, s.height + groundOffset, s.z)
                 Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
                 Matrix.translateM(modelMatrix, 0, 0f, 0f, len * 0.50f)
                 if (pass == 1) Matrix.rotateM(modelMatrix, 0, 90f, 0f, 0f, 1f)
@@ -1510,7 +1479,7 @@ class IsometricGLRenderer(
         }
         val mesh = if (s.fullCircle) fullRing else slashArc
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, s.x, s.height, s.z)
+        Matrix.translateM(modelMatrix, 0, s.x, s.height + groundOffset, s.z)
         // Rotate by hero yaw, tilt slash plane (diagonal or vertical overhead), THEN sweep along that plane
         // so vertical chops travel cleanly top-to-bottom without sideways wobble.
         Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()), 0f, 1f, 0f)
@@ -1557,12 +1526,13 @@ fun IsometricGameView(
     onHudSnapshot: (HudSnapshot) -> Unit,
     modifier: Modifier = Modifier,
     greyboxMode: Boolean = false,
-    heroPreview: HeroPreviewController = remember { HeroPreviewController() }
+    heroPreview: HeroPreviewController = remember { HeroPreviewController() },
+    debugLevel1Enabled: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderer = remember {
-        IsometricGLRenderer(context.applicationContext, simulation, onHudSnapshot, greyboxMode, heroPreview)
+        IsometricGLRenderer(context.applicationContext, simulation, onHudSnapshot, greyboxMode, heroPreview, debugLevel1Enabled)
     }
     val glView = remember {
         GLSurfaceView(context).apply {
@@ -1591,7 +1561,10 @@ fun IsometricGameView(
 
     AndroidView(
         factory = { glView },
-        update = { renderer.greyboxMode = greyboxMode },
+        update = {
+            renderer.greyboxMode = greyboxMode
+            renderer.debugLevel1Enabled = debugLevel1Enabled
+        },
         modifier = modifier
     )
 }
