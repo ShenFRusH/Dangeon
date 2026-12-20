@@ -8,7 +8,6 @@ import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
 import com.example.game.PropKind
 import com.example.game.PropSim
-import com.example.game.TorchPickupSim
 import com.example.game.TreeData
 import com.example.game.TreeSpecies
 import kotlin.math.PI
@@ -221,25 +220,52 @@ internal class EnvironmentPropRenderer(
                 emitBox(0f, h + 0.06f, 0f, w * 1.16f, 0.16f, d * 1.16f, textures.mossyStone, 0.80f, 0.78f, 0.74f, 0.10f)
             }
             ObstacleKind.IRON_FENCE -> {
-                val horiz = w >= d
-                val len = if (horiz) w else d
-                val railY1 = h * 0.24f
-                val railY2 = h * 0.82f
-                if (horiz) {
-                    emitBox(0f, railY1, 0f, len, 0.07f, 0.07f, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
-                    emitBox(0f, railY2, 0f, len, 0.07f, 0.07f, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
-                    val bars = (len / 0.36f).toInt().coerceIn(3, 9)
-                    for (i in 0 until bars) {
-                        val t = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
-                        emitBox(t, h * 0.5f, 0f, 0.045f, h, 0.045f, textures.rustedIron, 0.68f, 0.66f, 0.64f, 0.58f)
+                if (o.gridX >= 0) {
+                    val m = o.fenceMask
+                    val arm = o.cellHalfLen
+                    val postSize = if (o.hasCornerTorch) 0.20f else 0.12f
+                    emitBox(0f, h * 0.5f, 0f, postSize, h, postSize, textures.rustedIron, 0.72f, 0.70f, 0.68f, 0.58f)
+                    if (o.hasCornerTorch) {
+                        emitBox(0f, h + 0.05f, 0f, 0.24f, 0.08f, 0.24f, textures.rustedIron, 0.64f, 0.58f, 0.54f, 0.62f)
                     }
+                    fun drawIronArm(dx: Float, dz: Float) {
+                        val cx = dx * arm * 0.5f
+                        val cz = dz * arm * 0.5f
+                        val sx = if (dx != 0f) arm else 0.07f
+                        val sz = if (dz != 0f) arm else 0.07f
+                        emitBox(cx, h * 0.24f, cz, sx, 0.07f, sz, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        emitBox(cx, h * 0.82f, cz, sx, 0.07f, sz, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        val barCount = 2
+                        for (bi in 1..barCount) {
+                            val frac = bi.toFloat() / (barCount + 1)
+                            emitBox(dx * arm * frac, h * 0.5f, dz * arm * frac, 0.045f, h, 0.045f, textures.rustedIron, 0.68f, 0.66f, 0.64f, 0.58f)
+                        }
+                    }
+                    if ((m and ObstacleSim.FENCE_N) != 0) drawIronArm(0f, -1f)
+                    if ((m and ObstacleSim.FENCE_S) != 0) drawIronArm(0f, 1f)
+                    if ((m and ObstacleSim.FENCE_W) != 0) drawIronArm(-1f, 0f)
+                    if ((m and ObstacleSim.FENCE_E) != 0) drawIronArm(1f, 0f)
                 } else {
-                    emitBox(0f, railY1, 0f, 0.07f, 0.07f, len, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
-                    emitBox(0f, railY2, 0f, 0.07f, 0.07f, len, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
-                    val bars = (len / 0.36f).toInt().coerceIn(3, 9)
-                    for (i in 0 until bars) {
-                        val t = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
-                        emitBox(0f, h * 0.5f, t, 0.045f, h, 0.045f, textures.rustedIron, 0.68f, 0.66f, 0.64f, 0.58f)
+                    val horiz = w >= d
+                    val len = if (horiz) w else d
+                    val railY1 = h * 0.24f
+                    val railY2 = h * 0.82f
+                    if (horiz) {
+                        emitBox(0f, railY1, 0f, len, 0.07f, 0.07f, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        emitBox(0f, railY2, 0f, len, 0.07f, 0.07f, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        val bars = (len / 0.36f).toInt().coerceIn(3, 9)
+                        for (i in 0 until bars) {
+                            val t = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
+                            emitBox(t, h * 0.5f, 0f, 0.045f, h, 0.045f, textures.rustedIron, 0.68f, 0.66f, 0.64f, 0.58f)
+                        }
+                    } else {
+                        emitBox(0f, railY1, 0f, 0.07f, 0.07f, len, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        emitBox(0f, railY2, 0f, 0.07f, 0.07f, len, textures.ironFence, 0.74f, 0.72f, 0.70f, 0.55f)
+                        val bars = (len / 0.36f).toInt().coerceIn(3, 9)
+                        for (i in 0 until bars) {
+                            val t = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
+                            emitBox(0f, h * 0.5f, t, 0.045f, h, 0.045f, textures.rustedIron, 0.68f, 0.66f, 0.64f, 0.58f)
+                        }
                     }
                 }
             }
@@ -270,19 +296,25 @@ internal class EnvironmentPropRenderer(
                 }
             }
             ObstacleKind.WOOD_FENCE -> {
-                val horiz = w >= d
-                val len = if (horiz) w else d
-                if (horiz) {
-                    emitBox(-len * 0.42f, h * 0.5f, 0f, 0.13f, h, 0.13f, textures.woodFence, 0.86f, 0.76f, 0.64f, 0.06f)
-                    emitBox(len * 0.42f, h * 0.5f, 0f, 0.13f, h, 0.13f, textures.woodFence, 0.86f, 0.76f, 0.64f, 0.06f)
-                    emitBox(0f, h * 0.30f, 0f, len, 0.14f, 0.08f, textures.woodFence, 0.90f, 0.80f, 0.68f, 0.05f)
-                    emitBox(0f, h * 0.74f, 0f, len, 0.14f, 0.08f, textures.woodFence, 0.88f, 0.78f, 0.66f, 0.05f)
-                } else {
-                    emitBox(0f, h * 0.5f, -len * 0.42f, 0.13f, h, 0.13f, textures.woodFence, 0.86f, 0.76f, 0.64f, 0.06f)
-                    emitBox(0f, h * 0.5f, len * 0.42f, 0.13f, h, 0.13f, textures.woodFence, 0.86f, 0.76f, 0.64f, 0.06f)
-                    emitBox(0f, h * 0.30f, 0f, 0.08f, 0.14f, len, textures.woodFence, 0.90f, 0.80f, 0.68f, 0.05f)
-                    emitBox(0f, h * 0.74f, 0f, 0.08f, 0.14f, len, textures.woodFence, 0.88f, 0.78f, 0.66f, 0.05f)
+                val m = o.fenceMask
+                val arm = o.cellHalfLen
+                val postSize = if (o.hasCornerTorch) 0.20f else 0.15f
+                emitBox(0f, h * 0.5f, 0f, postSize, h, postSize, textures.woodFence, 0.84f, 0.74f, 0.62f, 0.06f)
+                if (o.hasCornerTorch) {
+                    emitBox(0f, h + 0.04f, 0f, 0.24f, 0.09f, 0.24f, textures.rustedIron, 0.58f, 0.54f, 0.50f, 0.45f)
                 }
+                fun drawWoodArm(dx: Float, dz: Float) {
+                    val cx = dx * arm * 0.5f
+                    val cz = dz * arm * 0.5f
+                    val sx = if (dx != 0f) arm else 0.08f
+                    val sz = if (dz != 0f) arm else 0.08f
+                    emitBox(cx, h * 0.30f, cz, sx, 0.13f, sz, textures.woodFence, 0.90f, 0.80f, 0.68f, 0.05f)
+                    emitBox(cx, h * 0.74f, cz, sx, 0.13f, sz, textures.woodFence, 0.88f, 0.78f, 0.66f, 0.05f)
+                }
+                if ((m and ObstacleSim.FENCE_N) != 0) drawWoodArm(0f, -1f)
+                if ((m and ObstacleSim.FENCE_S) != 0) drawWoodArm(0f, 1f)
+                if ((m and ObstacleSim.FENCE_W) != 0) drawWoodArm(-1f, 0f)
+                if ((m and ObstacleSim.FENCE_E) != 0) drawWoodArm(1f, 0f)
             }
             ObstacleKind.STOREHOUSE_DOOR -> {
                 emitBox(0f, h * 0.5f, 0f, w, h, d.coerceAtLeast(0.18f), textures.storehouseDoor, 0.92f, 0.84f, 0.76f, 0.12f)
@@ -324,15 +356,19 @@ internal class EnvironmentPropRenderer(
     }
 
     /** Renders autumn oaks & dark spruces with tapered trunk and alpha-tested foliage cards (`alphaCutoff = 0.45f`). */
-    fun drawTree(lit: LitProgram, vpMatrix: FloatArray, t: TreeData) {
+    fun drawTree(lit: LitProgram, vpMatrix: FloatArray, t: TreeData, opacity: Float = 1f) {
         val sc = t.scale
         val trunkH = (if (t.species == TreeSpecies.OAK) 3.4f else 4.2f) * sc
-        val trunkD = (t.trunkRadius * 1.45f).coerceAtLeast(0.45f)
+        val trunkD = (t.trunkRadius * 2.0f).coerceAtLeast(0.42f)
         val gx = t.x
         val gy = t.z // X/Y/+Z -> GL Y = Z
         val gz = t.y
 
-        drawLitCylLocal(lit, vpMatrix, gx, gy - 0.12f, gz, t.yawDeg, 0f, trunkH * 0.5f, 0f, trunkD, trunkH + 0.24f, textures.oakBark, 0.76f, 0.68f, 0.60f, 0.06f)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(model, 0, gx, gy - 0.12f + trunkH * 0.5f, gz)
+        if (t.yawDeg != 0f) Matrix.rotateM(model, 0, t.yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(model, 0, trunkD, trunkH + 0.24f, trunkD)
+        lit.draw(cylinder, model, vpMatrix, textures.oakBark, 0.76f, 0.68f, 0.60f, 0.06f, 0f, opacity = opacity)
 
         if (t.species == TreeSpecies.OAK) {
             val crownW = 3.2f * sc
@@ -343,7 +379,7 @@ internal class EnvironmentPropRenderer(
                 Matrix.translateM(model, 0, gx, baseY, gz)
                 Matrix.rotateM(model, 0, t.yawDeg + angle, 0f, 1f, 0f)
                 Matrix.scaleM(model, 0, crownW, crownH, 1f)
-                lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, 0.90f, 0.78f, 0.64f, 0.04f, 0f, alphaCutoff = 0.45f)
+                lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, 0.90f, 0.78f, 0.64f, 0.04f, 0f, alphaCutoff = 0.45f, opacity = opacity)
             }
         } else {
             // Spruce: stacked tiers of alpha-tested needle cards
@@ -358,7 +394,7 @@ internal class EnvironmentPropRenderer(
                     Matrix.translateM(model, 0, gx, tierY, gz)
                     Matrix.rotateM(model, 0, t.yawDeg + angle + i * 22f, 0f, 1f, 0f)
                     Matrix.scaleM(model, 0, tierW, tierH, 1f)
-                    lit.draw(verticalQuad, model, vpMatrix, textures.spruceNeedles, 0.86f, 0.90f, 0.84f, 0.04f, 0f, alphaCutoff = 0.45f)
+                    lit.draw(verticalQuad, model, vpMatrix, textures.spruceNeedles, 0.86f, 0.90f, 0.84f, 0.04f, 0f, alphaCutoff = 0.45f, opacity = opacity)
                 }
             }
         }
@@ -391,14 +427,5 @@ internal class EnvironmentPropRenderer(
         Matrix.translateM(model, 0, 0f, 0.08f, 0.30f)
         Matrix.scaleM(model, 0, 0.95f, 0.18f, 0.65f)
         lit.draw(cube, model, vpMatrix, textures.weatheredWood, baseR * 0.94f, baseG * 0.94f, baseB * 0.94f, 0.16f, 0f)
-    }
-
-    /** Pickable offhand Torch leaning on a small weathered stump/post at the cemetery entrance. */
-    fun drawTorchPickup(lit: LitProgram, vpMatrix: FloatArray, tp: TorchPickupSim, groundY: Float, time: Float) {
-        if (tp.picked) return
-        val pulse = 0.03f * sin(time * 3.0f)
-        drawLitCylLocal(lit, vpMatrix, tp.x, groundY, tp.z, 0f, 0f, 0.22f, 0f, 0.34f, 0.44f, textures.oakBark, 0.72f, 0.62f, 0.52f, 0.08f)
-        drawLitCylLocal(lit, vpMatrix, tp.x, groundY, tp.z, 25f, 0f, 0.66f + pulse, 0f, 0.065f, 0.64f, textures.torchTex, 0.92f, 0.80f, 0.66f, 0.14f, rollDeg = 18f)
-        drawLitCylLocal(lit, vpMatrix, tp.x, groundY, tp.z, 25f, -0.10f, 0.92f + pulse, 0f, 0.115f, 0.12f, textures.iron, 0.98f, 0.44f, 0.12f, 0.25f, rollDeg = 18f)
     }
 }

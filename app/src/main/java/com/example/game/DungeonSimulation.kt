@@ -888,13 +888,14 @@ class DungeonSimulation(
                         }
                     }
                 }
-                is InteractPrompt.PickTorch -> {
-                    val tp = floor.torchPickup
-                    if (tp != null && !tp.picked) {
-                        tp.picked = true
+                is InteractPrompt.LightTorch -> {
+                    if (!hero.hasTorch) {
                         hero.hasTorch = true
-                        if (equippedOffhand == null) hero.torchActive = true
-                        spawnText(hero.x, 1.55f, hero.z, "+ Факел", FloatingTextKind.STATUS, 1.05f)
+                        hero.torchActive = true
+                        hero.torchSwapTimer = LEVEL1_CONFIG.torchSwapDurationSec
+                        hero.isBlocking = false
+                        hero.parryWindowTimer = 0f
+                        spawnText(hero.x, 1.55f, hero.z, "Факел зажжён", FloatingTextKind.STATUS, 1.05f)
                         listener?.onAudio(AudioEvent.TORCH_EQUIP)
                     }
                 }
@@ -1021,17 +1022,9 @@ class DungeonSimulation(
                 }
             }
 
-            // Level 1 Cemetery torch auto-pickup, offhand toggle & Crypt descent fade-to-black
+            // Level 1 Cemetery torch toggle & Crypt descent fade-to-black (no ground torch auto-pickup in v1.2.1)
             val level1Data = floor.level1
             if (level1Data != null) {
-                val pickup = floor.torchPickup
-                if (pickup != null && !pickup.picked && hypot(hero.x - pickup.x, hero.z - pickup.z) <= 1.0f) {
-                    pickup.picked = true
-                    hero.hasTorch = true
-                    if (equippedOffhand == null) hero.torchActive = true
-                    spawnText(hero.x, 1.55f, hero.z, "+ Факел", FloatingTextKind.STATUS, 1.05f)
-                    audioQueue.add(AudioEvent.TORCH_EQUIP)
-                }
                 if (input.consumeTorch() && hero.hasTorch && hero.torchSwapTimer <= 0f && !hero.level1StairsTriggered) {
                     hero.torchActive = !hero.torchActive
                     hero.torchSwapTimer = LEVEL1_CONFIG.torchSwapDurationSec
@@ -1428,7 +1421,24 @@ class DungeonSimulation(
                     hero.attackDuration = (baseDur / (stats.attackSpeedMult * crySpeed)).coerceIn(0.09f, 2.2f)
                     hero.attackTimer = hero.attackDuration
                     val effRange = (wpn.range + stats.polearmBraceStacks * 0.25f) * cfg.meleeRangeFactor * spec.rangeMult
-                    val attackYaw = hero.yaw
+                    val hitRange = effRange + (if (step == 2) 0.18f * cfg.meleeRangeFactor else 0f)
+                    val autoAimTarget = findAutoAimTarget(hitRange, isMovingInput, dirX, dirZ)
+                    val attackYaw = if (autoAimTarget != null) {
+                        val tYaw = atan2(autoAimTarget.x - hero.x, autoAimTarget.z - hero.z)
+                        val diff = abs(normalizeAngle(tYaw - hero.yaw))
+                        val turnTime = minOf(
+                            LEVEL1_CONFIG.autoAimTurnSec,
+                            maxOf(0.03f, hero.attackDuration * spec.contactFrac)
+                        )
+                        hero.autoAimTargetYaw = tYaw
+                        hero.autoAimTurnTimer = turnTime
+                        hero.autoAimTurnSpeed = (diff / turnTime).coerceAtLeast(18f)
+                        tYaw
+                    } else {
+                        hero.autoAimTargetYaw = null
+                        hero.autoAimTurnTimer = 0f
+                        hero.yaw
+                    }
                     val fx = sin(attackYaw)
                     val fz = cos(attackYaw)
                     val lungeDist = (if (step == 2) cfg.lungeDistStep3 else cfg.lungeDistStep12) * spec.lungeMult
@@ -1466,7 +1476,6 @@ class DungeonSimulation(
                     } else 0f
                     val bonusCrit = if (step == 2) stats.raggedRhythmStacks * 20f else 0f
                     val armorPierce = (stats.crusherStacks * 0.18f).coerceAtMost(1f)
-                    val hitRange = effRange + (if (step == 2) 0.18f * cfg.meleeRangeFactor else 0f)
                     val hitEv = spec.hitAudio
                     val isFinisher = step == 2
                     val contactDelay = (dur * spec.contactFrac).coerceAtLeast(0f)
@@ -1551,7 +1560,14 @@ class DungeonSimulation(
                     hero.vz = 0f
                 }
                 moveWithCollision(hero.vx * dt, hero.vz * dt)
-                if (isMovingInput && hero.attackTimer <= 0.04f) {
+                if (hero.autoAimTurnTimer > 0f && hero.autoAimTargetYaw != null) {
+                    hero.autoAimTurnTimer = (hero.autoAimTurnTimer - dt).coerceAtLeast(0f)
+                    hero.yaw = stepAngleToward(hero.yaw, hero.autoAimTargetYaw!!, hero.autoAimTurnSpeed * dt)
+                    if (hero.autoAimTurnTimer <= 0f) {
+                        hero.yaw = hero.autoAimTargetYaw!!
+                        hero.autoAimTargetYaw = null
+                    }
+                } else if (isMovingInput && hero.attackTimer <= 0.04f) {
                     val targetYaw = atan2(dirX, dirZ)
                     hero.yaw = stepAngleToward(hero.yaw, targetYaw, cfg.turnSpeedRadPerSec * dt)
                 }
@@ -2026,7 +2042,8 @@ class DungeonSimulation(
                 if (!hitBrazier) {
                     for (bi in floor.braziers.indices) {
                         val b = floor.braziers[bi]
-                        if (height >= b.mountY - 0.25f && hypot(px - b.x, pz - b.z) <= 0.30f) {
+                        val hitR = if (b.isFreeStanding) 0.14f else 0.28f
+                        if (height >= b.mountY - 0.25f && hypot(px - b.x, pz - b.z) <= hitR) {
                             hitBrazier = true
                             brX = px
                             brZ = pz
@@ -2083,6 +2100,9 @@ class DungeonSimulation(
             o.hp = 0f
             o.alive = false
             o.breakAnim = 0.01f
+            if (o.kind == ObstacleKind.WOOD_FENCE && o.gridX >= 0) {
+                refreshFenceNeighbors(o)
+            }
             spawnSplinters(o.x, (o.height * 0.48f).coerceAtLeast(0.45f), o.z, 15)
             spawnDustPuff(o.x, 0.34f, o.z, 7, 0.45f, 1.5f, 0.52f, 0.44f, 0.34f, 0.32f, 0.36f)
             val breakEv = if (o.kind == ObstacleKind.STOREHOUSE_DOOR || o.kind == ObstacleKind.CRYPT_GATE) {
@@ -3882,10 +3902,15 @@ class DungeonSimulation(
         if (nearGear != null && hypot(nearGear.x - hero.x, nearGear.z - hero.z) <= 1.65f) {
             return InteractPrompt.PickupGear(nearGear.id, nearGear.item!!)
         }
-        // Priority 2: Ground Torch pickup on Level 1
-        val tp = floor.torchPickup
-        if (tp != null && !tp.picked && hypot(tp.x - hero.x, tp.z - hero.z) <= 1.65f) {
-            return InteractPrompt.PickTorch
+        // Priority 2: Light hero's own torch from any lit map torch on Level 1 (within 1.5 cells)
+        if (floor.level1 != null && !hero.hasTorch) {
+            val lightRad = LEVEL1_CONFIG.torchPickupRadiusMeters
+            val nearTorch = floor.braziers
+                .filter { it.lit }
+                .minByOrNull { hypot(it.x - hero.x, it.z - hero.z) }
+            if (nearTorch != null && hypot(nearTorch.x - hero.x, nearTorch.z - hero.z) <= lightRad) {
+                return InteractPrompt.LightTorch(nearTorch.x, nearTorch.z)
+            }
         }
         // Priority 3: Chests (yard or storehouse)
         val nearChest = floor.chests
@@ -4022,6 +4047,74 @@ class DungeonSimulation(
             level1FadeAlpha = hero.level1FadeAlpha,
             level1Debug = debugSnap
         )
+    }
+
+    private fun refreshFenceNeighbors(broken: ObstacleSim) {
+        val bx = broken.gridX
+        val by = broken.gridY
+        for (i in floor.obstacles.indices) {
+            val nb = floor.obstacles[i]
+            if (!nb.alive || nb.gridX < 0) continue
+            if (nb.kind != ObstacleKind.WOOD_FENCE && nb.kind != ObstacleKind.IRON_FENCE) continue
+            val dx = nb.gridX - bx
+            val dy = nb.gridY - by
+            if (dx == 0 && dy == -1) nb.fenceMask = nb.fenceMask and ObstacleSim.FENCE_S.inv()
+            else if (dx == 0 && dy == 1) nb.fenceMask = nb.fenceMask and ObstacleSim.FENCE_N.inv()
+            else if (dx == -1 && dy == 0) nb.fenceMask = nb.fenceMask and ObstacleSim.FENCE_E.inv()
+            else if (dx == 1 && dy == 0) nb.fenceMask = nb.fenceMask and ObstacleSim.FENCE_W.inv()
+        }
+    }
+
+    /**
+     * Melee auto-aim candidate selector (v1.2.1):
+     * - Radius = hitRange + 1 cell.
+     * - Living hostile NPCs only (destructibles never selected).
+     * - Joystick deflected -> closest angular match within +-45 deg cone.
+     * - Otherwise (or none in cone) -> lowest current absolute HP (ties -> nearest).
+     */
+    private fun findAutoAimTarget(hitRange: Float, hasStick: Boolean, stickDirX: Float, stickDirZ: Float): EnemySim? {
+        val aimRad = hitRange + LEVEL1_CONFIG.autoAimExtraRangeCells * floor.cellSizeMeters
+        val coneHalfRad = LEVEL1_CONFIG.autoAimConeHalfDeg * (PI.toFloat() / 180f)
+        val cosThreshold = cos(coneHalfRad)
+        var bestStickEnemy: EnemySim? = null
+        var bestStickDot = -2f
+        var bestStickDist = Float.MAX_VALUE
+        var bestHpEnemy: EnemySim? = null
+        var bestHp = Float.MAX_VALUE
+        var bestHpDist = Float.MAX_VALUE
+
+        for (i in floor.enemies.indices) {
+            val e = floor.enemies[i]
+            if (e.hp <= 0f) continue
+            val dx = e.x - hero.x
+            val dz = e.z - hero.z
+            val d = hypot(dx, dz)
+            if (d > aimRad + e.kind.radius) continue
+
+            if (hasStick && d > 0.001f) {
+                val dot = (dx * stickDirX + dz * stickDirZ) / d
+                if (dot >= cosThreshold) {
+                    if (dot > bestStickDot + 0.0005f || (abs(dot - bestStickDot) <= 0.0005f && d < bestStickDist)) {
+                        bestStickDot = dot
+                        bestStickDist = d
+                        bestStickEnemy = e
+                    }
+                }
+            }
+            if (e.hp < bestHp - 0.001f || (abs(e.hp - bestHp) <= 0.001f && d < bestHpDist)) {
+                bestHp = e.hp
+                bestHpDist = d
+                bestHpEnemy = e
+            }
+        }
+        return bestStickEnemy ?: bestHpEnemy
+    }
+
+    /** Current melee auto-aim radius in meters (used by debug overlay). */
+    fun currentAutoAimRadiusMeters(): Float {
+        val wpn = equippedWeapon.weaponKind ?: WeaponKind.SWORD
+        val effRange = (wpn.range + stats.polearmBraceStacks * 0.25f) * tuning.meleeRangeFactor
+        return effRange + LEVEL1_CONFIG.autoAimExtraRangeCells * floor.cellSizeMeters
     }
 
     private fun normalizeAngle(a: Float): Float {

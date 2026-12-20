@@ -70,6 +70,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val availableUpdateVersion by viewModel.availableUpdateVersion.collectAsStateWithLifecycle()
     val debugLevel1Enabled by viewModel.debugLevel1Enabled.collectAsStateWithLifecycle()
+    val level1DebugState by viewModel.level1DebugState.collectAsStateWithLifecycle()
     val stressTestStatus by viewModel.stressTestStatus.collectAsStateWithLifecycle()
 
     // Keep screen awake during active 3D descent
@@ -172,8 +173,11 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onSummaryToCamp = viewModel::onSummaryToCamp,
                 onSummaryRetry = viewModel::onSummaryRetry,
                 debugLevel1Enabled = debugLevel1Enabled,
+                level1DebugState = level1DebugState,
                 stressTestStatus = stressTestStatus,
                 onToggleDebugLevel1 = viewModel::setDebugLevel1Enabled,
+                onUpdateLevel1DebugState = viewModel::updateLevel1DebugState,
+                onResetLevel1DebugState = viewModel::resetLevel1DebugState,
                 onToggleTorch = viewModel::triggerTorch,
                 onRegenerateLevel1 = { viewModel.regenerateLevel1() },
                 onRunStressTest = viewModel::run200SeedStressTest,

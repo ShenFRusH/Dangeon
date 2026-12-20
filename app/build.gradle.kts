@@ -17,19 +17,20 @@ android {
     minSdk = 24
     targetSdk = 37
     val appVersionMajor = providers.gradleProperty("app.versionMajor").orNull?.toIntOrNull() ?: 1
-    val appVersionMinor = providers.gradleProperty("app.versionMinor").orNull?.toIntOrNull() ?: 1
+    val appVersionMinor = providers.gradleProperty("app.versionMinor").orNull?.toIntOrNull() ?: 2
+    val appVersionPatch = providers.gradleProperty("app.versionPatch").orNull?.toIntOrNull() ?: 1
     val ciBuildNumber = providers.gradleProperty("ciBuildNumber").orNull?.toIntOrNull()?.takeIf { it > 0 }
       ?: providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()?.takeIf { it > 0 }
     val ciVersionPatch = providers.gradleProperty("ciVersionPatch").orNull?.toIntOrNull()?.takeIf { it >= 0 }
     val versionCodeOverride = providers.gradleProperty("versionCodeOverride").orNull?.toIntOrNull()?.takeIf { it > 0 }
-    val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull?.takeIf { it.isNotBlank() }
+    val versionNameOverride = providers.gradleProperty("versionNameOverride").orNull?.toString()?.takeIf { it.isNotBlank() }
 
-    val buildSeq = (ciBuildNumber ?: 0).coerceAtMost(9_999)
+    val buildSeq = (ciBuildNumber ?: appVersionPatch).coerceAtMost(9_999)
     versionCode = versionCodeOverride ?: (appVersionMajor * 1_000_000 + appVersionMinor * 10_000 + buildSeq)
     versionName = versionNameOverride ?: when {
       ciVersionPatch != null -> "$appVersionMajor.$appVersionMinor.$ciVersionPatch"
       ciBuildNumber != null -> "$appVersionMajor.$appVersionMinor.$ciBuildNumber"
-      else -> "$appVersionMajor.$appVersionMinor.0"
+      else -> "$appVersionMajor.$appVersionMinor.$appVersionPatch"
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

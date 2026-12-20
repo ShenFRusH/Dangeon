@@ -81,7 +81,13 @@ class ObstacleSim(
     var storedIron: Int = 0,
     var storedBandages: Int = 0,
     val playerOnlyDamage: Boolean = isPlayerOnlyDamageKind(kind),
-    val variant: Int = 0
+    val variant: Int = 0,
+    // Auto-tiled block fence metadata (v1.2.1): N=1 (-Y), E=2 (+X), S=4 (+Y), W=8 (-X)
+    var fenceMask: Int = 0,
+    val gridX: Int = -1,
+    val gridY: Int = -1,
+    val cellHalfLen: Float = 1.0f,
+    val hasCornerTorch: Boolean = false
 ) {
     val hasDebris: Boolean get() = isDestructible && !alive
 
@@ -91,6 +97,14 @@ class ObstacleSim(
             else -> 0f
         }
 
+    private fun overlapsAabbLocal(lx: Float, lz: Float, x0: Float, x1: Float, z0: Float, z1: Float, r: Float): Boolean {
+        val cx = lx.coerceIn(x0, x1)
+        val cz = lz.coerceIn(z0, z1)
+        val dx = lx - cx
+        val dz = lz - cz
+        return dx * dx + dz * dz < r * r
+    }
+
     fun overlapsCircle(cx: Float, cz: Float, r: Float): Boolean {
         if (!alive) return false // Broken doors, fences, and crates leave zero collision
         if (kind == ObstacleKind.TREE_TRUNK) {
@@ -98,6 +112,31 @@ class ObstacleSim(
             val dz = cz - z
             val rr = halfW + r
             return dx * dx + dz * dz < rr * rr
+        }
+        if ((kind == ObstacleKind.WOOD_FENCE || kind == ObstacleKind.IRON_FENCE) && gridX >= 0) {
+            // Exact thin-strip geometry matching auto-tiled center post + neighbor rails
+            val lx = cx - x
+            val lz = cz - z
+            val postR = if (hasCornerTorch) 0.12f else LEVEL1_CONFIG.fenceStripHalfThickness
+            if (overlapsAabbLocal(lx, lz, -postR, postR, -postR, postR, r)) return true
+            val stripT = LEVEL1_CONFIG.fenceStripHalfThickness
+            val arm = cellHalfLen
+            val m = fenceMask
+            if ((m and FENCE_N) != 0 && overlapsAabbLocal(lx, lz, -stripT, stripT, -arm, 0f, r)) return true
+            if ((m and FENCE_S) != 0 && overlapsAabbLocal(lx, lz, -stripT, stripT, 0f, arm, r)) return true
+            if ((m and FENCE_W) != 0 && overlapsAabbLocal(lx, lz, -arm, 0f, -stripT, stripT, r)) return true
+            if ((m and FENCE_E) != 0 && overlapsAabbLocal(lx, lz, 0f, arm, -stripT, stripT, r)) return true
+            return false
+        }
+        if (rotY != 0f && kind == ObstacleKind.GRAVE_STONE) {
+            // Transform into grave local oriented box frame (matches exact rotated .obj model)
+            val dx = cx - x
+            val dz = cz - z
+            val c = kotlin.math.cos(-rotY)
+            val s = kotlin.math.sin(-rotY)
+            val lx = dx * c + dz * s
+            val lz = -dx * s + dz * c
+            return overlapsAabbLocal(lx, lz, -halfW, halfW, -halfD, halfD, r)
         }
         val closestX = cx.coerceIn(x - halfW, x + halfW)
         val closestZ = cz.coerceIn(z - halfD, z + halfD)
@@ -108,10 +147,15 @@ class ObstacleSim(
 
     fun overlapsAabb(cx: Float, cz: Float, r: Float): Boolean {
         if (!alive) return false
-        return kotlin.math.abs(cx - x) < halfW + r && kotlin.math.abs(cz - z) < halfD + r
+        return overlapsCircle(cx, cz, r)
     }
 
     companion object {
+        const val FENCE_N = 1 // -Y / -Z_gl
+        const val FENCE_E = 2 // +X
+        const val FENCE_S = 4 // +Y / +Z_gl
+        const val FENCE_W = 8 // -X
+
         fun isDestructibleKind(kind: ObstacleKind): Boolean = when (kind) {
             ObstacleKind.WOOD_FENCE,
             ObstacleKind.STOREHOUSE_DOOR,
@@ -157,6 +201,7 @@ class TorchPickupSim(
 enum class GraveOrientation { HORIZONTAL, VERTICAL }
 enum class FenceMode { WOOD, IRON, NONE }
 enum class TreeSpecies { OAK, SPRUCE }
+enum class SectorKind { SPAWN, CRYPT, STOREHOUSE, GRAVES, TREES, EMPTY }
 
 data class GraveBlockData(
     val id: Int,
@@ -267,7 +312,12 @@ data class Level1Data(
     val graves: List<GraveData>,
     val treeBlocks: List<TreeBlockData>,
     val trees: List<TreeData>,
-    val paths: List<List<Pair<Float, Float>>>
+    val paths: List<List<Pair<Float, Float>>>,
+    val sectorSize: Int = 16,
+    val sectorCols: Int = gridWidth / 16,
+    val sectorRows: Int = gridHeight / 16,
+    val sectorKinds: List<SectorKind> = emptyList(),
+    val roadMask: BooleanArray = BooleanArray(gridWidth * gridHeight)
 ) {
     val mapMetersW: Float get() = gridWidth * cellSize
     val mapMetersH: Float get() = gridHeight * cellSize
@@ -558,7 +608,11 @@ class HeroSim(
     var level1StairsTriggered: Boolean = false,
     var level1FadeAlpha: Float = 0f,
     var level1PrototypeEnded: Boolean = false,
-    var level1ElapsedSec: Float = 0f
+    var level1ElapsedSec: Float = 0f,
+    // Melee auto-aim rapid turn state (v1.2.1)
+    var autoAimTargetYaw: Float? = null,
+    var autoAimTurnTimer: Float = 0f,
+    var autoAimTurnSpeed: Float = 0f
 ) {
     var radius: Float = 0.25f
 }

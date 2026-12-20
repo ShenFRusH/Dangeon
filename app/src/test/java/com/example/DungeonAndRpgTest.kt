@@ -674,7 +674,7 @@ class DungeonAndRpgTest {
         // Start a fresh run so pending delayedVfx from the variant loop are cleared
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
         val fField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
-        fField.set(sim, DungeonGenerator.generate(1, 42L))
+        fField.set(sim, DungeonGenerator.generate(2, 42L))
         sim.floor.enemies.clear()
 
         // 2. Find an interior walkable tile adjacent to a stone wall and verify delayed hit sync
@@ -742,6 +742,7 @@ class DungeonAndRpgTest {
 
         // 4. Crossbow bolt hitting stone wall emits HIT_STONE + stone chips + sparks
         sim.startNewRun(HeroOrigin.RANGER, emptyMap())
+        fField.set(sim, DungeonGenerator.generate(2, 42L))
         sim.floor.enemies.clear()
         val rf = sim.floor
         var rwTx = -1; var rwTz = -1; var rfTx = -1; var rfTz = -1
@@ -1399,8 +1400,10 @@ class DungeonAndRpgTest {
             l1!!
 
             assertEquals(Biome.CEMETERY, floor.biome)
-            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in cfg.mapMinCells..cfg.mapMaxCells)
-            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in cfg.mapMinCells..cfg.mapMaxCells)
+            assertEquals("Grid width must be multiple of 16", 0, l1.gridWidth % 16)
+            assertEquals("Grid height must be multiple of 16", 0, l1.gridHeight % 16)
+            assertTrue("Grid width out of bounds: ${l1.gridWidth}", l1.gridWidth in 64..128)
+            assertTrue("Grid height out of bounds: ${l1.gridHeight}", l1.gridHeight in 80..128)
 
             // Playable slope <= maxSlopeDeg
             val slope = l1.maxPlayableSlopeDegrees()
@@ -1442,7 +1445,7 @@ class DungeonAndRpgTest {
             val storeFrontY = ((l1.storehouse.doorY + l1.storehouse.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
             assertTrue("Seed $seed storehouse door must be reachable", visited[storeFrontY * l1.gridWidth + storeFrontX])
 
-            // Landmark distances (center-to-center)
+            // Landmark distances (center-to-center using actual positions)
             val diag = hypot(l1.gridWidth.toFloat(), l1.gridHeight.toFloat())
             val cryptCenterX = l1.crypt.cellX + l1.crypt.widthCells * 0.5f
             val cryptCenterY = l1.crypt.cellY + l1.crypt.depthCells * 0.5f
@@ -1454,11 +1457,74 @@ class DungeonAndRpgTest {
             val storeToCryptCells = hypot(storeCenterX - cryptCenterX, storeCenterY - cryptCenterY)
             assertTrue("Seed $seed storehouse too close to crypt ($storeToCryptCells)", storeToCryptCells >= cfg.storehouseMinDistFromCryptCells)
 
-            // No barrels, guaranteed storehouse chests, torch pickup present
+            // No barrels, guaranteed storehouse chests, NO ground torch pickup
             assertTrue("Seed $seed must not spawn barrels on Level 1", floor.props.none { it.kind == com.example.game.PropKind.BARREL })
             assertEquals("Seed $seed storehouse must have 2 next-level chests", cfg.storehouseChestCount, floor.chests.count { it.guaranteedNextLevel })
             assertTrue("Seed $seed yard chests count out of bounds", floor.chests.count { !it.guaranteedNextLevel } in cfg.yardChestMin..cfg.yardChestMax)
-            assertNotNull("Seed $seed must spawn offhand torch pickup", floor.torchPickup)
+            assertNull("Seed $seed must NOT spawn ground torch pickup in 1.2.1", floor.torchPickup)
+
+            // ALL generated torches must be lit
+            assertTrue("Seed $seed must have torches", floor.braziers.isNotEmpty())
+            assertTrue("Seed $seed ALL torches must be lit in 1.2.1", floor.braziers.all { it.lit })
+
+            // Grave blocks <= 8x14, near-spawn grave block <= 25 cells, tight grave colliders <= 0.6x1.6 cells
+            var hasNearGraveBlock = false
+            for (gb in l1.graveBlocks) {
+                val shortSide = minOf(gb.widthCells, gb.heightCells)
+                val longSide = maxOf(gb.widthCells, gb.heightCells)
+                assertTrue("Seed $seed grave block shortSide=$shortSide", shortSide in cfg.graveBlockShortMinCells..cfg.graveBlockShortMaxCells)
+                assertTrue("Seed $seed grave block longSide=$longSide", longSide in cfg.graveBlockLongMinCells..cfg.graveBlockLongMaxCells)
+                val gcx = gb.cellX + gb.widthCells * 0.5f
+                val gcy = gb.cellY + gb.heightCells * 0.5f
+                if (hypot(gcx - sx, gcy - sy) <= cfg.nearSpawnGraveDistCells + 8f) {
+                    hasNearGraveBlock = true
+                }
+            }
+            assertTrue("Seed $seed must have at least 1 grave block near spawn", hasNearGraveBlock)
+            for (o in floor.obstacles) {
+                if (o.kind == ObstacleKind.GRAVE_STONE) {
+                    assertTrue("Grave width exceeds 0.6 cells: ${o.halfW * 2f}", o.halfW * 2f <= cfg.graveMaxColliderWidthCells * cs + 0.01f)
+                    assertTrue("Grave length exceeds 1.6 cells: ${o.halfD * 2f}", o.halfD * 2f <= cfg.graveMaxColliderLengthCells * cs + 0.01f)
+                }
+            }
+
+            // Tree blocks <= 14x14
+            for (tb in l1.treeBlocks) {
+                assertTrue("Tree block exceeds 14x14: ${tb.widthCells}x${tb.heightCells}", tb.widthCells <= 14 && tb.heightCells <= 14)
+            }
+
+            // Building footprints must sit strictly inside 14x14 sector interiors (zero overlap with road ring)
+            for (y in l1.crypt.cellY until l1.crypt.cellY + l1.crypt.depthCells) {
+                for (x in l1.crypt.cellX until l1.crypt.cellX + l1.crypt.widthCells) {
+                    assertTrue("Seed $seed crypt overlaps road ($x,$y)", !l1.roadMask[y * l1.gridWidth + x])
+                }
+            }
+            for (y in l1.storehouse.cellY until l1.storehouse.cellY + l1.storehouse.depthCells) {
+                for (x in l1.storehouse.cellX until l1.storehouse.cellX + l1.storehouse.widthCells) {
+                    assertTrue("Seed $seed storehouse overlaps road ($x,$y)", !l1.roadMask[y * l1.gridWidth + x])
+                }
+            }
+
+            // Road cells contain no interior obstacles (except outer perimeter fence/pillars/gate and building seam walls), crates, or chests
+            for (o in floor.obstacles) {
+                if (o.kind == ObstacleKind.WALL_SEGMENT || o.kind == ObstacleKind.CRYPT_GATE || o.kind == ObstacleKind.STOREHOUSE_DOOR) continue
+                val onOuterPerimeter = (o.kind == ObstacleKind.IRON_FENCE || o.kind == ObstacleKind.BRICK_PILLAR || o.kind == ObstacleKind.ENTRANCE_IRON_GATE) &&
+                    (o.x < 1f || o.x > l1.gridWidth * cs - 1f || o.z < 1f || o.z > l1.gridHeight * cs - 1f)
+                if (onOuterPerimeter) continue
+                val gx = (o.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                val gy = (o.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                assertTrue("Seed $seed obstacle ${o.kind} placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
+            }
+            for (p in floor.props) {
+                val gx = (p.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                val gy = (p.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                assertTrue("Seed $seed prop placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
+            }
+            for (c in floor.chests) {
+                val gx = (c.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                val gy = (c.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                assertTrue("Seed $seed chest placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
+            }
 
             // Enemy counts & distance from spawn
             assertEquals("Seed $seed must have 1 armored guard", cfg.armoredGuardCount, floor.enemies.count { it.kind == EnemyKind.ARMORED_GUARD })
@@ -1493,7 +1559,11 @@ class DungeonAndRpgTest {
     @Test
     fun level1DestructiblesHpAndZeroCollisionAfterBreak() {
         val cfg = com.example.game.LEVEL1_CONFIG
-        val fence = ObstacleSim(1, ObstacleKind.WOOD_FENCE, 4f, 4f, 0.5f, 0.2f, 1.2f)
+        val fence = ObstacleSim(
+            1, ObstacleKind.WOOD_FENCE, 4f, 4f, 0.5f, 0.2f, 1.2f,
+            fenceMask = ObstacleSim.FENCE_E or ObstacleSim.FENCE_W,
+            gridX = 2, gridY = 2, cellHalfLen = 1.0f
+        )
         val door = ObstacleSim(2, ObstacleKind.STOREHOUSE_DOOR, 8f, 4f, 0.9f, 0.2f, 2.2f)
         val gate = ObstacleSim(3, ObstacleKind.CRYPT_GATE, 12f, 4f, 1.5f, 0.25f, 2.6f)
         val crate = com.example.game.PropSim(4, com.example.game.PropKind.CRATE, 16f, 4f)
@@ -1506,7 +1576,9 @@ class DungeonAndRpgTest {
         assertEquals(cfg.storehouseDoorHp, door.hp, 0.001f)
         assertEquals(cfg.cryptGateHp, gate.hp, 0.001f)
 
-        assertTrue(fence.overlapsCircle(4f, 4f, 0.3f))
+        // Thin-strip fence collision: collides on centerline, does NOT collide 0.6m off-center
+        assertTrue(fence.overlapsCircle(4f, 4f, 0.2f))
+        assertTrue("Thin-strip fence must not collide far off centerline", !fence.overlapsCircle(4.5f, 4.6f, 0.2f))
         assertTrue(door.overlapsCircle(8f, 4f, 0.3f))
         assertTrue(gate.overlapsCircle(12f, 4f, 0.3f))
 
@@ -1518,10 +1590,50 @@ class DungeonAndRpgTest {
         assertTrue("Broken crypt gate must have zero collision", !gate.overlapsCircle(12f, 4f, 0.3f))
         assertTrue("Broken destructible must flag debris", door.hasDebris && gate.hasDebris && fence.hasDebris)
         assertEquals(0f, door.effectiveHeight, 0.001f)
+
+        // Breaking a wood fence section via simulation recalculates neighbors' bitmask
+        val nowMs = 1_000L
+        val input = InputState(clockMs = { nowMs })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val fLeft = ObstacleSim(
+            10, ObstacleKind.WOOD_FENCE, 10f, 10f, 0.09f, 0.09f, 1.3f,
+            fenceMask = ObstacleSim.FENCE_E, gridX = 5, gridY = 5, cellHalfLen = 1.0f
+        )
+        val fMid = ObstacleSim(
+            11, ObstacleKind.WOOD_FENCE, 12f, 10f, 0.09f, 0.09f, 1.3f,
+            fenceMask = ObstacleSim.FENCE_W or ObstacleSim.FENCE_E, gridX = 6, gridY = 5, cellHalfLen = 1.0f
+        )
+        val fRight = ObstacleSim(
+            12, ObstacleKind.WOOD_FENCE, 14f, 10f, 0.09f, 0.09f, 1.3f,
+            fenceMask = ObstacleSim.FENCE_W, gridX = 7, gridY = 5, cellHalfLen = 1.0f
+        )
+        val floorField = DungeonSimulation::class.java.getDeclaredField("floor").apply { isAccessible = true }
+        val w = 14; val h = 14
+        val tiles = ByteArray(w * h) { com.example.game.TILE_FLOOR }
+        for (x in 0 until w) { tiles[x] = com.example.game.TILE_WALL; tiles[(h - 1) * w + x] = com.example.game.TILE_WALL }
+        for (z in 0 until h) { tiles[z * w] = com.example.game.TILE_WALL; tiles[z * w + w - 1] = com.example.game.TILE_WALL }
+        floorField.set(
+            sim,
+            com.example.game.DungeonFloor(
+                1, com.example.model.Biome.CASEMATE, w, h,
+                tiles,
+                12f, 8.8f, 11f, 11f,
+                false, emptyList(), mutableListOf(), mutableListOf(), 888L,
+                obstacles = listOf(fLeft, fMid, fRight)
+            )
+        )
+        sim.hero.x = 12f; sim.hero.z = 8.8f; sim.hero.yaw = 0f
+        fMid.hp = 1f
+        input.triggerAttack()
+        repeat(30) { sim.step(0.016f) }
+        assertTrue("Middle fence section should break", !fMid.alive)
+        assertEquals("Left neighbor must drop FENCE_E bit", 0, fLeft.fenceMask and ObstacleSim.FENCE_E)
+        assertEquals("Right neighbor must drop FENCE_W bit", 0, fRight.fenceMask and ObstacleSim.FENCE_W)
     }
 
     @Test
-    fun level1CombatNoAutoAimTorchShieldLockAndCryptEnding() {
+    fun level1CombatAutoAimTorchLightAndCryptEnding() {
         var nowMs = 1_000L
         val input = InputState(clockMs = { nowMs })
         val sim = DungeonSimulation(input)
@@ -1529,42 +1641,60 @@ class DungeonAndRpgTest {
         sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
         val l1 = sim.floor.level1!!
 
-        // 1. No auto-aim: enemy behind hero does NOT pull hero yaw or take damage
+        // 1. Auto-aim rules (v1.2.1):
+        // (a) No joystick -> picks lowest absolute HP living enemy within (hitRange + 1 cell)
         sim.floor.enemies.clear()
-        val startYaw = 0f // facing +Z
         sim.hero.x = l1.spawnX
         sim.hero.z = l1.spawnY
-        sim.hero.yaw = startYaw
-        val behind = DungeonGenerator.spawnEnemy(777, EnemyKind.GRAVEDIGGER, sim.hero.x, sim.hero.z - 1.1f, 1, Random(7))
-        behind.aggroed = false
-        sim.floor.enemies.add(behind)
-        val hpBefore = behind.hp
+        sim.hero.yaw = 0f // facing +Z
+        val highHpFront = DungeonGenerator.spawnEnemy(701, EnemyKind.GRAVEDIGGER, sim.hero.x, sim.hero.z + 1.6f, 1, Random(1)).apply {
+            hp = 120f; maxHp = 120f; aggroed = false
+        }
+        val lowHpBehind = DungeonGenerator.spawnEnemy(702, EnemyKind.GRAVEDIGGER, sim.hero.x, sim.hero.z - 1.6f, 1, Random(2)).apply {
+            hp = 20f; maxHp = 120f; aggroed = false
+        }
+        sim.floor.enemies.addAll(listOf(highHpFront, lowHpBehind))
         sim.hero.stamina = sim.stats.maxStamina
+        input.setMove(0f, 0f)
         input.triggerAttack()
-        repeat(28) {
+        repeat(12) {
             nowMs += 16L
             sim.step(0.016f)
         }
-        assertEquals("Hero yaw must not snap to enemy behind (no auto-aim)", startYaw, sim.hero.yaw, 0.05f)
-        assertEquals("Enemy behind swing must not be hit", hpBefore, behind.hp, 0.01f)
+        assertTrue("Without joystick, auto-aim should snap rapidly toward lowest HP enemy behind (yaw=${sim.hero.yaw})", kotlin.math.abs(sim.hero.yaw) > 2.2f)
 
-        // 2. Torch pickup, toggle, and shield block/parry lockout while torch active
-        val torch = sim.floor.torchPickup!!
-        sim.hero.x = torch.x
-        sim.hero.z = torch.z
+        // (b) Joystick deflected toward highHpFront -> picks closest enemy inside +-45 deg cone even with higher HP
+        repeat(40) { nowMs += 16L; sim.step(0.016f) }
+        sim.hero.stamina = sim.stats.maxStamina
+        sim.hero.yaw = 0f
+        highHpFront.x = sim.hero.x; highHpFront.z = sim.hero.z + 1.6f; highHpFront.hp = 120f
+        lowHpBehind.x = sim.hero.x; lowHpBehind.z = sim.hero.z - 1.6f; lowHpBehind.hp = 20f
+        // Isometric mapping: world (0, +1) corresponds to screen (-0.707, -0.707)
+        input.setMove(-0.7071f, -0.7071f) // toward +Z (highHpFront)
+        input.triggerAttack()
+        repeat(12) {
+            nowMs += 16L
+            sim.step(0.016f)
+        }
+        assertTrue("With joystick deflected toward highHpFront, auto-aim must prioritize +-45 deg cone (yaw=${sim.hero.yaw})", kotlin.math.abs(sim.hero.yaw) < 0.7f)
+        input.setMove(0f, 0f)
+
+        // 2. Torch lighting from any lit map torch (no ground pickup, no auto-pickup)
+        assertTrue("Hero must start without lit torch", !sim.hero.hasTorch && !sim.hero.torchActive)
+        val mapTorch = sim.floor.braziers.first { it.lit }
+        sim.hero.x = mapTorch.x
+        sim.hero.z = mapTorch.z
         nowMs += 20L
         sim.step(0.02f)
-        assertTrue("Hero should auto/interact pick up torch", sim.hero.hasTorch || sim.buildHudSnapshot { _, _, _ -> null }.interactPrompt == com.example.model.InteractPrompt.PickTorch)
-        if (!sim.hero.hasTorch) {
-            sim.triggerInteract()
-            assertTrue("Interact should pick up torch", sim.hero.hasTorch)
-        }
-        sim.hero.torchSwapTimer = 0f
-        if (!sim.hero.torchActive) {
-            assertTrue(sim.toggleOffhandTorch())
-        }
-        assertTrue("Torch should be active", sim.hero.torchActive)
+        assertTrue("No auto-pickup allowed on map torch", !sim.hero.hasTorch)
+        val prompt = sim.buildHudSnapshot { _, _, _ -> null }.interactPrompt
+        assertTrue("Expected LightTorch prompt near map torch, got $prompt", prompt is com.example.model.InteractPrompt.LightTorch)
+        sim.triggerInteract()
+        assertTrue("Interacting with map torch lights hero torch permanently", sim.hero.hasTorch && sim.hero.torchActive)
+        assertTrue("Map torch must remain lit", mapTorch.lit)
         assertTrue(AudioEvent.TORCH_EQUIP in audio)
+        assertNull("LightTorch prompt must hide once hero torch is lit", sim.buildHudSnapshot { _, _, _ -> null }.interactPrompt)
+
         sim.hero.skillCooldown = 2.0f
         assertTrue("Parry mode must be locked while torch is active", !sim.buildHudSnapshot { _, _, _ -> null }.parryModeActive)
         sim.hero.torchSwapTimer = 0f

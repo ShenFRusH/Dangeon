@@ -19,6 +19,7 @@ import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.LEVEL1_CONFIG
+import com.example.game.Level1RuntimeDebugState
 import com.example.game.LootKind
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
@@ -26,6 +27,7 @@ import com.example.game.ParticleKind
 import com.example.game.ParticleSim
 import com.example.game.PropKind
 import com.example.game.PropSim
+import com.example.game.TreeData
 import com.example.model.EnemyKind
 import com.example.model.HudSnapshot
 import com.example.model.ItemRarity
@@ -73,12 +75,14 @@ class IsometricGLRenderer(
     private val onHudSnapshot: (HudSnapshot) -> Unit,
     @Volatile var greyboxMode: Boolean = false,
     private val heroPreview: HeroPreviewController = HeroPreviewController(),
-    @Volatile var debugLevel1Enabled: Boolean = false
+    @Volatile var debugLevel1Enabled: Boolean = false,
+    @Volatile var level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState()
 ) : GLSurfaceView.Renderer {
 
     private lateinit var lit: LitProgram
     private lateinit var unlit: UnlitProgram
     private lateinit var terrainProgram: TerrainProgram
+    private lateinit var groundFogProgram: GroundFogProgram
     private lateinit var shadowMap: ShadowMap
     private lateinit var textures: TextureAtlas
 
@@ -117,11 +121,26 @@ class IsometricGLRenderer(
     private val tmpVecIn = FloatArray(4)
     private val tmpVecOut = FloatArray(4)
 
-    private val lightPos = FloatArray(18)
-    private val lightCol = FloatArray(18)
-    private val lightRad = FloatArray(6)
-    private val nearestBrazierIdx = IntArray(5)
-    private val nearestBrazierDist = FloatArray(5)
+    private val lightPos = FloatArray(24)
+    private val lightCol = FloatArray(24)
+    private val lightRad = FloatArray(8)
+    private val envSlotTorchIdx = IntArray(7) { -1 }
+    private val envSlotWeight = FloatArray(7)
+    private val desiredTorchIdx = IntArray(7)
+    private val desiredTorchDist = FloatArray(7)
+
+    // Smoothed building roof & wall occlusion alphas (v1.2.1)
+    private var cryptRoofAlpha = 1f
+    private var cryptNAlpha = 1f
+    private var cryptSAlpha = 1f
+    private var cryptWAlpha = 1f
+    private var cryptEAlpha = 1f
+    private var storeRoofAlpha = 1f
+    private var storeNAlpha = 1f
+    private var storeSAlpha = 1f
+    private var storeWAlpha = 1f
+    private var storeEAlpha = 1f
+    private val fadedTrees = ArrayList<TreeData>(24)
 
     private var viewWidth = 1
     private var viewHeight = 1
@@ -153,6 +172,7 @@ class IsometricGLRenderer(
         lit = LitProgram()
         unlit = UnlitProgram()
         terrainProgram = TerrainProgram()
+        groundFogProgram = GroundFogProgram()
         shadowMap = ShadowMap(ShadowMap.DEFAULT_SIZE)
         textures = TextureAtlas(context, lit)
 
@@ -181,6 +201,7 @@ class IsometricGLRenderer(
         cemeteryMeshes = null
         camInitialized = false
         torchLightBlend = 0f
+        resetLightAndOcclusionState()
         lastFrameMs = SystemClock.uptimeMillis()
     }
 
@@ -246,11 +267,14 @@ class IsometricGLRenderer(
                 camZ = hero.z
                 camY = floor.terrainHeightAtSim(hero.x, hero.z)
                 camInitialized = true
+                resetLightAndOcclusionState()
             }
 
+            val dbg = level1DebugState
             val heroGroundY = floor.terrainHeightAtSim(hero.x, hero.z)
             val torchTarget = if (hero.torchActive) 1f else 0f
-            val torchRate = 1f / LEVEL1_CONFIG.torchSwapDurationSec.coerceAtLeast(0.05f)
+            val torchFadeSec = if (l1 != null) LEVEL1_CONFIG.lightFadeDurationSec else LEVEL1_CONFIG.torchSwapDurationSec
+            val torchRate = 1f / torchFadeSec.coerceAtLeast(0.05f)
             if (torchLightBlend < torchTarget) {
                 torchLightBlend = (torchLightBlend + dt * torchRate).coerceAtMost(torchTarget)
             } else if (torchLightBlend > torchTarget) {
@@ -321,13 +345,13 @@ class IsometricGLRenderer(
             }
 
             val isLevel1 = l1 != null
-            val clearR = if (isLevel1) 0.06f else biome.fogR
-            val clearG = if (isLevel1) 0.07f else biome.fogG
-            val clearB = if (isLevel1) 0.09f else biome.fogB
+            val clearR = if (isLevel1) 0.09f else biome.fogR
+            val clearG = if (isLevel1) 0.11f else biome.fogG
+            val clearB = if (isLevel1) 0.15f else biome.fogB
             GLES20.glClearColor(clearR, clearG, clearB, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-            // Setup 6 point lights: 0 = hero lantern/torch, 1..5 = nearest lit torches
+            // Setup 8 dynamic point lights: 0 = hero torch, 1..7 = smoothed nearest lit map torches
             val heroFlicker = 1.0f + sin(time * 5.7f) * 0.045f + sin(time * 13.3f) * 0.025f + sin(time * 23.1f) * 0.015f
             val heroSwayX = sin(time * 3.1f) * 0.05f
             val heroSwayZ = cos(time * 2.7f) * 0.05f
@@ -337,13 +361,13 @@ class IsometricGLRenderer(
                 lightPos[0] = if (useTip) heroRenderer.torchTipX else hero.x + heroSwayX
                 lightPos[1] = if (useTip) heroRenderer.torchTipY else heroGroundY + 1.65f + sin(time * 4.3f) * 0.03f
                 lightPos[2] = if (useTip) heroRenderer.torchTipZ else hero.z + heroSwayZ
-                val dimK = 0.24f
-                val k = dimK + (1.42f - dimK) * tb
+                val dimK = 0.0f
+                val k = dimK + (1.52f - dimK) * tb
                 lightCol[0] = biome.torchR * k * heroFlicker
                 lightCol[1] = biome.torchG * (k * 0.90f) * heroFlicker
-                lightCol[2] = biome.torchB * (dimK * 1.15f + (0.95f - dimK * 1.15f) * tb) * heroFlicker
-                lightRad[0] = LEVEL1_CONFIG.torchDimLightRadius +
-                    (LEVEL1_CONFIG.torchLitLightRadius - LEVEL1_CONFIG.torchDimLightRadius) * tb
+                lightCol[2] = biome.torchB * (k * 0.86f) * heroFlicker
+                val playerRadM = dbg.playerTorchRadiusCells * LEVEL1_CONFIG.cellSizeMeters
+                lightRad[0] = if (tb > 0.005f) playerRadM * (0.55f + 0.45f * tb) else 0f
             } else {
                 lightPos[0] = hero.x + heroSwayX
                 lightPos[1] = heroGroundY + 1.88f + sin(time * 4.3f) * 0.04f
@@ -354,72 +378,26 @@ class IsometricGLRenderer(
                 lightRad[0] = 9.8f
             }
 
-            for (k in 0 until 5) {
-                nearestBrazierIdx[k] = -1
-                nearestBrazierDist[k] = Float.MAX_VALUE
-            }
-            val braziers = floor.braziers
-            for (bi in braziers.indices) {
-                val b = braziers[bi]
-                if (!b.lit) continue
-                val dx = b.x - hero.x
-                val dz = b.z - hero.z
-                val dSq = dx * dx + dz * dz
-                var insertAt = -1
-                for (k in 0 until 5) {
-                    if (dSq < nearestBrazierDist[k]) {
-                        insertAt = k
-                        break
-                    }
-                }
-                if (insertAt >= 0) {
-                    for (k in 4 downTo insertAt + 1) {
-                        nearestBrazierDist[k] = nearestBrazierDist[k - 1]
-                        nearestBrazierIdx[k] = nearestBrazierIdx[k - 1]
-                    }
-                    nearestBrazierDist[insertAt] = dSq
-                    nearestBrazierIdx[insertAt] = bi
-                }
-            }
-            // Up to 5 nearest lit torches (indices 1..5 in shader alongside player torch at index 0)
-            for (i in 0 until 5) {
-                val idx = (i + 1) * 3
-                val encoded = nearestBrazierIdx[i]
-                when {
-                    encoded >= 0 -> {
-                        val b = braziers[encoded]
-                        val t1 = time * 5.7f + b.phase
-                        val t2 = time * 13.3f + b.phase * 1.9f
-                        val t3 = time * 23.1f + b.phase * 3.1f
-                        val fl = (0.93f + sin(t1) * 0.09f + sin(t2) * 0.05f + sin(t3) * 0.03f).coerceIn(0.74f, 1.18f)
-                        val swayX = sin(time * 4.2f + b.phase) * 0.06f
-                        val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.06f
-                        val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
-                        val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
-                        lightPos[idx] = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.36f) + swayX
-                        lightPos[idx + 1] = b.mountY + 0.22f + swayY
-                        lightPos[idx + 2] = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.36f) + swayZ
-                        lightCol[idx] = 1.42f * fl
-                        lightCol[idx + 1] = (0.56f + warmth * 0.18f) * fl
-                        lightCol[idx + 2] = (0.16f + warmth * 0.14f) * fl
-                        lightRad[i + 1] = if (isLevel1) LEVEL1_CONFIG.envTorchLightRadius else 7.8f
-                    }
-                    else -> {
-                        lightRad[i + 1] = 0f
-                    }
-                }
-            }
+            val envSlotsBudget = if (isLevel1) (dbg.maxDynamicLights - 1).coerceIn(0, 7) else 7
+            val envRadM = if (isLevel1) dbg.envTorchRadiusCells * LEVEL1_CONFIG.cellSizeMeters else 7.8f
+            updateEnvTorchLightSlots(floor.braziers, hero.x, hero.z, time, dt, envSlotsBudget, envRadM)
 
-            val ambR = if (isLevel1) 0.15f else biome.ambientR
-            val ambG = if (isLevel1) 0.16f else biome.ambientG
-            val ambB = if (isLevel1) 0.20f else biome.ambientB
+            val ambR = if (isLevel1) dbg.ambientIntensity * 0.92f else biome.ambientR
+            val ambG = if (isLevel1) dbg.ambientIntensity * 1.00f else biome.ambientG
+            val ambB = if (isLevel1) dbg.ambientIntensity * 1.18f else biome.ambientB
+            val moonIntensity = if (isLevel1) dbg.moonIntensity else 0.16f
+            val exposure = if (isLevel1) dbg.exposure else 1.02f
+            val minBrightness = if (isLevel1) LEVEL1_CONFIG.minBrightnessFloor else 0.0f
+            val fogDistScale = if (isLevel1 && dbg.distFogDensity > 0.01f) (1f / dbg.distFogDensity).coerceIn(0.25f, 8.0f) else 1f
             val fogStart = if (isLevel1) {
-                LEVEL1_CONFIG.fogStartDim + (LEVEL1_CONFIG.fogStartTorch - LEVEL1_CONFIG.fogStartDim) * torchLightBlend
+                if (dbg.distFogDensity <= 0.01f) 140f
+                else (LEVEL1_CONFIG.fogStartDim + (LEVEL1_CONFIG.fogStartTorch - LEVEL1_CONFIG.fogStartDim) * torchLightBlend) * fogDistScale
             } else 8.2f
             val fogEnd = if (isLevel1) {
-                LEVEL1_CONFIG.fogEndDim + (LEVEL1_CONFIG.fogEndTorch - LEVEL1_CONFIG.fogEndDim) * torchLightBlend
+                if (dbg.distFogDensity <= 0.01f) 220f
+                else (LEVEL1_CONFIG.fogEndDim + (LEVEL1_CONFIG.fogEndTorch - LEVEL1_CONFIG.fogEndDim) * torchLightBlend) * fogDistScale
             } else 15.8f
-            val shadowStrength = if (shadowMap.isAvailable) 0.78f else 0f
+            val shadowStrength = if (shadowMap.isAvailable) 0.72f else 0f
 
             // Level 1 multi-texture terrain heightmap pass
             val cm = cemeteryMeshes
@@ -430,7 +408,13 @@ class IsometricGLRenderer(
                     hero.x, heroGroundY, hero.z,
                     ambR, ambG, ambB,
                     clearR, clearG, clearB,
-                    fogStart, fogEnd, shadowStrength
+                    fogStart, fogEnd, shadowStrength,
+                    moonIntensity = moonIntensity,
+                    exposure = exposure,
+                    minBrightness = minBrightness,
+                    groundDetail = dbg.groundDetail,
+                    fogGroundDensity = dbg.fogGroundDensity,
+                    time = time
                 )
                 extraDrawCalls++
                 // Restore unit 3 (uShadowMap) immediately because TerrainProgram binds uMud2Tex on unit 3
@@ -447,17 +431,35 @@ class IsometricGLRenderer(
                 clearR, clearG, clearB,
                 fogStart = fogStart, fogEnd = fogEnd,
                 shadowStrength = shadowStrength,
-                heroY = heroGroundY
+                heroY = heroGroundY,
+                moonIntensity = moonIntensity,
+                exposure = exposure,
+                minBrightness = minBrightness
             )
 
+            // Update smooth building roof/wall occlusion alphas (0.3s fade)
+            var heroOccluded = false
             if (l1 != null && cm != null) {
-                val inCrypt = hero.x in l1.crypt.minX..l1.crypt.maxX && hero.z in l1.crypt.minY..l1.crypt.maxY
-                val inStore = hero.x in l1.storehouse.minX..l1.storehouse.maxX && hero.z in l1.storehouse.minY..l1.storehouse.maxY
-                drawStaticLit(cm.cryptWallsMesh, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                updateBuildingOcclusionAlphas(l1, floor.obstacles, camEyeX, camEyeZ, hero.x, hero.z, dt)
+                drawStaticLitIfOpaque(cm.cryptWallNorth, cryptNAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLitIfOpaque(cm.cryptWallSouth, cryptSAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLitIfOpaque(cm.cryptWallWest, cryptWAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLitIfOpaque(cm.cryptWallEast, cryptEAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.cryptPitWalls, textures.mossyStone, 0.72f, 0.72f, 0.70f, 0.06f)
                 drawStaticLit(cm.stepsMesh, textures.cryptSteps, 0.82f, 0.82f, 0.84f, 0.12f)
-                drawStaticLit(cm.storehouseWallsMesh, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                if (!inCrypt) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
-                if (!inStore) drawStaticLit(cm.storehouseRoofMesh, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
+                drawStaticLitIfOpaque(cm.storeWallNorth, storeNAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLitIfOpaque(cm.storeWallSouth, storeSAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLitIfOpaque(cm.storeWallWest, storeWAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLitIfOpaque(cm.storeWallEast, storeEAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLit(cm.storeFloorMesh, textures.weatheredWood, 0.70f, 0.64f, 0.56f, 0.05f)
+                drawStaticLitIfOpaque(cm.cryptRoofMesh, cryptRoofAlpha, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
+                drawStaticLitIfOpaque(cm.storeRoofMesh, storeRoofAlpha, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
+                if (cryptNAlpha < 0.85f || cryptSAlpha < 0.85f || cryptWAlpha < 0.85f || cryptEAlpha < 0.85f ||
+                    storeNAlpha < 0.85f || storeSAlpha < 0.85f || storeWAlpha < 0.85f || storeEAlpha < 0.85f ||
+                    cryptRoofAlpha < 0.85f || storeRoofAlpha < 0.85f
+                ) {
+                    heroOccluded = true
+                }
             } else {
                 dungeonMeshes?.let { dm ->
                     drawStaticLit(dm.floorMesh, textures.stoneFloor, biome.floorTintR, biome.floorTintG, biome.floorTintB, 0.04f)
@@ -473,7 +475,7 @@ class IsometricGLRenderer(
             }
 
             // Torches (wall sconces or free-standing cemetery corner poles)
-            val torchCull = if (isLevel1) 24f else 16.5f
+            val torchCull = if (isLevel1) 56f else 16.5f
             for (b in floor.braziers) {
                 if (hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
                 if (b.isFreeStanding) {
@@ -483,16 +485,26 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Trees (autumn oaks & dark spruces)
+            // Trees (autumn oaks & dark spruces) — collect trees blocking camera->hero ray for fallback transparency
+            fadedTrees.clear()
             if (l1 != null) {
+                val treeCull = 34f
                 for (t in l1.trees) {
-                    if (hypot(t.x - hero.x, t.y - hero.z) > 25f) continue
-                    envRenderer.drawTree(lit, vpMatrix, t)
+                    if (hypot(t.x - hero.x, t.y - hero.z) > treeCull) continue
+                    val occludeR = maxOf(1.65f, t.scale * 1.35f)
+                    if (pointToSegDist2D(t.x, t.y, camEyeX, camEyeZ, hero.x, hero.z) < occludeR &&
+                        hypot(t.x - hero.x, t.y - hero.z) < hypot(camEyeX - hero.x, camEyeZ - hero.z) - 0.6f
+                    ) {
+                        fadedTrees.add(t)
+                        heroOccluded = true
+                    } else {
+                        envRenderer.drawTree(lit, vpMatrix, t, opacity = 1f)
+                    }
                 }
             }
 
             // Level obstacles
-            val obsCull = if (isLevel1) 24f else 17.5f
+            val obsCull = if (isLevel1) 34f else 17.5f
             for (o in floor.obstacles) {
                 if (hypot(o.x - hero.x, o.z - hero.z) > obsCull) continue
                 if (isLevel1) {
@@ -504,7 +516,7 @@ class IsometricGLRenderer(
 
             // Breakable props (crates on Level 1; crates & barrels elsewhere)
             for (p in floor.props) {
-                if (hypot(p.x - hero.x, p.z - hero.z) > 22f) continue
+                if (hypot(p.x - hero.x, p.z - hero.z) > 30f) continue
                 val py = floor.terrainHeightAtSim(p.x, p.z)
                 if (!p.alive) {
                     if (isLevel1) {
@@ -527,15 +539,8 @@ class IsometricGLRenderer(
 
             // Loot chests
             for (c in floor.chests) {
-                if (hypot(c.x - hero.x, c.z - hero.z) > 22f) continue
+                if (hypot(c.x - hero.x, c.z - hero.z) > 30f) continue
                 envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
-            }
-
-            // Pickable offhand Torch at cemetery entrance
-            floor.torchPickup?.let { tp ->
-                if (!tp.picked && hypot(tp.x - hero.x, tp.z - hero.z) <= 22f) {
-                    envRenderer.drawTorchPickup(lit, vpMatrix, tp, floor.terrainHeightAtSim(tp.x, tp.z), time)
-                }
             }
 
             // Loot drops (height-matched to ground terrain)
@@ -563,11 +568,56 @@ class IsometricGLRenderer(
             // Articulated Hero
             drawHero(heroPose, dt, heroGroundY)
 
-            // Articulated Enemies & Bosses
-            val enemyCull = if (isLevel1) 24f else 16.5f
+            // Articulated Enemies & Bosses (visible clearly at 15+ cells = 30m+)
+            val enemyCull = if (isLevel1) 38f else 16.5f
             for (e in floor.enemies) {
                 if (hypot(e.x - hero.x, e.z - hero.z) > enemyCull) continue
                 enemyRenderer.draw(lit, vpMatrix, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+            }
+
+            // Transparent faded building walls/roofs and occluding trees (0.3s fade / 20% tree fallback)
+            val hasFadedBuildings = l1 != null && cm != null && (
+                cryptNAlpha in 0.005f..0.995f || cryptSAlpha in 0.005f..0.995f ||
+                cryptWAlpha in 0.005f..0.995f || cryptEAlpha in 0.005f..0.995f ||
+                storeNAlpha in 0.005f..0.995f || storeSAlpha in 0.005f..0.995f ||
+                storeWAlpha in 0.005f..0.995f || storeEAlpha in 0.005f..0.995f ||
+                cryptRoofAlpha in 0.005f..0.995f || storeRoofAlpha in 0.005f..0.995f
+            )
+            if (hasFadedBuildings || fadedTrees.isNotEmpty()) {
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(false)
+                if (l1 != null && cm != null) {
+                    drawStaticLitIfFaded(cm.cryptWallNorth, cryptNAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                    drawStaticLitIfFaded(cm.cryptWallSouth, cryptSAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                    drawStaticLitIfFaded(cm.cryptWallWest, cryptWAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                    drawStaticLitIfFaded(cm.cryptWallEast, cryptEAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                    drawStaticLitIfFaded(cm.storeWallNorth, storeNAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                    drawStaticLitIfFaded(cm.storeWallSouth, storeSAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                    drawStaticLitIfFaded(cm.storeWallWest, storeWAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                    drawStaticLitIfFaded(cm.storeWallEast, storeEAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                    drawStaticLitIfFaded(cm.cryptRoofMesh, cryptRoofAlpha, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
+                    drawStaticLitIfFaded(cm.storeRoofMesh, storeRoofAlpha, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
+                }
+                for (t in fadedTrees) {
+                    envRenderer.drawTree(lit, vpMatrix, t, opacity = LEVEL1_CONFIG.occluderFallbackAlpha)
+                }
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+
+            // Hero silhouette overlay if any building or tree occluded camera->hero line
+            if (isLevel1 && heroOccluded) {
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(false)
+                GLES20.glDepthFunc(GLES20.GL_GREATER)
+                GLES20.glUniform1f(lit.uOpacity, 0.34f)
+                heroRenderer.draw(lit, vpMatrix, textures, simulation, heroPose, heroGroundY)
+                GLES20.glUniform1f(lit.uOpacity, 1.0f)
+                GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
             }
 
             // Solid physical debris particles (lit pass, NO glow/hitFlash)
@@ -598,6 +648,28 @@ class IsometricGLRenderer(
                 }
             }
 
+            // Drifting low-lying ground fog layers (0.4m high, zero raymarching)
+            if (l1 != null && cm != null && dbg.fogGroundDensity > 0.005f) {
+                GLES20.glUseProgram(groundFogProgram.programId)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(false)
+                GLES20.glUniformMatrix4fv(groundFogProgram.uMvp, 1, false, activeVp, 0)
+                GLES20.glUniform1f(groundFogProgram.uTime, time)
+                GLES20.glUniform3f(groundFogProgram.uHeroPos, hero.x, heroGroundY, hero.z)
+                GLES20.glUniform1f(groundFogProgram.uFogStart, fogStart)
+                GLES20.glUniform1f(groundFogProgram.uFogEnd, fogEnd)
+                val fh = LEVEL1_CONFIG.fogGroundHeight
+                val layerOffsets = floatArrayOf(fh * 0.15f, fh * 0.50f, fh * 0.95f)
+                val layerWeights = floatArrayOf(0.36f, 0.22f, 0.09f)
+                for (li in 0..2) {
+                    GLES20.glUniform1f(groundFogProgram.uLayerOffsetY, layerOffsets[li])
+                    GLES20.glUniform1f(groundFogProgram.uDensity, dbg.fogGroundDensity * layerWeights[li])
+                    cm.terrainMesh.drawPositionsOnly(groundFogProgram.aPos)
+                    extraDrawCalls++
+                }
+            }
+
             // Unlit transparent pass (shadows, decals, telegraphs, soft dust/smoke, steel slash smears)
             GLES20.glUseProgram(unlit.programId)
             GLES20.glEnable(GLES20.GL_BLEND)
@@ -605,6 +677,11 @@ class IsometricGLRenderer(
             GLES20.glDepthMask(false)
             GLES20.glUniform1i(unlit.uTex, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+
+            // Debug visual overlays (sector 16x16 grid, exact colliders, auto-aim radius)
+            if (debugLevel1Enabled && l1 != null) {
+                drawLevel1DebugOverlays(l1, floor, hero.x, heroGroundY, hero.z, dbg)
+            }
 
             // Soft boot contact AO complementing the real-time directional shadow map
             drawGroundSprite(hero.x, heroGroundY + 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, if (isLevel1) 0.28f else 0.34f)
@@ -704,7 +781,7 @@ class IsometricGLRenderer(
             // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-            // Only lit environment torches emit fire flames
+            // Every generated torch is lit: visible flames, halo, and soft additive radial ground pool
             for (b in floor.braziers) {
                 if (!b.lit || hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
                 val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
@@ -713,21 +790,11 @@ class IsometricGLRenderer(
                 val fx = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.145f)
                 val fz = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.145f)
                 val fy = b.mountY + 0.19f
-                drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.44f * fl, 0.64f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.86f)
-                drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.24f * fl, 0.40f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.84f, 0.38f, 0.96f)
-                drawVerticalSprite(fx, fy - 0.32f, fz, 1.25f * fl, 1.25f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.18f * fl)
+                drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.48f * fl, 0.68f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.90f)
+                drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.26f * fl, 0.42f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.86f, 0.40f, 0.98f)
+                drawVerticalSprite(fx, fy - 0.30f, fz, 1.45f * fl, 1.45f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.22f * fl)
                 val gy = floor.terrainHeightAtSim(b.x, b.z)
-                drawGroundSprite(b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.55f), gy + 0.036f, b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.55f), 2.2f * (0.9f + fl * 0.1f), 2.2f * (0.9f + fl * 0.1f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.14f * fl)
-            }
-
-            // Pickable torch flame at cemetery entrance
-            floor.torchPickup?.let { tp ->
-                if (!tp.picked && hypot(tp.x - hero.x, tp.z - hero.z) <= 22f) {
-                    val ty = floor.terrainHeightAtSim(tp.x, tp.z) + 0.96f + 0.03f * sin(time * 3.0f)
-                    val fl = 0.86f + sin(time * 10.5f) * 0.12f
-                    drawVerticalSprite(tp.x - 0.09f, ty, tp.z, 0.34f * fl, 0.50f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.86f)
-                    drawVerticalSprite(tp.x - 0.09f, ty + 0.04f, tp.z, 0.18f * fl, 0.30f * fl, camBillboardYaw + 0.1f, textures.radialGlow, 1.0f, 0.86f, 0.40f, 0.96f)
-                }
+                drawGroundSprite(b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.55f), gy + 0.042f, b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.55f), 4.2f * (0.92f + fl * 0.08f), 4.2f * (0.92f + fl * 0.08f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.18f * fl)
             }
 
             // Hero held offhand Torch flame
@@ -991,6 +1058,8 @@ class IsometricGLRenderer(
 
             lightRad[4] = 0f
             lightRad[5] = 0f
+            lightRad[6] = 0f
+            lightRad[7] = 0f
 
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             beginLitPass(
@@ -1044,7 +1113,7 @@ class IsometricGLRenderer(
         lightPos[0] = hero.x + 3.0f; lightPos[1] = 14.0f; lightPos[2] = hero.z - 2.0f
         lightCol[0] = 0.44f; lightCol[1] = 0.45f; lightCol[2] = 0.48f
         lightRad[0] = 42.0f
-        for (i in 1..5) lightRad[i] = 0f
+        for (i in 1..7) lightRad[i] = 0f
 
         beginLitPass(
             camEyeX, camEyeY, camEyeZ,
@@ -1099,7 +1168,13 @@ class IsometricGLRenderer(
         ambR: Float, ambG: Float, ambB: Float,
         fogR: Float, fogG: Float, fogB: Float,
         fogStart: Float, fogEnd: Float,
-        shadowStrength: Float
+        shadowStrength: Float,
+        moonIntensity: Float,
+        exposure: Float,
+        minBrightness: Float,
+        groundDetail: Boolean,
+        fogGroundDensity: Float,
+        time: Float
     ) {
         GLES20.glUseProgram(terrainProgram.programId)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -1119,6 +1194,12 @@ class IsometricGLRenderer(
         GLES20.glUniform1f(terrainProgram.uFogEnd, fogEnd)
         GLES20.glUniform1f(terrainProgram.uShadowStrength, shadowStrength)
         GLES20.glUniform1f(terrainProgram.uShadowTexelSize, 1f / shadowMap.size)
+        GLES20.glUniform1f(terrainProgram.uMoonIntensity, moonIntensity)
+        GLES20.glUniform1f(terrainProgram.uExposure, exposure)
+        GLES20.glUniform1f(terrainProgram.uMinBrightness, minBrightness)
+        GLES20.glUniform1f(terrainProgram.uGroundDetail, if (groundDetail) 1f else 0f)
+        GLES20.glUniform1f(terrainProgram.uFogGroundDensity, fogGroundDensity)
+        GLES20.glUniform1f(terrainProgram.uTime, time)
 
         GLES20.glUniform1i(terrainProgram.uMudTex, 0)
         GLES20.glUniform1i(terrainProgram.uGrassTex, 1)
@@ -1167,12 +1248,16 @@ class IsometricGLRenderer(
             val l1 = floor.level1
             val cm = cemeteryMeshes
             if (l1 != null && cm != null) {
-                val inCrypt = heroX in l1.crypt.minX..l1.crypt.maxX && heroZ in l1.crypt.minY..l1.crypt.maxY
-                val inStore = heroX in l1.storehouse.minX..l1.storehouse.maxX && heroZ in l1.storehouse.minY..l1.storehouse.maxY
-                drawStaticLit(cm.cryptWallsMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
-                drawStaticLit(cm.storehouseWallsMesh, textures.brickPillar, 1f, 1f, 1f, 0f)
-                if (!inCrypt) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (!inStore) drawStaticLit(cm.storehouseRoofMesh, textures.weatheredWood, 1f, 1f, 1f, 0f)
+                if (cryptNAlpha > 0.2f) drawStaticLit(cm.cryptWallNorth, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (cryptSAlpha > 0.2f) drawStaticLit(cm.cryptWallSouth, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (cryptWAlpha > 0.2f) drawStaticLit(cm.cryptWallWest, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (cryptEAlpha > 0.2f) drawStaticLit(cm.cryptWallEast, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (storeNAlpha > 0.2f) drawStaticLit(cm.storeWallNorth, textures.brickPillar, 1f, 1f, 1f, 0f)
+                if (storeSAlpha > 0.2f) drawStaticLit(cm.storeWallSouth, textures.brickPillar, 1f, 1f, 1f, 0f)
+                if (storeWAlpha > 0.2f) drawStaticLit(cm.storeWallWest, textures.brickPillar, 1f, 1f, 1f, 0f)
+                if (storeEAlpha > 0.2f) drawStaticLit(cm.storeWallEast, textures.brickPillar, 1f, 1f, 1f, 0f)
+                if (cryptRoofAlpha > 0.2f) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
+                if (storeRoofAlpha > 0.2f) drawStaticLit(cm.storeRoofMesh, textures.weatheredWood, 1f, 1f, 1f, 0f)
             } else {
                 dungeonMeshes?.let { dm ->
                     drawStaticLit(dm.wallMesh, textures.white, 1f, 1f, 1f, 0f)
@@ -1235,7 +1320,10 @@ class IsometricGLRenderer(
         fogR: Float, fogG: Float, fogB: Float,
         fogStart: Float, fogEnd: Float,
         shadowStrength: Float,
-        heroY: Float = 0f
+        heroY: Float = 0f,
+        moonIntensity: Float = 0.22f,
+        exposure: Float = 1.05f,
+        minBrightness: Float = 0.0f
     ) {
         GLES20.glUseProgram(lit.programId)
         lit.resetFrameState()
@@ -1254,6 +1342,10 @@ class IsometricGLRenderer(
         GLES20.glUniform1f(lit.uFogEnd, fogEnd)
         GLES20.glUniform1f(lit.uShadowStrength, shadowStrength)
         GLES20.glUniform1f(lit.uShadowTexelSize, 1f / shadowMap.size)
+        GLES20.glUniform1f(lit.uMoonIntensity, moonIntensity)
+        GLES20.glUniform1f(lit.uExposure, exposure)
+        GLES20.glUniform1f(lit.uMinBrightness, minBrightness)
+        GLES20.glUniform1f(lit.uOpacity, 1.0f)
         GLES20.glUniform1i(lit.uTex, 0)
         GLES20.glUniform1i(lit.uNormalMap, 1)
         GLES20.glUniform1i(lit.uOrmMap, 2)
@@ -1261,6 +1353,363 @@ class IsometricGLRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    private fun resetLightAndOcclusionState() {
+        for (i in 0 until 7) {
+            envSlotTorchIdx[i] = -1
+            envSlotWeight[i] = 0f
+        }
+        cryptRoofAlpha = 1f; cryptNAlpha = 1f; cryptSAlpha = 1f; cryptWAlpha = 1f; cryptEAlpha = 1f
+        storeRoofAlpha = 1f; storeNAlpha = 1f; storeSAlpha = 1f; storeWAlpha = 1f; storeEAlpha = 1f
+        fadedTrees.clear()
+    }
+
+    private fun updateEnvTorchLightSlots(
+        braziers: List<BrazierLight>,
+        heroX: Float,
+        heroZ: Float,
+        time: Float,
+        dt: Float,
+        budget: Int,
+        envRadM: Float
+    ) {
+        val fadeRate = dt / LEVEL1_CONFIG.lightFadeDurationSec.coerceAtLeast(0.05f)
+        for (k in 0 until 7) {
+            desiredTorchIdx[k] = -1
+            desiredTorchDist[k] = Float.MAX_VALUE
+        }
+        if (budget > 0) {
+            for (bi in braziers.indices) {
+                val b = braziers[bi]
+                if (!b.lit) continue
+                val dx = b.x - heroX
+                val dz = b.z - heroZ
+                val dSq = dx * dx + dz * dz
+                var insertAt = -1
+                for (k in 0 until budget) {
+                    if (dSq < desiredTorchDist[k]) {
+                        insertAt = k
+                        break
+                    }
+                }
+                if (insertAt >= 0) {
+                    for (k in budget - 1 downTo insertAt + 1) {
+                        desiredTorchDist[k] = desiredTorchDist[k - 1]
+                        desiredTorchIdx[k] = desiredTorchIdx[k - 1]
+                    }
+                    desiredTorchDist[insertAt] = dSq
+                    desiredTorchIdx[insertAt] = bi
+                }
+            }
+        }
+
+        // Smoothly ramp existing slots toward 1 if still desired, else down to 0
+        for (s in 0 until 7) {
+            val idx = envSlotTorchIdx[s]
+            if (idx < 0 || idx >= braziers.size || !braziers[idx].lit) {
+                envSlotTorchIdx[s] = -1
+                envSlotWeight[s] = 0f
+                continue
+            }
+            var stillWanted = false
+            for (k in 0 until budget) {
+                if (desiredTorchIdx[k] == idx) {
+                    stillWanted = true
+                    break
+                }
+            }
+            if (stillWanted) {
+                envSlotWeight[s] = (envSlotWeight[s] + fadeRate).coerceAtMost(1f)
+            } else {
+                envSlotWeight[s] = (envSlotWeight[s] - fadeRate).coerceAtLeast(0f)
+                if (envSlotWeight[s] <= 0.001f) envSlotTorchIdx[s] = -1
+            }
+        }
+
+        // Fill empty slots with newly desired torches
+        for (k in 0 until budget) {
+            val want = desiredTorchIdx[k]
+            if (want < 0) continue
+            var alreadyAssigned = false
+            for (s in 0 until 7) {
+                if (envSlotTorchIdx[s] == want) {
+                    alreadyAssigned = true
+                    break
+                }
+            }
+            if (alreadyAssigned) continue
+            var freeSlot = -1
+            for (s in 0 until 7) {
+                if (envSlotTorchIdx[s] < 0) {
+                    freeSlot = s
+                    break
+                }
+            }
+            if (freeSlot >= 0) {
+                envSlotTorchIdx[freeSlot] = want
+                envSlotWeight[freeSlot] = fadeRate.coerceAtMost(1f)
+            }
+        }
+
+        // Upload slots 1..7 into uniform arrays
+        for (s in 0 until 7) {
+            val uIdx = (s + 1) * 3
+            val ti = envSlotTorchIdx[s]
+            val w = envSlotWeight[s]
+            if (ti >= 0 && w > 0.005f) {
+                val b = braziers[ti]
+                val t1 = time * 5.7f + b.phase
+                val t2 = time * 13.3f + b.phase * 1.9f
+                val t3 = time * 23.1f + b.phase * 3.1f
+                val fl = (0.93f + sin(t1) * 0.09f + sin(t2) * 0.05f + sin(t3) * 0.03f).coerceIn(0.74f, 1.18f)
+                val swayX = sin(time * 4.2f + b.phase) * 0.06f
+                val swayZ = cos(time * 3.6f + b.phase * 1.4f) * 0.06f
+                val swayY = sin(time * 6.8f + b.phase * 2.1f) * 0.04f
+                val warmth = ((fl - 0.74f) / 0.44f).coerceIn(0f, 1f)
+                lightPos[uIdx] = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.36f) + swayX
+                lightPos[uIdx + 1] = b.mountY + 0.22f + swayY
+                lightPos[uIdx + 2] = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.36f) + swayZ
+                lightCol[uIdx] = 1.48f * fl * w
+                lightCol[uIdx + 1] = (0.58f + warmth * 0.18f) * fl * w
+                lightCol[uIdx + 2] = (0.16f + warmth * 0.14f) * fl * w
+                lightRad[s + 1] = envRadM
+            } else {
+                lightRad[s + 1] = 0f
+            }
+        }
+    }
+
+    private fun updateBuildingOcclusionAlphas(
+        l1: com.example.game.Level1Data,
+        obstacles: List<ObstacleSim>,
+        camX: Float,
+        camZ: Float,
+        heroX: Float,
+        heroZ: Float,
+        dt: Float
+    ) {
+        val fadeRate = dt / LEVEL1_CONFIG.occluderFadeDurationSec.coerceAtLeast(0.05f)
+        val roofMargin = LEVEL1_CONFIG.roofFadeRadiusCells * LEVEL1_CONFIG.cellSizeMeters
+        val wallMargin = LEVEL1_CONFIG.wallRayMarginCells * LEVEL1_CONFIG.cellSizeMeters
+        val wallHalfT = 0.22f
+
+        val cryptGateIntact = obstacles.any { it.kind == ObstacleKind.CRYPT_GATE && it.alive }
+        val storeDoorIntact = obstacles.any { it.kind == ObstacleKind.STOREHOUSE_DOOR && it.alive }
+
+        fun approach(cur: Float, target: Float): Float = when {
+            cur < target -> (cur + fadeRate).coerceAtMost(target)
+            cur > target -> (cur - fadeRate).coerceAtLeast(target)
+            else -> cur
+        }
+
+        // Roofs fade when hero is inside or within 2 cells (4m) of walls
+        val c = l1.crypt
+        val nearCrypt = heroX in (c.minX - roofMargin)..(c.maxX + roofMargin) &&
+            heroZ in (c.minY - roofMargin)..(c.maxY + roofMargin)
+        cryptRoofAlpha = approach(cryptRoofAlpha, if (nearCrypt) 0f else 1f)
+
+        val s = l1.storehouse
+        val nearStore = heroX in (s.minX - roofMargin)..(s.maxX + roofMargin) &&
+            heroZ in (s.minY - roofMargin)..(s.maxY + roofMargin)
+        storeRoofAlpha = approach(storeRoofAlpha, if (nearStore) 0f else 1f)
+
+        // Walls fade when camera->hero ray intersects them (1 cell margin);
+        // keep door-side wall solid if its door/gate is intact and hero is outside on door side.
+        val cHideN = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallMargin, c.minY - wallHalfT - wallMargin, c.maxX + wallMargin, c.minY + wallHalfT + wallMargin) &&
+            !(cryptGateIntact && c.doorFacingDirY < 0 && heroZ < c.minY)
+        val cHideS = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallMargin, c.maxY - wallHalfT - wallMargin, c.maxX + wallMargin, c.maxY + wallHalfT + wallMargin) &&
+            !(cryptGateIntact && c.doorFacingDirY > 0 && heroZ > c.maxY)
+        val cHideW = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallHalfT - wallMargin, c.minY - wallMargin, c.minX + wallHalfT + wallMargin, c.maxY + wallMargin)
+        val cHideE = segHitsAabb(camX, camZ, heroX, heroZ, c.maxX - wallHalfT - wallMargin, c.minY - wallMargin, c.maxX + wallHalfT + wallMargin, c.maxY + wallMargin)
+
+        cryptNAlpha = approach(cryptNAlpha, if (cHideN) 0f else 1f)
+        cryptSAlpha = approach(cryptSAlpha, if (cHideS) 0f else 1f)
+        cryptWAlpha = approach(cryptWAlpha, if (cHideW) 0f else 1f)
+        cryptEAlpha = approach(cryptEAlpha, if (cHideE) 0f else 1f)
+
+        val sHideN = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallMargin, s.minY - wallHalfT - wallMargin, s.maxX + wallMargin, s.minY + wallHalfT + wallMargin) &&
+            !(storeDoorIntact && s.doorFacingDirY < 0 && heroZ < s.minY)
+        val sHideS = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallMargin, s.maxY - wallHalfT - wallMargin, s.maxX + wallMargin, s.maxY + wallHalfT + wallMargin) &&
+            !(storeDoorIntact && s.doorFacingDirY > 0 && heroZ > s.maxY)
+        val sHideW = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallHalfT - wallMargin, s.minY - wallMargin, s.minX + wallHalfT + wallMargin, s.maxY + wallMargin)
+        val sHideE = segHitsAabb(camX, camZ, heroX, heroZ, s.maxX - wallHalfT - wallMargin, s.minY - wallMargin, s.maxX + wallHalfT + wallMargin, s.maxY + wallMargin)
+
+        storeNAlpha = approach(storeNAlpha, if (sHideN) 0f else 1f)
+        storeSAlpha = approach(storeSAlpha, if (sHideS) 0f else 1f)
+        storeWAlpha = approach(storeWAlpha, if (sHideW) 0f else 1f)
+        storeEAlpha = approach(storeEAlpha, if (sHideE) 0f else 1f)
+    }
+
+    private fun segHitsAabb(
+        ax: Float, az: Float, bx: Float, bz: Float,
+        minX: Float, minZ: Float, maxX: Float, maxZ: Float
+    ): Boolean {
+        val dx = bx - ax
+        val dz = bz - az
+        var tMin = 0f
+        var tMax = 1f
+        if (kotlin.math.abs(dx) < 1e-6f) {
+            if (ax < minX || ax > maxX) return false
+        } else {
+            val inv = 1f / dx
+            var t1 = (minX - ax) * inv
+            var t2 = (maxX - ax) * inv
+            if (t1 > t2) { val tmp = t1; t1 = t2; t2 = tmp }
+            tMin = maxOf(tMin, t1)
+            tMax = minOf(tMax, t2)
+            if (tMin > tMax) return false
+        }
+        if (kotlin.math.abs(dz) < 1e-6f) {
+            if (az < minZ || az > maxZ) return false
+        } else {
+            val inv = 1f / dz
+            var t1 = (minZ - az) * inv
+            var t2 = (maxZ - az) * inv
+            if (t1 > t2) { val tmp = t1; t1 = t2; t2 = tmp }
+            tMin = maxOf(tMin, t1)
+            tMax = minOf(tMax, t2)
+            if (tMin > tMax) return false
+        }
+        return tMax >= 0f && tMin <= 1f
+    }
+
+    private fun pointToSegDist2D(px: Float, pz: Float, ax: Float, az: Float, bx: Float, bz: Float): Float {
+        val abx = bx - ax
+        val abz = bz - az
+        val lenSq = abx * abx + abz * abz
+        if (lenSq < 1e-6f) return hypot(px - ax, pz - az)
+        val t = (((px - ax) * abx + (pz - az) * abz) / lenSq).coerceIn(0f, 1f)
+        return hypot(px - (ax + abx * t), pz - (az + abz * t))
+    }
+
+    private fun drawStaticLitIfOpaque(mesh: GlMesh, alpha: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
+        if (alpha >= 0.995f) drawStaticLit(mesh, texId, r, g, b, spec)
+    }
+
+    private fun drawStaticLitIfFaded(mesh: GlMesh, alpha: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
+        if (alpha in 0.005f..0.995f) {
+            lit.draw(mesh, identityMatrix, activeVp, texId, r, g, b, spec, 0f, opacity = alpha)
+        }
+    }
+
+    private fun drawLevel1DebugOverlays(
+        l1: com.example.game.Level1Data,
+        floor: com.example.game.DungeonFloor,
+        heroX: Float,
+        heroY: Float,
+        heroZ: Float,
+        dbg: Level1RuntimeDebugState
+    ) {
+        val cs = LEVEL1_CONFIG.cellSizeMeters
+        if (dbg.showSectorGrid) {
+            val sStep = l1.sectorSize * cs
+            val worldW = l1.gridWidth * cs
+            val worldH = l1.gridHeight * cs
+            // Outer 16x16 sector borders (amber)
+            for (sc in 0..l1.sectorCols) {
+                val x = sc * sStep
+                val yMid = floor.terrainHeightAtSim(x.coerceIn(0f, worldW), heroZ.coerceIn(0f, worldH)) + 0.08f
+                val zStart = (heroZ - 32f).coerceIn(0f, worldH)
+                val zEnd = (heroZ + 32f).coerceIn(0f, worldH)
+                if (zEnd > zStart) drawDebugLine(x, yMid, zStart, x, yMid, zEnd, 0.14f, 0.98f, 0.72f, 0.22f, 0.70f)
+            }
+            for (sr in 0..l1.sectorRows) {
+                val z = sr * sStep
+                val yMid = floor.terrainHeightAtSim(heroX.coerceIn(0f, worldW), z.coerceIn(0f, worldH)) + 0.08f
+                val xStart = (heroX - 32f).coerceIn(0f, worldW)
+                val xEnd = (heroX + 32f).coerceIn(0f, worldW)
+                if (xEnd > xStart) drawDebugLine(xStart, yMid, z, xEnd, yMid, z, 0.14f, 0.98f, 0.72f, 0.22f, 0.70f)
+            }
+            // Inner 14x14 sector interior borders (cyan)
+            for (sc in 0 until l1.sectorCols) {
+                val x0 = sc * sStep + cs
+                val x1 = (sc + 1) * sStep - cs
+                if (x0 < heroX - 36f || x1 > heroX + 36f) continue
+                for (sr in 0 until l1.sectorRows) {
+                    val z0 = sr * sStep + cs
+                    val z1 = (sr + 1) * sStep - cs
+                    if (z0 < heroZ - 36f || z1 > heroZ + 36f) continue
+                    val y = floor.terrainHeightAtSim((x0 + x1) * 0.5f, (z0 + z1) * 0.5f) + 0.07f
+                    drawDebugRect(x0, z0, x1, z1, y, 0.09f, 0.24f, 0.88f, 0.96f, 0.52f)
+                }
+            }
+        }
+        if (dbg.showCollisions) {
+            val cull = 28f
+            for (o in floor.obstacles) {
+                if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > cull) continue
+                val y = floor.terrainHeightAtSim(o.x, o.z) + 0.09f
+                val isFence = o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE
+                if (isFence) {
+                    val thick = LEVEL1_CONFIG.fenceStripHalfThickness * 2f
+                    drawDebugBox(o.x, y, o.z, 0f, thick, thick, 0.98f, 0.28f, 0.24f, 0.82f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_N) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z - o.cellHalfLen, thick, 0.98f, 0.28f, 0.24f, 0.78f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_S) != 0) drawDebugLine(o.x, y, o.z, o.x, y, o.z + o.cellHalfLen, thick, 0.98f, 0.28f, 0.24f, 0.78f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_W) != 0) drawDebugLine(o.x, y, o.z, o.x - o.cellHalfLen, y, o.z, thick, 0.98f, 0.28f, 0.24f, 0.78f)
+                    if ((o.fenceMask and ObstacleSim.FENCE_E) != 0) drawDebugLine(o.x, y, o.z, o.x + o.cellHalfLen, y, o.z, thick, 0.98f, 0.28f, 0.24f, 0.78f)
+                } else {
+                    val isGrave = o.kind == ObstacleKind.GRAVE_STONE
+                    val r = if (isGrave) 0.30f else 0.96f
+                    val g = if (isGrave) 0.96f else 0.42f
+                    val b = if (isGrave) 0.44f else 0.28f
+                    drawDebugBoxOutline(o.x, y, o.z, o.rotY, o.halfW, o.halfD, 0.06f, r, g, b, 0.85f)
+                }
+            }
+            for (t in l1.trees) {
+                if (hypot(t.x - heroX, t.y - heroZ) > cull) continue
+                val y = floor.terrainHeightAtSim(t.x, t.y) + 0.09f
+                drawRing(t.x, y, t.y, t.trunkRadius, 0.96f, 0.82f, 0.24f, 0.80f)
+            }
+            for (p in floor.props) {
+                if (!p.alive || hypot(p.x - heroX, p.z - heroZ) > cull) continue
+                val y = floor.terrainHeightAtSim(p.x, p.z) + 0.09f
+                drawRing(p.x, y, p.z, DungeonSimulation.PROP_COLLISION_RADIUS, 0.96f, 0.56f, 0.18f, 0.80f)
+            }
+            for (c in floor.chests) {
+                if (hypot(c.x - heroX, c.z - heroZ) > cull) continue
+                val y = floor.terrainHeightAtSim(c.x, c.z) + 0.09f
+                drawRing(c.x, y, c.z, 0.45f, 0.98f, 0.82f, 0.22f, 0.80f)
+            }
+        }
+        if (dbg.showAutoAimRadius) {
+            val aimR = simulation.currentAutoAimRadiusMeters()
+            drawRing(heroX, heroY + 0.08f, heroZ, aimR, 0.34f, 0.96f, 0.58f, 0.78f)
+        }
+    }
+
+    private fun drawDebugLine(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, width: Float, r: Float, g: Float, b: Float, a: Float) {
+        val dx = x1 - x0
+        val dz = z1 - z0
+        val len = hypot(dx, dz)
+        if (len < 0.01f) return
+        val yaw = atan2(dx, dz)
+        drawGroundSprite((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f, width, len, yaw, textures.white, r, g, b, a)
+    }
+
+    private fun drawDebugRect(minX: Float, minZ: Float, maxX: Float, maxZ: Float, y: Float, w: Float, r: Float, g: Float, b: Float, a: Float) {
+        drawDebugLine(minX, y, minZ, maxX, y, minZ, w, r, g, b, a)
+        drawDebugLine(maxX, y, minZ, maxX, y, maxZ, w, r, g, b, a)
+        drawDebugLine(maxX, y, maxZ, minX, y, maxZ, w, r, g, b, a)
+        drawDebugLine(minX, y, maxZ, minX, y, minZ, w, r, g, b, a)
+    }
+
+    private fun drawDebugBox(cx: Float, y: Float, cz: Float, yaw: Float, sx: Float, sz: Float, r: Float, g: Float, b: Float, a: Float) {
+        drawGroundSprite(cx, y, cz, sx, sz, yaw, textures.white, r, g, b, a)
+    }
+
+    private fun drawDebugBoxOutline(cx: Float, y: Float, cz: Float, yaw: Float, halfW: Float, halfD: Float, w: Float, r: Float, g: Float, b: Float, a: Float) {
+        val cy = cos(yaw)
+        val sy = sin(yaw)
+        fun pt(lx: Float, lz: Float): Pair<Float, Float> = (cx + lx * cy + lz * sy) to (cz - lx * sy + lz * cy)
+        val p0 = pt(-halfW, -halfD)
+        val p1 = pt(halfW, -halfD)
+        val p2 = pt(halfW, halfD)
+        val p3 = pt(-halfW, halfD)
+        drawDebugLine(p0.first, y, p0.second, p1.first, y, p1.second, w, r, g, b, a)
+        drawDebugLine(p1.first, y, p1.second, p2.first, y, p2.second, w, r, g, b, a)
+        drawDebugLine(p2.first, y, p2.second, p3.first, y, p3.second, w, r, g, b, a)
+        drawDebugLine(p3.first, y, p3.second, p0.first, y, p0.second, w, r, g, b, a)
     }
 
     private fun drawHero(pose: HeroPose, dt: Float, groundY: Float = 0f) {
@@ -1527,12 +1976,21 @@ fun IsometricGameView(
     modifier: Modifier = Modifier,
     greyboxMode: Boolean = false,
     heroPreview: HeroPreviewController = remember { HeroPreviewController() },
-    debugLevel1Enabled: Boolean = false
+    debugLevel1Enabled: Boolean = false,
+    level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val renderer = remember {
-        IsometricGLRenderer(context.applicationContext, simulation, onHudSnapshot, greyboxMode, heroPreview, debugLevel1Enabled)
+        IsometricGLRenderer(
+            context.applicationContext,
+            simulation,
+            onHudSnapshot,
+            greyboxMode,
+            heroPreview,
+            debugLevel1Enabled,
+            level1DebugState
+        )
     }
     val glView = remember {
         GLSurfaceView(context).apply {
@@ -1564,6 +2022,7 @@ fun IsometricGameView(
         update = {
             renderer.greyboxMode = greyboxMode
             renderer.debugLevel1Enabled = debugLevel1Enabled
+            renderer.level1DebugState = level1DebugState
         },
         modifier = modifier
     )

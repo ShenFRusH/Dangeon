@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.DungeonSimulation
+import com.example.game.Level1RuntimeDebugState
 import com.example.gl.HeroPreviewController
 import com.example.gl.IsometricGameView
 import com.example.model.FloatingTextKind
@@ -80,6 +81,7 @@ import com.example.ui.components.GearItemIcon
 import com.example.ui.components.GothicBar
 import com.example.ui.components.GothicPanel
 import com.example.ui.components.IronPrimaryButton
+import com.example.ui.components.Level1DebugPanel
 import com.example.ui.components.VirtualThumbstick
 import com.example.ui.theme.AntiqueBrass
 import com.example.ui.theme.AshLinen
@@ -134,8 +136,11 @@ fun GameScreen(
     onSummaryToCamp: () -> Unit,
     onSummaryRetry: () -> Unit,
     debugLevel1Enabled: Boolean = false,
+    level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState(),
     stressTestStatus: String? = null,
     onToggleDebugLevel1: (Boolean) -> Unit = {},
+    onUpdateLevel1DebugState: (Level1RuntimeDebugState) -> Unit = {},
+    onResetLevel1DebugState: () -> Unit = {},
     onToggleTorch: () -> Unit = {},
     onRegenerateLevel1: () -> Unit = {},
     onRunStressTest: () -> Unit = {},
@@ -170,6 +175,7 @@ fun GameScreen(
             onHudSnapshot = onHudSnapshot,
             heroPreview = heroPreview,
             debugLevel1Enabled = debugLevel1Enabled,
+            level1DebugState = level1DebugState,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -330,118 +336,16 @@ fun GameScreen(
                         CurrencyPill(gold = hud.runGold, iron = hud.runIron, compact = true)
 
                         hud.level1Debug?.let { dbg ->
-                            val totalSec = dbg.levelTimerSec.toInt().coerceAtLeast(0)
-                            val timerStr = "%02d:%02d".format(totalSec / 60, totalSec % 60)
-                            Surface(
-                                color = ObsidianVoid.copy(alpha = 0.80f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, BrassDim.copy(alpha = 0.85f)),
-                                modifier = Modifier
-                                    .widthIn(max = if (isCompactPortrait) 224.dp else 280.dp)
-                                    .testTag("level1_debug_panel")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.BugReport,
-                                            contentDescription = null,
-                                            tint = TorchEmber,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.level1_debug_title),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BrassBright,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(R.string.level1_debug_seed, dbg.seed),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ParchmentInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.level1_debug_grid, dbg.gridWidth, dbg.gridHeight, dbg.mapMetersW, dbg.mapMetersH),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AshLinen
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.level1_debug_graves, dbg.graveOrientationsSummary),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AshLinen
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.level1_debug_landmarks, dbg.cryptCellX, dbg.cryptCellY, dbg.storehouseCellX, dbg.storehouseCellY),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AshLinen
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.level1_debug_perf, timerStr, dbg.drawCalls, dbg.vramMiB),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ParchmentInk
-                                    )
-                                    if (stressTestStatus != null) {
-                                        Text(
-                                            text = stressTestStatus,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (stressTestStatus.contains("OK")) PositiveGreen else TorchEmber
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = onRegenerateLevel1,
-                                            color = CharcoalIron,
-                                            shape = RoundedCornerShape(4.dp),
-                                            border = BorderStroke(1.dp, AntiqueBrass),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("debug_regen_button")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                                Text(
-                                                    text = stringResource(R.string.level1_debug_regen),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = BrassBright,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = onRunStressTest,
-                                            color = CharcoalIron,
-                                            shape = RoundedCornerShape(4.dp),
-                                            border = BorderStroke(1.dp, BrassDim),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("debug_stress_test_button")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                                Text(
-                                                    text = stringResource(R.string.level1_debug_stress_test),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = ParchmentInk,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            Level1DebugPanel(
+                                snapshot = dbg,
+                                debugState = level1DebugState,
+                                stressTestStatus = stressTestStatus,
+                                isCompactPortrait = isCompactPortrait,
+                                onUpdateDebugState = onUpdateLevel1DebugState,
+                                onResetDebugState = onResetLevel1DebugState,
+                                onRegenerateLevel1 = onRegenerateLevel1,
+                                onRunStressTest = onRunStressTest
+                            )
                         }
                     }
 
@@ -627,8 +531,8 @@ fun GameScreen(
                             if (prompt.guaranteedNextLevel) BrassBright else AntiqueBrass,
                             Icons.Filled.Inventory2
                         )
-                        InteractPrompt.PickTorch -> Triple(
-                            stringResource(R.string.hud_pick_torch_prompt),
+                        is InteractPrompt.LightTorch -> Triple(
+                            stringResource(R.string.hud_light_torch_prompt),
                             TorchEmber,
                             Icons.Filled.LocalFireDepartment
                         )

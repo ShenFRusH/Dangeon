@@ -21,6 +21,7 @@ import com.example.game.DungeonSimulation
 import com.example.game.InputState
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1CemeteryGenerator
+import com.example.game.Level1RuntimeDebugState
 import com.example.model.ActiveRunData
 import com.example.model.AnvilState
 import com.example.model.AudioEvent
@@ -93,6 +94,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     private val _debugLevel1Enabled = MutableStateFlow(tuningRepository.loadDebugLevel1Enabled())
     val debugLevel1Enabled: StateFlow<Boolean> = _debugLevel1Enabled.asStateFlow()
+
+    private val _level1DebugState = MutableStateFlow(Level1RuntimeDebugState())
+    val level1DebugState: StateFlow<Level1RuntimeDebugState> = _level1DebugState.asStateFlow()
 
     private val _stressTestStatus = MutableStateFlow<String?>(null)
     val stressTestStatus: StateFlow<String?> = _stressTestStatus.asStateFlow()
@@ -352,6 +356,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
     fun setDebugLevel1Enabled(enabled: Boolean) {
         _debugLevel1Enabled.value = enabled
         tuningRepository.saveDebugLevel1Enabled(enabled)
+    }
+
+    fun updateLevel1DebugState(state: Level1RuntimeDebugState) {
+        _level1DebugState.value = state
+    }
+
+    fun resetLevel1DebugState() {
+        _level1DebugState.value = Level1RuntimeDebugState()
     }
 
     fun triggerTorch() {

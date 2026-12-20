@@ -197,19 +197,21 @@
     <string name="update_err_installer">Не удалось открыть системный установщик Android.</string>
     <string name="update_no_notes">Описание изменений не указано.</string>
 
-    <!-- Level 1 Cemetery (v1.2.0) -->
+    <!-- Level 1 Cemetery (v1.2.1) -->
     <string name="hud_torch_on">Факел</string>
     <string name="hud_torch_off">Убран</string>
     <string name="hud_torch_cd">Переключить факел в левой руке</string>
     <string name="hud_open_chest_prompt">Открыть сундук</string>
     <string name="hud_open_next_level_chest_prompt">Открыть сундук хранилища</string>
-    <string name="hud_pick_torch_prompt">Подобрать факел</string>
+    <string name="hud_light_torch_prompt">Зажечь факел</string>
     <string name="inventory_torch_active">Факел: в руке (щит недоступен)</string>
     <string name="inventory_torch_sheathed">Факел: убран</string>
     <string name="settings_debug_section">Отладка (прототип)</string>
     <string name="settings_debug_level1_toggle">Отладочная панель кладбища</string>
-    <string name="settings_debug_level1_hint">Показывает сид, сетку, координаты ориентиров, таймер, draw calls, VRAM и тесты генерации.</string>
+    <string name="settings_debug_level1_hint">Показывает сид, сетку, ползунки света/тумана, коллизии, сетку 16×16, радиус автонаведения и тесты генерации.</string>
     <string name="level1_debug_title">Отладка · Кладбище</string>
+    <string name="level1_debug_expand_cd">Развернуть панель отладки</string>
+    <string name="level1_debug_collapse_cd">Свернуть панель отладки</string>
     <string name="level1_debug_seed">Сид: %1$d</string>
     <string name="level1_debug_grid">Сетка: %1$d×%2$d (%3$.0f×%4$.0f м)</string>
     <string name="level1_debug_graves">Могилы: %1$s</string>
@@ -220,6 +222,21 @@
     <string name="level1_debug_stress_running">Проверка 200 сидов…</string>
     <string name="level1_debug_stress_pass">200/200 OK · макс. склон %1$.1f° · %2$d мс</string>
     <string name="level1_debug_stress_fail">Ошибок: %1$d/200 (см. %2$s)</string>
+    <string name="debug_moon_intensity">MOON_INTENSITY: %1$.2f</string>
+    <string name="debug_ambient_intensity">AMBIENT_INTENSITY: %1$.2f</string>
+    <string name="debug_exposure">EXPOSURE: %1$.2f</string>
+    <string name="debug_ground_fog_density">FOG_GROUND_DENSITY: %1$.2f</string>
+    <string name="debug_dist_fog_density">Туман дальности: %1$.2f</string>
+    <string name="debug_player_torch_radius">Радиус факела героя: %1$.1f кл.</string>
+    <string name="debug_env_torch_radius">Радиус факелов карты: %1$.1f кл.</string>
+    <string name="debug_max_lights">MAX_DYNAMIC_LIGHTS: %1$d</string>
+    <string name="debug_ground_detail_toggle">GROUND_DETAIL (микро-нормаль)</string>
+    <string name="debug_show_collisions_toggle">Показать коллизии</string>
+    <string name="debug_show_sector_grid_toggle">Сетка секторов 16×16</string>
+    <string name="debug_show_auto_aim_toggle">Радиус автонаведения</string>
+    <string name="debug_copy_config">Скопировать конфиг</string>
+    <string name="debug_config_copied">Конфиг скопирован</string>
+    <string name="debug_reset_config">Сброс</string>
     <string name="level1_end_title">Конец локации 1 (прототип)</string>
     <string name="level1_end_subtitle">Вы спустились по ступеням склепа. Переход на следующую локацию будет добавлен позже.</string>
     <string name="level1_end_restart">Перезапустить</string>

@@ -133,6 +133,14 @@ class TerrainGlMesh(data: FloatArray) {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
     }
 
+    fun drawPositionsOnly(aPos: Int) {
+        if (vertexCount == 0) return
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 48, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
+    }
+
     fun dispose() {
         if (vboId != 0) {
             GLES20.glDeleteBuffers(1, intArrayOf(vboId), 0)
@@ -142,18 +150,34 @@ class TerrainGlMesh(data: FloatArray) {
 
 class CemeteryMeshSet(
     val terrainMesh: TerrainGlMesh,
-    val cryptWallsMesh: GlMesh,
+    val cryptWallNorth: GlMesh,
+    val cryptWallSouth: GlMesh,
+    val cryptWallWest: GlMesh,
+    val cryptWallEast: GlMesh,
+    val cryptPitWalls: GlMesh,
     val cryptRoofMesh: GlMesh,
-    val storehouseWallsMesh: GlMesh,
-    val storehouseRoofMesh: GlMesh,
+    val storeWallNorth: GlMesh,
+    val storeWallSouth: GlMesh,
+    val storeWallWest: GlMesh,
+    val storeWallEast: GlMesh,
+    val storeFloorMesh: GlMesh,
+    val storeRoofMesh: GlMesh,
     val stepsMesh: GlMesh
 ) {
     fun dispose() {
         terrainMesh.dispose()
-        cryptWallsMesh.dispose()
+        cryptWallNorth.dispose()
+        cryptWallSouth.dispose()
+        cryptWallWest.dispose()
+        cryptWallEast.dispose()
+        cryptPitWalls.dispose()
         cryptRoofMesh.dispose()
-        storehouseWallsMesh.dispose()
-        storehouseRoofMesh.dispose()
+        storeWallNorth.dispose()
+        storeWallSouth.dispose()
+        storeWallWest.dispose()
+        storeWallEast.dispose()
+        storeFloorMesh.dispose()
+        storeRoofMesh.dispose()
         stepsMesh.dispose()
     }
 }
@@ -313,21 +337,31 @@ object MeshBuilder {
             }
         }
 
-        val cryptWalls = VertexAcc(4096)
+        val cN = VertexAcc(1024); val cS = VertexAcc(1024); val cW = VertexAcc(1024); val cE = VertexAcc(1024)
+        val cPit = VertexAcc(1024)
         val cryptRoof = VertexAcc(1024)
         val steps = VertexAcc(2048)
-        buildCryptGeometry(crypt, cryptWalls, cryptRoof, steps)
+        buildCryptGeometry(crypt, cN, cS, cW, cE, cPit, cryptRoof, steps)
 
-        val storeWalls = VertexAcc(2048)
+        val sN = VertexAcc(1024); val sS = VertexAcc(1024); val sW = VertexAcc(1024); val sE = VertexAcc(1024)
+        val sFloor = VertexAcc(256)
         val storeRoof = VertexAcc(1024)
-        buildStorehouseGeometry(level1.storehouse, storeWalls, storeRoof)
+        buildStorehouseGeometry(level1.storehouse, sN, sS, sW, sE, sFloor, storeRoof)
 
         return CemeteryMeshSet(
             terrainMesh = TerrainGlMesh(terrain.toArray()),
-            cryptWallsMesh = GlMesh(cryptWalls.toArray()),
+            cryptWallNorth = GlMesh(cN.toArray()),
+            cryptWallSouth = GlMesh(cS.toArray()),
+            cryptWallWest = GlMesh(cW.toArray()),
+            cryptWallEast = GlMesh(cE.toArray()),
+            cryptPitWalls = GlMesh(cPit.toArray()),
             cryptRoofMesh = GlMesh(cryptRoof.toArray()),
-            storehouseWallsMesh = GlMesh(storeWalls.toArray()),
-            storehouseRoofMesh = GlMesh(storeRoof.toArray()),
+            storeWallNorth = GlMesh(sN.toArray()),
+            storeWallSouth = GlMesh(sS.toArray()),
+            storeWallWest = GlMesh(sW.toArray()),
+            storeWallEast = GlMesh(sE.toArray()),
+            storeFloorMesh = GlMesh(sFloor.toArray()),
+            storeRoofMesh = GlMesh(storeRoof.toArray()),
             stepsMesh = GlMesh(steps.toArray())
         )
     }
@@ -403,7 +437,11 @@ object MeshBuilder {
         addSolidBox(acc, x0, eaveY - 0.14f, z1 - 0.16f, x1, eaveY + 0.04f, z1, 0.4f)
     }
 
-    private fun buildCryptGeometry(c: CryptData, walls: VertexAcc, roof: VertexAcc, steps: VertexAcc) {
+    private fun buildCryptGeometry(
+        c: CryptData,
+        wallN: VertexAcc, wallS: VertexAcc, wallW: VertexAcc, wallE: VertexAcc,
+        pitWalls: VertexAcc, roof: VertexAcc, steps: VertexAcc
+    ) {
         val minX = c.minX
         val maxX = c.maxX
         val minZ = c.minY
@@ -422,24 +460,22 @@ object MeshBuilder {
         val pitFloorY = fY - 1.75f
 
         // West & East continuous stone walls
-        addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-        addSolidBox(walls, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(wallW, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(wallE, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
 
         // North / South walls with 4m gate opening on doorway side
         val doorOnNorth = c.doorFacingDirY < 0
         if (doorOnNorth) {
-            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, c.doorX - doorHalf, topY, minZ + wt * 0.5f)
-            addSolidBox(walls, c.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
-            // Stone lintel beam above the double gate
-            addSolidBox(walls, c.doorX - doorHalf - 0.15f, fY + 2.55f, minZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, minZ + wt * 0.55f)
-            // Flat stone floor vestibule ahead of the descending stairs
+            addSolidBox(wallS, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(wallN, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, c.doorX - doorHalf, topY, minZ + wt * 0.5f)
+            addSolidBox(wallN, c.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            addSolidBox(wallN, c.doorX - doorHalf - 0.15f, fY + 2.55f, minZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, minZ + wt * 0.55f)
             addSolidBox(steps, minX, fY - 0.16f, minZ, maxX, fY + 0.02f, stairMinZ)
         } else {
-            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
-            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, c.doorX - doorHalf, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, c.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, c.doorX - doorHalf - 0.15f, fY + 2.55f, maxZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, maxZ + wt * 0.55f)
+            addSolidBox(wallN, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            addSolidBox(wallS, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, c.doorX - doorHalf, topY, maxZ + wt * 0.5f)
+            addSolidBox(wallS, c.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            addSolidBox(wallS, c.doorX - doorHalf - 0.15f, fY + 2.55f, maxZ - wt * 0.55f, c.doorX + doorHalf + 0.15f, topY, maxZ + wt * 0.55f)
             addSolidBox(steps, minX, fY - 0.16f, stairMaxZ, maxX, fY + 0.02f, maxZ)
         }
 
@@ -448,11 +484,11 @@ object MeshBuilder {
         addSolidBox(steps, holeMaxX, fY - 0.16f, stairMinZ, maxX, fY + 0.02f, stairMaxZ)
 
         // Deep dark stairwell cheek walls + bottom landing cap
-        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMinZ, holeMinX + 0.02f, fY + 0.02f, stairMaxZ)
-        addSolidBox(walls, holeMaxX - 0.02f, pitFloorY, stairMinZ, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ)
-        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMaxZ - 0.02f, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ + 0.22f)
-        addSolidBox(walls, holeMinX - 0.18f, pitFloorY, stairMinZ - 0.22f, holeMaxX + 0.18f, fY + 0.02f, stairMinZ + 0.02f)
-        addSolidBox(walls, holeMinX - 0.1f, pitFloorY - 0.10f, stairMinZ - 0.1f, holeMaxX + 0.1f, pitFloorY + 0.02f, stairMaxZ + 0.1f)
+        addSolidBox(pitWalls, holeMinX - 0.18f, pitFloorY, stairMinZ, holeMinX + 0.02f, fY + 0.02f, stairMaxZ)
+        addSolidBox(pitWalls, holeMaxX - 0.02f, pitFloorY, stairMinZ, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ)
+        addSolidBox(pitWalls, holeMinX - 0.18f, pitFloorY, stairMaxZ - 0.02f, holeMaxX + 0.18f, fY + 0.02f, stairMaxZ + 0.22f)
+        addSolidBox(pitWalls, holeMinX - 0.18f, pitFloorY, stairMinZ - 0.22f, holeMaxX + 0.18f, fY + 0.02f, stairMinZ + 0.02f)
+        addSolidBox(pitWalls, holeMinX - 0.1f, pitFloorY - 0.10f, stairMinZ - 0.1f, holeMaxX + 0.1f, pitFloorY + 0.02f, stairMaxZ + 0.1f)
 
         // 8 descending stone steps leading into the dark crypt pit
         val stepCount = 8
@@ -473,11 +509,14 @@ object MeshBuilder {
             )
         }
 
-        // Pitched masonry roof (hidden automatically when the hero steps inside)
         addPitchedRoof(roof, minX, maxX, minZ, maxZ, topY, topY + 1.35f, overhang = 0.50f)
     }
 
-    private fun buildStorehouseGeometry(s: StorehouseData, walls: VertexAcc, roof: VertexAcc) {
+    private fun buildStorehouseGeometry(
+        s: StorehouseData,
+        wallN: VertexAcc, wallS: VertexAcc, wallW: VertexAcc, wallE: VertexAcc,
+        floor: VertexAcc, roof: VertexAcc
+    ) {
         val minX = s.minX
         val maxX = s.maxX
         val minZ = s.minY
@@ -488,24 +527,30 @@ object MeshBuilder {
         val wt = 0.44f
         val doorHalf = 1.02f // 2m single door opening
 
-        // Solid interior flagstone slab
-        addSolidBox(walls, minX, fY - 0.18f, minZ, maxX, fY + 0.02f, maxZ, uvScale = 0.45f)
+        addSolidBox(floor, minX, fY - 0.18f, minZ, maxX, fY + 0.02f, maxZ, uvScale = 0.45f)
 
-        // West & East walls
-        addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-        addSolidBox(walls, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(wallW, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, minX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+        addSolidBox(wallE, maxX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
 
         val doorOnNorth = s.doorFacingDirY < 0
         if (doorOnNorth) {
-            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, s.doorX - doorHalf, topY, minZ + wt * 0.5f)
-            addSolidBox(walls, s.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
-            addSolidBox(walls, s.doorX - doorHalf - 0.12f, fY + 2.15f, minZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, minZ + wt * 0.55f)
+            addSolidBox(wallS, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            if (s.doorX - doorHalf > minX - wt * 0.5f) {
+                addSolidBox(wallN, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, s.doorX - doorHalf, topY, minZ + wt * 0.5f)
+            }
+            if (maxX + wt * 0.5f > s.doorX + doorHalf) {
+                addSolidBox(wallN, s.doorX + doorHalf, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            }
+            addSolidBox(wallN, s.doorX - doorHalf - 0.12f, fY + 2.15f, minZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, minZ + wt * 0.55f)
         } else {
-            addSolidBox(walls, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
-            addSolidBox(walls, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, s.doorX - doorHalf, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, s.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
-            addSolidBox(walls, s.doorX - doorHalf - 0.12f, fY + 2.15f, maxZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, maxZ + wt * 0.55f)
+            addSolidBox(wallN, minX - wt * 0.5f, baseY, minZ - wt * 0.5f, maxX + wt * 0.5f, topY, minZ + wt * 0.5f)
+            if (s.doorX - doorHalf > minX - wt * 0.5f) {
+                addSolidBox(wallS, minX - wt * 0.5f, baseY, maxZ - wt * 0.5f, s.doorX - doorHalf, topY, maxZ + wt * 0.5f)
+            }
+            if (maxX + wt * 0.5f > s.doorX + doorHalf) {
+                addSolidBox(wallS, s.doorX + doorHalf, baseY, maxZ - wt * 0.5f, maxX + wt * 0.5f, topY, maxZ + wt * 0.5f)
+            }
+            addSolidBox(wallS, s.doorX - doorHalf - 0.12f, fY + 2.15f, maxZ - wt * 0.55f, s.doorX + doorHalf + 0.12f, topY, maxZ + wt * 0.55f)
         }
 
         addPitchedRoof(roof, minX, maxX, minZ, maxZ, topY, topY + 1.05f, overhang = 0.42f)
