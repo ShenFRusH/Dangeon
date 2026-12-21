@@ -208,7 +208,7 @@
     <string name="inventory_torch_sheathed">Факел: убран</string>
     <string name="settings_debug_section">Отладка (прототип)</string>
     <string name="settings_debug_level1_toggle">Отладочная панель кладбища</string>
-    <string name="settings_debug_level1_hint">Показывает сид, сетку, ползунки света/тумана, коллизии, сетку 16×16, радиус автонаведения и тесты генерации.</string>
+    <string name="settings_debug_level1_hint">Показывает сид, сетку, ползунки света/тумана, коллизии, сетку секторов 14×14, радиус автонаведения и тест 500 сидов.</string>
     <string name="level1_debug_title">Отладка · Кладбище</string>
     <string name="level1_debug_expand_cd">Развернуть панель отладки</string>
     <string name="level1_debug_collapse_cd">Свернуть панель отладки</string>
@@ -221,10 +221,10 @@
     <string name="level1_debug_landmarks">Склеп: (%1$d,%2$d) · Склад: (%3$d,%4$d)</string>
     <string name="level1_debug_perf">Таймер: %1$s · DC: %2$d · VRAM: %3$.1f МиБ</string>
     <string name="level1_debug_regen">Перегенерировать</string>
-    <string name="level1_debug_stress_test">Тест 200 сидов</string>
-    <string name="level1_debug_stress_running">Проверка 200 сидов…</string>
-    <string name="level1_debug_stress_pass">200/200 OK · макс. склон %1$.1f° · %2$d мс</string>
-    <string name="level1_debug_stress_fail">Ошибок: %1$d/200 (см. %2$s)</string>
+    <string name="level1_debug_stress_test">Тест 500 сидов</string>
+    <string name="level1_debug_stress_running">Проверка 500 сидов…</string>
+    <string name="level1_debug_stress_pass">500/500 OK · 3а:0 3б:0 3в:0 вх:0 дост:0 · могилы %1$.1f%% · пар %2$d · склон %3$.1f° · %4$d мс</string>
+    <string name="level1_debug_stress_fail">500 сидов FAIL · 3а:%1$d 3б:%2$d 3в:%3$d вх:%4$d дост:%5$d др:%6$d · %7$d мс</string>
     <string name="debug_moon_intensity">MOON_INTENSITY: %1$.2f</string>
     <string name="debug_ambient_intensity">AMBIENT_INTENSITY: %1$.2f</string>
     <string name="debug_exposure">EXPOSURE: %1$.2f</string>
@@ -241,7 +241,7 @@
     <string name="debug_max_lights">MAX_DYNAMIC_LIGHTS: %1$d</string>
     <string name="debug_ground_detail_toggle">GROUND_DETAIL (микро-нормаль)</string>
     <string name="debug_show_collisions_toggle">Показать коллизии</string>
-    <string name="debug_show_sector_grid_toggle">Сетка секторов 16×16</string>
+    <string name="debug_show_sector_grid_toggle">Показать сетку секторов</string>
     <string name="debug_show_auto_aim_toggle">Радиус автонаведения</string>
     <string name="debug_copy_config">Скопировать конфиг</string>
     <string name="debug_config_copied">Конфиг скопирован</string>

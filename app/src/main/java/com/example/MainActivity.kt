@@ -177,7 +177,7 @@ private fun IronVowApp(viewModel: GameViewModel) {
                 onResetLevel1DebugState = viewModel::resetLevel1DebugState,
                 onToggleTorch = viewModel::triggerTorch,
                 onRegenerateLevel1 = { viewModel.regenerateLevel1() },
-                onRunStressTest = viewModel::run200SeedStressTest,
+                onRunStressTest = viewModel::run500SeedStressTest,
                 onRestartLevel1 = { viewModel.regenerateLevel1() }
             )
         }

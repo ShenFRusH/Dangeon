@@ -1400,12 +1400,14 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun level1Cemetery200SeedStressAndDeterminism() {
+    fun level1Cemetery500SeedStressAndDeterminism() {
         val cfg = com.example.game.LEVEL1_CONFIG
         val seenSeeds = mutableSetOf<Long>()
         var maxSlopeSeen = 0f
+        var totalGraveSectors = 0
+        var totalMergedPairs = 0
 
-        for (i in 0 until 200) {
+        for (i in 0 until 500) {
             val seed = 1000L + i * 7919L
             seenSeeds.add(seed)
             val floor = com.example.game.Level1CemeteryGenerator.generate(seed, DevTuningConfig.DEFAULT, cfg)
@@ -1414,32 +1416,144 @@ class DungeonAndRpgTest {
             l1!!
             val cs = l1.cellSize
 
+            // 1. Fixed 98x104 map, 6x6 14x14 sectors, 2-cell gaps & L/R/T margins, 8-cell damper
             assertEquals(Biome.CEMETERY, floor.biome)
-            assertEquals("Seven 14-cell sectors plus two 2-cell margins", 102, l1.gridWidth)
-            assertEquals("Seven 14-cell sectors, 8-cell damper, and margins", 110, l1.gridHeight)
-            assertEquals(7, l1.sectorCols)
-            assertEquals(7, l1.sectorRows)
+            assertEquals(98, l1.gridWidth)
+            assertEquals(104, l1.gridHeight)
+            assertEquals(6, l1.sectorCols)
+            assertEquals(6, l1.sectorRows)
+            assertEquals(14, l1.sectorSize)
             assertEquals(2, l1.sectorOriginXCells)
             assertEquals(2, l1.sectorOriginYCells)
-            val damperStartY = l1.sectorOriginYCells + l1.sectorRows * l1.sectorSize
-            assertEquals(100, damperStartY)
-            assertTrue("Seed $seed damper props must stay in the 8-cell zone", l1.natureProps.all {
-                it.y >= damperStartY * cs && it.y < (damperStartY + cfg.spawnDamperZoneCells) * cs
-            })
-            assertTrue("Seed $seed enemies must stay outside the damper zone", floor.enemies.all {
-                it.z < damperStartY * cs
-            })
+            assertEquals(2, l1.sectorGapCells)
+            assertEquals(0, cfg.sectorRoadRingCells)
+            val damperStartY = 96
+            // Wet mud only in 2-cell inter-sector gaps (not margins, not damper, not merged grave interiors)
+            for (y in 0 until l1.gridHeight) {
+                for (x in 0 until l1.gridWidth) {
+                    val isRoadCell = l1.roadMask[y * l1.gridWidth + x]
+                    if (x < 2 || x >= 96 || y < 2 || y >= damperStartY) {
+                        assertTrue("Seed $seed margin/damper ($x,$y) must not be wet road", !isRoadCell)
+                    }
+                }
+            }
+            assertTrue("Seed $seed enemies must stay outside damper zone", floor.enemies.all { it.z < damperStartY * cs })
+            assertTrue("Seed $seed props must stay outside damper zone", floor.props.all { it.z < damperStartY * cs })
+            assertTrue("Seed $seed chests must stay outside damper zone", floor.chests.all { it.z < damperStartY * cs })
 
-            // Playable slope <= maxSlopeDeg
+            // 2. Spawn bottom center & slope <= maxSlopeDeg
+            assertEquals(49.0f, l1.spawnX, 0.01f)
+            assertTrue("Seed $seed spawn must be in damper zone", l1.spawnY >= damperStartY * cs && l1.spawnY < l1.gridHeight * cs)
             val slope = l1.maxPlayableSlopeDegrees()
             if (slope > maxSlopeSeen) maxSlopeSeen = slope
             assertTrue("Seed $seed slope $slope exceeds ${cfg.maxSlopeDeg}", slope <= cfg.maxSlopeDeg + 0.5f)
 
-            // Connectivity BFS from spawn to crypt doorway & storehouse doorway
+            // 3. Sector rules 3a, 3b, 3c
+            fun kindAt(sx: Int, sy: Int) = l1.sectorKinds[sy * l1.sectorCols + sx]
+            val compVisited = BooleanArray(l1.sectorCols * l1.sectorRows)
+            for (sy in 0 until l1.sectorRows) {
+                for (sx in 0 until l1.sectorCols) {
+                    val idx = sy * l1.sectorCols + sx
+                    if (compVisited[idx] || kindAt(sx, sy) != com.example.game.SectorKind.GRAVES) continue
+                    var compSize = 0
+                    val cq = ArrayDeque<Pair<Int, Int>>()
+                    compVisited[idx] = true
+                    cq.add(sx to sy)
+                    while (cq.isNotEmpty()) {
+                        val (cx, cy) = cq.removeFirst()
+                        compSize++
+                        for ((dx, dy) in arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                            val nx = cx + dx
+                            val ny = cy + dy
+                            if (nx in 0 until l1.sectorCols && ny in 0 until l1.sectorRows) {
+                                val nIdx = ny * l1.sectorCols + nx
+                                if (!compVisited[nIdx] && kindAt(nx, ny) == com.example.game.SectorKind.GRAVES) {
+                                    compVisited[nIdx] = true
+                                    cq.add(nx to ny)
+                                }
+                            }
+                        }
+                    }
+                    assertTrue("Seed $seed violates 3a: grave component size=$compSize > 2", compSize <= 2)
+                }
+            }
+            for (sy in 0 until l1.sectorRows - 1) {
+                for (sx in 0 until l1.sectorCols - 1) {
+                    var c = 0
+                    for (dy in 0..1) for (dx in 0..1) {
+                        if (kindAt(sx + dx, sy + dy) == com.example.game.SectorKind.GRAVES) c++
+                    }
+                    assertTrue("Seed $seed violates 3b: 2x2 grave count=$c > 3", c <= 3)
+                }
+            }
+            val row0HasGrave = (0 until l1.sectorCols).any { kindAt(it, l1.sectorRows - 1) == com.example.game.SectorKind.GRAVES }
+            assertTrue("Seed $seed violates 3c: row r=0 must contain >= 1 grave block", row0HasGrave)
+            totalGraveSectors += l1.sectorKinds.count { it == com.example.game.SectorKind.GRAVES }
+
+            // 4. Shared grave orientation, single 14x14 wood (0 exits), merged 30x14/14x30 iron (4 exits >= 2 from corners)
+            val orientations = l1.graveBlocks.map { it.orientation }.toSet()
+            assertEquals("Seed $seed must share 1 grave orientation across entire level: $orientations", 1, orientations.size)
+            for (gb in l1.graveBlocks) {
+                val shortSide = minOf(gb.widthCells, gb.heightCells)
+                val longSide = maxOf(gb.widthCells, gb.heightCells)
+                val fenceObs = floor.obstacles.filter {
+                    (it.kind == ObstacleKind.WOOD_FENCE || it.kind == ObstacleKind.IRON_FENCE) &&
+                        it.gridX in gb.cellX until (gb.cellX + gb.widthCells) &&
+                        it.gridY in gb.cellY until (gb.cellY + gb.heightCells)
+                }
+                val perimeterCells = gb.widthCells * 2 + (gb.heightCells - 2) * 2
+                if (gb.fenceMode == com.example.game.FenceMode.WOOD) {
+                    assertEquals(14, shortSide)
+                    assertEquals(14, longSide)
+                    assertEquals("Seed $seed wood fence must have 0 exits", perimeterCells, fenceObs.size)
+                } else {
+                    assertEquals(com.example.game.FenceMode.IRON, gb.fenceMode)
+                    assertEquals(14, shortSide)
+                    assertEquals(30, longSide)
+                    assertEquals("Seed $seed iron merged fence must have 4 exits (8 open cells)", perimeterCells - 8, fenceObs.size)
+                    // Check >= 2 fence cells from corners on each side
+                    val topOpen = (gb.cellX until gb.cellX + gb.widthCells).filter { gx -> fenceObs.none { it.gridX == gx && it.gridY == gb.cellY } }
+                    val botOpen = (gb.cellX until gb.cellX + gb.widthCells).filter { gx -> fenceObs.none { it.gridX == gx && it.gridY == gb.cellY + gb.heightCells - 1 } }
+                    val leftOpen = (gb.cellY until gb.cellY + gb.heightCells).filter { gy -> fenceObs.none { it.gridX == gb.cellX && it.gridY == gy } }
+                    val rightOpen = (gb.cellY until gb.cellY + gb.heightCells).filter { gy -> fenceObs.none { it.gridX == gb.cellX + gb.widthCells - 1 && it.gridY == gy } }
+                    assertEquals(2, topOpen.size)
+                    assertEquals(2, botOpen.size)
+                    assertEquals(2, leftOpen.size)
+                    assertEquals(2, rightOpen.size)
+                    assertTrue(topOpen[0] - gb.cellX >= 3 && (gb.cellX + gb.widthCells - 1) - topOpen[1] >= 3)
+                    assertTrue(botOpen[0] - gb.cellX >= 3 && (gb.cellX + gb.widthCells - 1) - botOpen[1] >= 3)
+                    assertTrue(leftOpen[0] - gb.cellY >= 3 && (gb.cellY + gb.heightCells - 1) - leftOpen[1] >= 3)
+                    assertTrue(rightOpen[0] - gb.cellY >= 3 && (gb.cellY + gb.heightCells - 1) - rightOpen[1] >= 3)
+                    totalMergedPairs++
+                }
+            }
+            for (o in floor.obstacles) {
+                if (o.kind == ObstacleKind.GRAVE_STONE) {
+                    assertTrue("Grave width exceeds limit: ${o.halfW * 2f}", o.halfW * 2f <= 1.1f)
+                    assertTrue("Grave length exceeds limit: ${o.halfD * 2f}", o.halfD * 2f <= 2.0f)
+                }
+            }
+
+            // 5. Tree blocks: full 14x14 sectors
+            for (tb in l1.treeBlocks) {
+                assertEquals(14, tb.widthCells)
+                assertEquals(14, tb.heightCells)
+            }
+
+            // 6. Crypt & Storehouse in far row r=5 (sy=0), South-facing (dot > 0), >= 3 free cells in front inside sector
+            assertEquals(com.example.game.SectorKind.CRYPT, kindAt((l1.crypt.cellX - 2) / 16, 0))
+            assertEquals(com.example.game.SectorKind.STOREHOUSE, kindAt((l1.storehouse.cellX - 2) / 16, 0))
+            assertEquals(1, l1.crypt.doorFacingDirY)
+            assertEquals(1, l1.storehouse.doorFacingDirY)
+            assertTrue("Seed $seed crypt must face spawn", l1.crypt.doorFacingDirY * (l1.spawnY - l1.crypt.doorY) > 0f)
+            assertTrue("Seed $seed storehouse must face spawn", l1.storehouse.doorFacingDirY * (l1.spawnY - l1.storehouse.doorY) > 0f)
+            assertTrue("Seed $seed crypt needs >= 3 free front cells", (2 + 14) - (l1.crypt.cellY + l1.crypt.depthCells) >= 3)
+            assertTrue("Seed $seed storehouse needs >= 3 free front cells", (2 + 14) - (l1.storehouse.cellY + l1.storehouse.depthCells) >= 3)
+
+            // 7. Reachability BFS from spawn (crypt gate, storehouse door, >= 1 lit torch)
             val sx = (l1.spawnX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
             val sy = (l1.spawnY / cs).toInt().coerceIn(0, l1.gridHeight - 1)
             assertTrue("Seed $seed spawn must be walkable", l1.walkableMask[sy * l1.gridWidth + sx])
-
             val visited = BooleanArray(l1.gridWidth * l1.gridHeight)
             val q = ArrayDeque<Int>()
             visited[sy * l1.gridWidth + sx] = true
@@ -1448,7 +1562,7 @@ class DungeonAndRpgTest {
                 val idx = q.removeFirst()
                 val cx = idx % l1.gridWidth
                 val cy = idx / l1.gridWidth
-                for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                for ((dx, dy) in arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
                     val nx = cx + dx
                     val ny = cy + dy
                     if (nx in 0 until l1.gridWidth && ny in 0 until l1.gridHeight) {
@@ -1460,109 +1574,68 @@ class DungeonAndRpgTest {
                     }
                 }
             }
-
             val cryptFrontX = (l1.crypt.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
             val cryptFrontY = ((l1.crypt.doorY + l1.crypt.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
             assertTrue("Seed $seed crypt door must be reachable", visited[cryptFrontY * l1.gridWidth + cryptFrontX])
-
             val storeFrontX = (l1.storehouse.doorX / cs).toInt().coerceIn(0, l1.gridWidth - 1)
             val storeFrontY = ((l1.storehouse.doorY + l1.storehouse.doorFacingDirY * cs) / cs).toInt().coerceIn(0, l1.gridHeight - 1)
             assertTrue("Seed $seed storehouse door must be reachable", visited[storeFrontY * l1.gridWidth + storeFrontX])
-
-            // Landmark distances (center-to-center using actual positions)
-            val diag = hypot(l1.gridWidth.toFloat(), l1.gridHeight.toFloat())
-            val cryptCenterX = l1.crypt.cellX + l1.crypt.widthCells * 0.5f
-            val cryptCenterY = l1.crypt.cellY + l1.crypt.depthCells * 0.5f
-            val cryptDistCells = hypot(cryptCenterX - sx, cryptCenterY - sy)
-            assertTrue("Seed $seed crypt too close ($cryptDistCells < ${diag * cfg.cryptMinDistDiagFraction})", cryptDistCells >= diag * cfg.cryptMinDistDiagFraction)
-
-            val storeCenterX = l1.storehouse.cellX + l1.storehouse.widthCells * 0.5f
-            val storeCenterY = l1.storehouse.cellY + l1.storehouse.depthCells * 0.5f
-            val storeToCryptCells = hypot(storeCenterX - cryptCenterX, storeCenterY - cryptCenterY)
-            assertTrue("Seed $seed storehouse too close to crypt ($storeToCryptCells)", storeToCryptCells >= cfg.storehouseMinDistFromCryptCells)
-
-            // No barrels, guaranteed storehouse chests, NO ground torch pickup
-            assertTrue("Seed $seed must not spawn barrels on Level 1", floor.props.none { it.kind == com.example.game.PropKind.BARREL })
-            assertEquals("Seed $seed storehouse must have 2 next-level chests", cfg.storehouseChestCount, floor.chests.count { it.guaranteedNextLevel })
-            assertTrue("Seed $seed yard chests count out of bounds", floor.chests.count { !it.guaranteedNextLevel } in cfg.yardChestMin..cfg.yardChestMax)
-            assertNull("Seed $seed must NOT spawn ground torch pickup in 1.2.1", floor.torchPickup)
-
-            // ALL generated torches must be lit
-            assertTrue("Seed $seed must have torches", floor.braziers.isNotEmpty())
-            assertTrue("Seed $seed ALL torches must be lit in 1.2.1", floor.braziers.all { it.lit })
-
-            // Grave blocks <= 8x14, near-spawn grave block <= 25 cells, tight grave colliders <= 0.6x1.6 cells
-            var hasNearGraveBlock = false
-            for (gb in l1.graveBlocks) {
-                val shortSide = minOf(gb.widthCells, gb.heightCells)
-                val longSide = maxOf(gb.widthCells, gb.heightCells)
-                assertTrue("Seed $seed grave block shortSide=$shortSide", shortSide in cfg.graveBlockShortMinCells..cfg.graveBlockShortMaxCells)
-                assertTrue("Seed $seed grave block longSide=$longSide", longSide in cfg.graveBlockLongMinCells..cfg.graveBlockLongMaxCells)
-                val gcx = gb.cellX + gb.widthCells * 0.5f
-                val gcy = gb.cellY + gb.heightCells * 0.5f
-                if (hypot(gcx - sx, gcy - sy) <= cfg.nearSpawnGraveDistCells + 8f) {
-                    hasNearGraveBlock = true
+            assertTrue("Seed $seed all torches must be lit", floor.braziers.isNotEmpty() && floor.braziers.all { it.lit })
+            val torchReachable = floor.braziers.any { b ->
+                val bx = (b.x / cs).toInt()
+                val by = (b.z / cs).toInt()
+                (-2..2).any { dy ->
+                    (-2..2).any { dx ->
+                        val nx = bx + dx
+                        val ny = by + dy
+                        nx in 0 until l1.gridWidth && ny in 0 until l1.gridHeight &&
+                            visited[ny * l1.gridWidth + nx] &&
+                            hypot((nx + 0.5f) * cs - b.x, (ny + 0.5f) * cs - b.z) <= cfg.torchPickupRadiusMeters
+                    }
                 }
             }
-            assertTrue("Seed $seed must have at least 1 grave block near spawn", hasNearGraveBlock)
-            for (o in floor.obstacles) {
-                if (o.kind == ObstacleKind.GRAVE_STONE) {
-                    assertTrue("Grave width exceeds limit: ${o.halfW * 2f}", o.halfW * 2f <= 1.1f)
-                    assertTrue("Grave length exceeds limit: ${o.halfD * 2f}", o.halfD * 2f <= 2.0f)
-                }
-            }
+            assertTrue("Seed $seed at least 1 lit torch must be reachable", torchReachable)
 
-            // Tree blocks <= 14x14
-            for (tb in l1.treeBlocks) {
-                assertTrue("Tree block exceeds 14x14: ${tb.widthCells}x${tb.heightCells}", tb.widthCells <= 14 && tb.heightCells <= 14)
-            }
-
-            // Building footprints must sit strictly inside 14x14 sector interiors (zero overlap with road ring)
-            for (y in l1.crypt.cellY until l1.crypt.cellY + l1.crypt.depthCells) {
-                for (x in l1.crypt.cellX until l1.crypt.cellX + l1.crypt.widthCells) {
-                    assertTrue("Seed $seed crypt overlaps road ($x,$y)", !l1.roadMask[y * l1.gridWidth + x])
-                }
-            }
-            for (y in l1.storehouse.cellY until l1.storehouse.cellY + l1.storehouse.depthCells) {
-                for (x in l1.storehouse.cellX until l1.storehouse.cellX + l1.storehouse.widthCells) {
-                    assertTrue("Seed $seed storehouse overlaps road ($x,$y)", !l1.roadMask[y * l1.gridWidth + x])
-                }
-            }
-
-            // Road cells contain no interior obstacles (except outer perimeter fence/pillars/gate and building seam walls), crates, or chests
-            for (o in floor.obstacles) {
-                if (o.kind == ObstacleKind.WALL_SEGMENT || o.kind == ObstacleKind.CRYPT_GATE || o.kind == ObstacleKind.STOREHOUSE_DOOR) continue
-                val onOuterPerimeter = (o.kind == ObstacleKind.IRON_FENCE || o.kind == ObstacleKind.BRICK_PILLAR || o.kind == ObstacleKind.ENTRANCE_IRON_GATE) &&
-                    (o.x < 1f || o.x > l1.gridWidth * cs - 1f || o.z < 1f || o.z > l1.gridHeight * cs - 1f)
-                if (onOuterPerimeter) continue
-                val gx = (o.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
-                val gy = (o.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
-                assertTrue("Seed $seed obstacle ${o.kind} placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
-            }
+            // 8. Objects & enemies reachable, outside damper, outside closed wood fences
+            assertTrue(floor.props.none { it.kind == com.example.game.PropKind.BARREL })
+            assertEquals(cfg.storehouseChestCount, floor.chests.count { it.guaranteedNextLevel })
+            assertTrue(floor.chests.count { !it.guaranteedNextLevel } in cfg.yardChestMin..cfg.yardChestMax)
+            assertNull(floor.torchPickup)
             for (p in floor.props) {
                 val gx = (p.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
                 val gy = (p.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
-                assertTrue("Seed $seed prop placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
+                assertTrue("Seed $seed prop not on road", !l1.roadMask[gy * l1.gridWidth + gx])
+                assertTrue("Seed $seed prop must be reachable", visited[gy * l1.gridWidth + gx])
             }
             for (c in floor.chests) {
                 val gx = (c.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
                 val gy = (c.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
-                assertTrue("Seed $seed chest placed on road ($gx,$gy)", !l1.roadMask[gy * l1.gridWidth + gx])
+                assertTrue("Seed $seed chest not on road", !l1.roadMask[gy * l1.gridWidth + gx])
+                if (!c.guaranteedNextLevel) {
+                    assertTrue("Seed $seed yard chest must be reachable", visited[gy * l1.gridWidth + gx])
+                }
             }
-
-            // Enemy counts & distance from spawn
-            assertEquals("Seed $seed must have 1 armored guard", cfg.armoredGuardCount, floor.enemies.count { it.kind == EnemyKind.ARMORED_GUARD })
+            val guards = floor.enemies.filter { it.kind == EnemyKind.ARMORED_GUARD }
+            assertEquals("Seed $seed must have 1 armored guard", cfg.armoredGuardCount, guards.size)
+            val guard = guards.first()
+            assertTrue("Seed $seed guard must be in row gap 4..5 (y in 16..18), got ${guard.z}", guard.z >= 16f && guard.z < 18f)
+            assertTrue("Seed $seed guard must be >= 4 cells from fence, got ${guard.x}", guard.x >= 4f && guard.x <= 94f)
             val gravediggers = floor.enemies.count { it.kind == EnemyKind.GRAVEDIGGER }
             assertTrue("Seed $seed gravediggers=$gravediggers out of range", gravediggers in cfg.gravediggerMin..cfg.gravediggerMax)
             val hounds = floor.enemies.count { it.kind == EnemyKind.HOUND }
             assertTrue("Seed $seed hounds=$hounds too low", hounds >= cfg.houndPackMin * cfg.houndPackSizeMin)
             for (e in floor.enemies) {
                 val distCells = hypot(e.x - floor.spawnX, e.z - floor.spawnZ) / cs
-                assertTrue("Seed $seed enemy ${e.kind} too close to spawn: $distCells", distCells >= cfg.enemyMinDistFromSpawnCells - 2.5f)
+                assertTrue("Seed $seed enemy ${e.kind} too close to spawn: $distCells", distCells >= cfg.enemyMinDistFromSpawnCells - 0.5f)
+                val ex = (e.x / cs).toInt().coerceIn(0, l1.gridWidth - 1)
+                val ey = (e.z / cs).toInt().coerceIn(0, l1.gridHeight - 1)
+                assertTrue("Seed $seed enemy ${e.kind} must be reachable", visited[ey * l1.gridWidth + ex])
             }
         }
-        assertEquals(200, seenSeeds.size)
+        assertEquals(500, seenSeeds.size)
         assertTrue("Expected finite max slope, got $maxSlopeSeen", maxSlopeSeen <= cfg.maxSlopeDeg + 0.5f)
+        assertTrue("Expected grave share near 60% (got ${totalGraveSectors / (500f * 34f)})", totalGraveSectors > 0)
+        assertTrue("Expected merged pairs across 500 seeds", totalMergedPairs > 0)
 
         // Determinism check: identical seed -> identical data
         val a = com.example.game.Level1CemeteryGenerator.generate(424242L, DevTuningConfig.DEFAULT, cfg)

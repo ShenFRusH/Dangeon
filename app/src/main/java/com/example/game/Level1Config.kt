@@ -13,21 +13,14 @@ package com.example.game
 data class Level1Config(
     val cellSizeMeters: Float = 1.0f,
 
-    // 14x14 Sector Grid on 102x110 Map (2-cell perimeter margin + 8-cell damper)
-    val sectorSizeCells: Int = 14,
-    val sectorRoadRingCells: Int = 1,
-    val sectorWidthMin: Int = 7,
-    val sectorWidthMax: Int = 7,
-    val sectorHeightMin: Int = 7,
-    val sectorHeightMax: Int = 7,
+    // 14x14 Sector Grid (6x6) on fixed 98x104 Map (2-cell L/R/T margins, 2-cell gaps, 8-cell damper)
+    val sectorSizeCells: Int = SECTOR_SIZE_CELLS,
+    val sectorRoadRingCells: Int = 0,
     val sectorPGraves: Float = 0.60f,
     val sectorPTrees: Float = 0.30f,
     val sectorPEmpty: Float = 0.10f,
-    val nearSpawnGraveDistCells: Float = 25.0f,
-    val spawnDamperZoneCells: Int = 8,
+    val spawnDamperZoneCells: Int = SPAWN_DAMPER_ZONE_CELLS,
 
-    val mapMinCells: Int = 102,
-    val mapMaxCells: Int = 110,
     val heightAmplitudeMeters: Float = 0.40f,
     val maxSlopeDeg: Float = 25.0f,
     val outerSkirtCells: Int = 12,
@@ -36,20 +29,18 @@ data class Level1Config(
     val cryptWidthCells: Int = 4,
     val cryptDepthCells: Int = 6,
     val cryptGateWidthCells: Int = 2,
-    val cryptMinDistDiagFraction: Float = 0.60f,
     val cryptGateHp: Float = 70f,
 
     val storehouseWidthCells: Int = 4,
     val storehouseDepthCells: Int = 4,
-    val storehouseMinDistFromCryptCells: Int = 15,
     val storehouseDoorHp: Float = 50f,
     val storehouseChestCount: Int = 2,
 
-    // Blocks (14x14 single or 28x14 / 14x28 merged sectors)
+    // Blocks (14x14 single or 30x14 / 14x30 merged sectors including 2-cell gap)
     val graveBlockShortMinCells: Int = 14,
     val graveBlockShortMaxCells: Int = 14,
     val graveBlockLongMinCells: Int = 14,
-    val graveBlockLongMaxCells: Int = 28,
+    val graveBlockLongMaxCells: Int = 30,
     val gravePlotShortCells: Int = 2,
     val gravePlotLongCells: Int = 3,
     val graveFillProb: Float = 0.70f,
@@ -78,8 +69,8 @@ data class Level1Config(
     // Enemy A* navigation grid resolution (4 subdivisions = 0.25 cell = 0.50m)
     val navGridSubdivisions: Int = 4,
 
-    val treeBlockPlotsMin: Int = 3, // 3*2 = 6 cells
-    val treeBlockPlotsMax: Int = 7, // 7*2 = 14 cells
+    val treeBlockPlotsMin: Int = 7, // 7*2 = 14 cells (full 14x14 sector)
+    val treeBlockPlotsMax: Int = 7,
     val treeFillProb: Float = 0.60f,
     val treeTrunkRadiusMeters: Float = 0.30f,
 
@@ -152,6 +143,17 @@ data class Level1Config(
     val torchDimLightRadius: Float get() = torchDimLightRadiusCells * cellSizeMeters
     val envTorchLightRadius: Float get() = envTorchLightRadiusCells * cellSizeMeters
     val torchPickupRadiusMeters: Float get() = torchPickupRadiusCells * cellSizeMeters
+
+    companion object {
+        const val MAP_WIDTH_CELLS = 98
+        const val MAP_HEIGHT_CELLS = 104
+        const val SECTOR_COLS = 6
+        const val SECTOR_ROWS = 6
+        const val SECTOR_SIZE_CELLS = 14
+        const val SECTOR_GAP_CELLS = 2
+        const val PERIMETER_MARGIN_CELLS = 2
+        const val SPAWN_DAMPER_ZONE_CELLS = 8
+    }
 }
 
 /** Mutable thread-safe runtime debug sliders & visual toggles for Location 1 (v1.2.3). */

@@ -18,6 +18,7 @@ import com.example.game.BrazierLight
 import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
+import com.example.game.FenceMode
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1RuntimeDebugState
 import com.example.game.LootKind
@@ -27,6 +28,7 @@ import com.example.game.ParticleKind
 import com.example.game.ParticleSim
 import com.example.game.PropKind
 import com.example.game.PropSim
+import com.example.game.SectorKind
 import com.example.game.TreeData
 import com.example.model.EnemyKind
 import com.example.model.HudSnapshot
@@ -1621,37 +1623,82 @@ class IsometricGLRenderer(
     ) {
         val cs = LEVEL1_CONFIG.cellSizeMeters
         if (dbg.showSectorGrid) {
-            val sStep = l1.sectorSize * cs
+            val secSizeM = l1.sectorSize * cs
+            val gapM = l1.sectorGapCells * cs
+            val stride = secSizeM + gapM
             val sectorOriginX = l1.sectorOriginXCells * cs
             val sectorOriginY = l1.sectorOriginYCells * cs
+            val sectorsEndX = sectorOriginX + l1.sectorCols * secSizeM + (l1.sectorCols - 1).coerceAtLeast(0) * gapM
+            val sectorsEndZ = sectorOriginY + l1.sectorRows * secSizeM + (l1.sectorRows - 1).coerceAtLeast(0) * gapM
             val worldW = l1.gridWidth * cs
             val worldH = l1.gridHeight * cs
-            // Outer sector borders (amber)
-            for (sc in 0..l1.sectorCols) {
-                val x = sectorOriginX + sc * sStep
-                val yMid = floor.terrainHeightAtSim(x.coerceIn(0f, worldW), heroZ.coerceIn(0f, worldH)) + 0.08f
-                val zStart = (heroZ - 32f).coerceIn(0f, worldH)
-                val zEnd = (heroZ + 32f).coerceIn(0f, worldH)
-                if (zEnd > zStart) drawDebugLine(x, yMid, zStart, x, yMid, zEnd, 0.14f, 0.98f, 0.72f, 0.22f, 0.70f)
+            val baseOverlayY = floor.terrainHeightAtSim(heroX.coerceIn(0f, worldW), heroZ.coerceIn(0f, worldH)) + 0.07f
+
+            // 1. Outer 2-cell margins (Left, Right, Top) in muted violet
+            drawDebugRect(0f, 0f, sectorOriginX, sectorsEndZ, baseOverlayY, 0.12f, 0.70f, 0.42f, 0.94f, 0.65f)
+            drawDebugRect(sectorsEndX, 0f, worldW, sectorsEndZ, baseOverlayY, 0.12f, 0.70f, 0.42f, 0.94f, 0.65f)
+            drawDebugRect(0f, 0f, worldW, sectorOriginY, baseOverlayY, 0.12f, 0.70f, 0.42f, 0.94f, 0.65f)
+
+            // 2. Bottom 8-cell damper zone in emerald/teal
+            drawDebugRect(0f, sectorsEndZ, worldW, worldH, baseOverlayY + 0.01f, 0.16f, 0.24f, 0.90f, 0.62f, 0.78f)
+            drawDebugLine(0f, baseOverlayY + 0.01f, sectorsEndZ, worldW, baseOverlayY + 0.01f, worldH, 0.09f, 0.24f, 0.90f, 0.62f, 0.45f)
+
+            // 3. Inter-sector 2-cell road gaps in warm amber
+            for (sc in 0 until l1.sectorCols - 1) {
+                val gx0 = sectorOriginX + sc * stride + secSizeM
+                val gx1 = gx0 + gapM
+                drawDebugRect(gx0, sectorOriginY, gx1, sectorsEndZ, baseOverlayY + 0.01f, 0.10f, 0.98f, 0.72f, 0.22f, 0.62f)
             }
-            for (sr in 0..l1.sectorRows) {
-                val z = sectorOriginY + sr * sStep
-                val yMid = floor.terrainHeightAtSim(heroX.coerceIn(0f, worldW), z.coerceIn(0f, worldH)) + 0.08f
-                val xStart = (heroX - 32f).coerceIn(0f, worldW)
-                val xEnd = (heroX + 32f).coerceIn(0f, worldW)
-                if (xEnd > xStart) drawDebugLine(xStart, yMid, z, xEnd, yMid, z, 0.14f, 0.98f, 0.72f, 0.22f, 0.70f)
+            for (sr in 0 until l1.sectorRows - 1) {
+                val gz0 = sectorOriginY + sr * stride + secSizeM
+                val gz1 = gz0 + gapM
+                drawDebugRect(sectorOriginX, gz0, sectorsEndX, gz1, baseOverlayY + 0.01f, 0.10f, 0.98f, 0.72f, 0.22f, 0.62f)
             }
-            // Inner 14x14 sector interior borders (cyan)
-            for (sc in 0 until l1.sectorCols) {
-                val x0 = sectorOriginX + sc * sStep + cs
-                val x1 = sectorOriginX + (sc + 1) * sStep - cs
-                if (x0 < heroX - 36f || x1 > heroX + 36f) continue
-                for (sr in 0 until l1.sectorRows) {
-                    val z0 = sectorOriginY + sr * sStep + cs
-                    val z1 = sectorOriginY + (sr + 1) * sStep - cs
-                    if (z0 < heroZ - 36f || z1 > heroZ + 36f) continue
-                    val y = floor.terrainHeightAtSim((x0 + x1) * 0.5f, (z0 + z1) * 0.5f) + 0.07f
-                    drawDebugRect(x0, z0, x1, z1, y, 0.09f, 0.24f, 0.88f, 0.96f, 0.52f)
+
+            // 4. Individual 14x14 sector bounds (cyan) + type letters (G, T, E, C, H, M)
+            for (sr in 0 until l1.sectorRows) {
+                val z0 = sectorOriginY + sr * stride
+                val z1 = z0 + secSizeM
+                for (sc in 0 until l1.sectorCols) {
+                    val x0 = sectorOriginX + sc * stride
+                    val x1 = x0 + secSizeM
+                    val cx = (x0 + x1) * 0.5f
+                    val cz = (z0 + z1) * 0.5f
+                    val y = floor.terrainHeightAtSim(cx, cz) + 0.09f
+                    drawDebugRect(x0, z0, x1, z1, y, 0.11f, 0.24f, 0.88f, 0.96f, 0.68f)
+
+                    val sIdx = sr * l1.sectorCols + sc
+                    val isMerged = sIdx in l1.mergedGraveSectorIndices
+                    val kind = l1.sectorKinds.getOrNull(sIdx)
+                    val letter = when {
+                        isMerged -> 'M'
+                        kind == SectorKind.GRAVES -> 'G'
+                        kind == SectorKind.TREES -> 'T'
+                        kind == SectorKind.CRYPT -> 'C'
+                        kind == SectorKind.STOREHOUSE -> 'H'
+                        else -> 'E'
+                    }
+                    val (lr, lg, lb) = when (letter) {
+                        'M' -> Triple(1.00f, 0.78f, 0.22f)
+                        'G' -> Triple(0.92f, 0.92f, 0.96f)
+                        'T' -> Triple(0.36f, 0.94f, 0.44f)
+                        'C' -> Triple(0.98f, 0.34f, 0.28f)
+                        'H' -> Triple(0.98f, 0.62f, 0.22f)
+                        else -> Triple(0.62f, 0.68f, 0.74f)
+                    }
+                    drawDebugGlyph(letter, cx, y + 0.02f, cz, size = 2.0f, lineW = 0.24f, lr, lg, lb, 0.90f)
+                }
+            }
+
+            // Highlight merged grave blocks (30x14 / 14x30) in bright gold
+            for (gb in l1.graveBlocks) {
+                if (gb.fenceMode == FenceMode.IRON) {
+                    val gx0 = gb.cellX * cs
+                    val gz0 = gb.cellY * cs
+                    val gx1 = (gb.cellX + gb.widthCells) * cs
+                    val gz1 = (gb.cellY + gb.heightCells) * cs
+                    val gy = floor.terrainHeightAtSim((gx0 + gx1) * 0.5f, (gz0 + gz1) * 0.5f) + 0.11f
+                    drawDebugRect(gx0, gz0, gx1, gz1, gy, 0.16f, 1.00f, 0.80f, 0.20f, 0.85f)
                 }
             }
         }
@@ -1736,6 +1783,56 @@ class IsometricGLRenderer(
         drawDebugLine(maxX, y, minZ, maxX, y, maxZ, w, r, g, b, a)
         drawDebugLine(maxX, y, maxZ, minX, y, maxZ, w, r, g, b, a)
         drawDebugLine(minX, y, maxZ, minX, y, minZ, w, r, g, b, a)
+    }
+
+    private fun drawDebugGlyph(ch: Char, cx: Float, y: Float, cz: Float, size: Float, lineW: Float, r: Float, g: Float, b: Float, a: Float) {
+        // Screen-aligned basis on ground plane matching isometric camera eye (+1, +1)
+        val rx = 0.70710677f
+        val rz = -0.70710677f
+        val ux = -0.70710677f
+        val uz = -0.70710677f
+        fun seg(nx0: Float, ny0: Float, nx1: Float, ny1: Float) {
+            val wx0 = cx + (nx0 * rx + ny0 * ux) * size
+            val wz0 = cz + (nx0 * rz + ny0 * uz) * size
+            val wx1 = cx + (nx1 * rx + ny1 * ux) * size
+            val wz1 = cz + (nx1 * rz + ny1 * uz) * size
+            drawDebugLine(wx0, y, wz0, wx1, y, wz1, lineW, r, g, b, a)
+        }
+        when (ch) {
+            'G' -> {
+                seg(0.65f, 1f, -0.65f, 1f)
+                seg(-0.65f, 1f, -0.65f, -1f)
+                seg(-0.65f, -1f, 0.65f, -1f)
+                seg(0.65f, -1f, 0.65f, 0f)
+                seg(0.65f, 0f, 0.05f, 0f)
+            }
+            'T' -> {
+                seg(-0.80f, 1f, 0.80f, 1f)
+                seg(0f, 1f, 0f, -1f)
+            }
+            'E' -> {
+                seg(-0.60f, 1f, -0.60f, -1f)
+                seg(-0.60f, 1f, 0.65f, 1f)
+                seg(-0.60f, 0f, 0.45f, 0f)
+                seg(-0.60f, -1f, 0.65f, -1f)
+            }
+            'C' -> {
+                seg(0.65f, 1f, -0.60f, 1f)
+                seg(-0.60f, 1f, -0.60f, -1f)
+                seg(-0.60f, -1f, 0.65f, -1f)
+            }
+            'H' -> {
+                seg(-0.65f, 1f, -0.65f, -1f)
+                seg(0.65f, 1f, 0.65f, -1f)
+                seg(-0.65f, 0f, 0.65f, 0f)
+            }
+            'M' -> {
+                seg(-0.80f, -1f, -0.80f, 1f)
+                seg(-0.80f, 1f, 0f, -0.15f)
+                seg(0f, -0.15f, 0.80f, 1f)
+                seg(0.80f, 1f, 0.80f, -1f)
+            }
+        }
     }
 
     private fun drawDebugBox(cx: Float, y: Float, cz: Float, yaw: Float, sx: Float, sz: Float, r: Float, g: Float, b: Float, a: Float) {
