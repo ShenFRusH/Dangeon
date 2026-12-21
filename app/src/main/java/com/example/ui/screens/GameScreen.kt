@@ -73,6 +73,7 @@ import com.example.model.GameOverlay
 import com.example.model.HeroOrigin
 import com.example.model.HudSnapshot
 import com.example.model.InteractPrompt
+import com.example.model.PerfMetricsSnapshot
 import com.example.model.PerkId
 import com.example.model.StatAttribute
 import com.example.ui.components.CombatActionButton
@@ -432,6 +433,69 @@ fun GameScreen(
                                         text = stringResource(if (hud.torchActive) R.string.hud_torch_on else R.string.hud_torch_off),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (hud.torchActive) BrassBright else AshLinen
+                                    )
+                                }
+                            }
+                        }
+                        if (level1DebugState.perfDebugHudEnabled) {
+                            val pm = hud.perfMetrics ?: PerfMetricsSnapshot()
+                            Surface(
+                                color = ObsidianVoid.copy(alpha = 0.84f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, BrassDim.copy(alpha = 0.90f)),
+                                modifier = Modifier
+                                    .widthIn(max = if (isCompactPortrait) 216.dp else 280.dp)
+                                    .testTag("perf_debug_hud")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.perf_hud_title),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrassBright,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.perf_hud_summary, pm.fps, pm.frameAvgMs, pm.frameP95Ms),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ParchmentInk,
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.perf_hud_totals,
+                                            pm.totalDrawCalls,
+                                            pm.totalTriangles,
+                                            pm.visibleObjects,
+                                            pm.activeDynamicLights
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AshLinen,
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.perf_hud_gc, pm.gcCountDelta, pm.allocRateKBPerSec),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AshLinen,
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.perf_hud_stages,
+                                            pm.prepMs,
+                                            pm.shadowMs, pm.shadowDrawCalls,
+                                            pm.opaqueMs, pm.opaqueDrawCalls,
+                                            pm.actorsMs, pm.actorsDrawCalls,
+                                            pm.transparentMs, pm.transparentDrawCalls,
+                                            pm.fogMs, pm.fogDrawCalls,
+                                            pm.overlaysMs
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AshLinen,
+                                        fontSize = 9.sp,
+                                        lineHeight = 11.sp
                                     )
                                 }
                             }

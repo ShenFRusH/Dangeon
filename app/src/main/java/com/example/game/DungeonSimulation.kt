@@ -4220,39 +4220,83 @@ class DungeonSimulation(
         cutFraction: Float = 0f,
         cutOccludedCount: Int = 0,
         cutActive: Boolean = false,
+        perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
         projectToScreen: (wx: Float, wy: Float, wz: Float) -> Pair<Float, Float>?
+    ): HudSnapshot {
+        val outXY = FloatArray(2)
+        return buildHudSnapshot(
+            drawCalls = drawCalls,
+            vramMiB = vramMiB,
+            includeLevel1Debug = includeLevel1Debug,
+            cutFraction = cutFraction,
+            cutOccludedCount = cutOccludedCount,
+            cutActive = cutActive,
+            perfMetrics = perfMetrics,
+            projectOutXY = outXY,
+            projectInto = { wx, wy, wz, dst ->
+                val p = projectToScreen(wx, wy, wz)
+                if (p != null) {
+                    dst[0] = p.first
+                    dst[1] = p.second
+                    true
+                } else {
+                    false
+                }
+            }
+        )
+    }
+
+    fun buildHudSnapshot(
+        drawCalls: Int = 0,
+        vramMiB: Float = 0f,
+        includeLevel1Debug: Boolean = false,
+        cutFraction: Float = 0f,
+        cutOccludedCount: Int = 0,
+        cutActive: Boolean = false,
+        perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
+        projectOutXY: FloatArray,
+        projectInto: (wx: Float, wy: Float, wz: Float, outXY: FloatArray) -> Boolean
     ): HudSnapshot = synchronized(lock) {
         val boss = floor.enemies.firstOrNull { it.kind.isBoss && it.aggroed }
             ?: floor.enemies.firstOrNull { it.kind.isBoss && hypot(it.x - hero.x, it.z - hero.z) < 12f }
         val target = if (boss == null) floor.enemies.firstOrNull { it.id == lastHitEnemyId } else null
 
-        val projectedTexts = worldTexts.mapNotNull { t ->
-            val p = projectToScreen(t.x, t.y, t.z) ?: return@mapNotNull null
-            FloatingTextItem(
-                id = t.id,
-                text = t.text,
-                kind = t.kind,
-                screenX = p.first,
-                screenY = p.second,
-                alpha = (t.life / t.maxLife).coerceIn(0f, 1f),
-                scale = t.scale
+        val projectedTexts = ArrayList<FloatingTextItem>(worldTexts.size)
+        for (i in worldTexts.indices) {
+            val t = worldTexts[i]
+            if (!projectInto(t.x, t.y, t.z, projectOutXY)) continue
+            projectedTexts.add(
+                FloatingTextItem(
+                    id = t.id,
+                    text = t.text,
+                    kind = t.kind,
+                    screenX = projectOutXY[0],
+                    screenY = projectOutXY[1],
+                    alpha = (t.life / t.maxLife).coerceIn(0f, 1f),
+                    scale = t.scale
+                )
             )
         }
 
-        val bars = floor.enemies.mapNotNull { e ->
-            if (e.kind.isBoss) return@mapNotNull null
-            if (e.hp >= e.maxHp && !e.aggroed) return@mapNotNull null
-            val d = hypot(e.x - hero.x, e.z - hero.z)
-            if (d > 11.5f) return@mapNotNull null
-            val p = projectToScreen(e.x, 1.55f * e.kind.scale, e.z) ?: return@mapNotNull null
-            EnemyBarItem(
-                id = e.id,
-                screenX = p.first,
-                screenY = p.second,
-                hpFraction = (e.hp / e.maxHp).coerceIn(0f, 1f),
-                isElite = e.kind.isElite,
-                stunned = e.state == EnemyAiState.STUNNED,
-                bleeding = e.bleedTimer > 0f
+        val bars = ArrayList<EnemyBarItem>(12)
+        for (i in floor.enemies.indices) {
+            val e = floor.enemies[i]
+            if (e.kind.isBoss) continue
+            if (e.hp >= e.maxHp && !e.aggroed) continue
+            val dx = e.x - hero.x
+            val dz = e.z - hero.z
+            if (dx * dx + dz * dz > 11.5f * 11.5f) continue
+            if (!projectInto(e.x, 1.55f * e.kind.scale, e.z, projectOutXY)) continue
+            bars.add(
+                EnemyBarItem(
+                    id = e.id,
+                    screenX = projectOutXY[0],
+                    screenY = projectOutXY[1],
+                    hpFraction = (e.hp / e.maxHp).coerceIn(0f, 1f),
+                    isElite = e.kind.isElite,
+                    stunned = e.state == EnemyAiState.STUNNED,
+                    bleeding = e.bleedTimer > 0f
+                )
             )
         }
 
@@ -4353,7 +4397,8 @@ class DungeonSimulation(
             torchSwapFrac = (hero.torchSwapTimer / LEVEL1_CONFIG.torchSwapDurationSec).coerceIn(0f, 1f),
             isLevel1PrototypeEnded = hero.level1PrototypeEnded,
             level1FadeAlpha = hero.level1FadeAlpha,
-            level1Debug = debugSnap
+            level1Debug = debugSnap,
+            perfMetrics = perfMetrics
         )
     }
 

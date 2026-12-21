@@ -23,6 +23,7 @@ import com.example.game.FenceMode
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1RuntimeDebugState
 import com.example.game.LootKind
+import com.example.game.NaturePropKind
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
 import com.example.game.ParticleKind
@@ -31,6 +32,7 @@ import com.example.game.PropKind
 import com.example.game.PropSim
 import com.example.game.SectorKind
 import com.example.game.TreeData
+import com.example.game.TreeSpecies
 import com.example.model.EnemyKind
 import com.example.model.HudSnapshot
 import com.example.model.ItemRarity
@@ -133,6 +135,16 @@ class IsometricGLRenderer(
     private val desiredTorchDist = FloatArray(7)
 
     private val cutawayController = CutawayController()
+    private val perfProfiler = PerfProfiler()
+    private val projOutXY = FloatArray(2)
+    private val chunkBoundsScratch = IntArray(4)
+    private val fogOffsetsScratch = FloatArray(3)
+    private val fogWeightsScratch = FloatArray(3)
+
+    private var lastShadowHeroX = Float.NaN
+    private var lastShadowHeroZ = Float.NaN
+    private var lastShadowFlagsHash = 0
+    private var shadowDirty = true
 
     private var viewWidth = 1
     private var viewHeight = 1
@@ -249,7 +261,7 @@ class IsometricGLRenderer(
                 cemeteryMeshes?.dispose()
                 if (l1 != null) {
                     dungeonMeshes = null
-                    cemeteryMeshes = MeshBuilder.buildCemeteryMeshes(l1)
+                    cemeteryMeshes = MeshBuilder.buildCemeteryMeshes(l1, floor, textures)
                 } else {
                     cemeteryMeshes = null
                     dungeonMeshes = MeshBuilder.buildGreyboxArena(floor)
@@ -259,13 +271,22 @@ class IsometricGLRenderer(
                 camZ = hero.z
                 camY = floor.terrainHeightAtSim(hero.x, hero.z)
                 camInitialized = true
+                shadowDirty = true
+                lastShadowHeroX = Float.NaN
+                lastShadowHeroZ = Float.NaN
                 resetLightAndOcclusionState()
             }
 
             val dbg = level1DebugState
+            val isLevel1 = l1 != null
+            if (!greyboxMode) {
+                perfProfiler.beginFrame(now)
+                perfProfiler.beginStage(PerfProfiler.STAGE_PREP)
+            }
+
             val heroGroundY = floor.terrainHeightAtSim(hero.x, hero.z)
             val torchTarget = if (hero.torchActive) 1f else 0f
-            val torchFadeSec = if (l1 != null) LEVEL1_CONFIG.lightFadeDurationSec else LEVEL1_CONFIG.torchSwapDurationSec
+            val torchFadeSec = if (isLevel1) LEVEL1_CONFIG.lightFadeDurationSec else LEVEL1_CONFIG.torchSwapDurationSec
             val torchRate = 1f / torchFadeSec.coerceAtLeast(0.05f)
             if (torchLightBlend < torchTarget) {
                 torchLightBlend = (torchLightBlend + dt * torchRate).coerceAtMost(torchTarget)
@@ -333,7 +354,6 @@ class IsometricGLRenderer(
 
             val heroPose = heroAnimator.update(simulation, dt)
             lit.resetDrawCalls()
-            var extraDrawCalls = 0
 
             if (greyboxMode) {
                 renderGreyboxFrame(camEyeX, camEyeY, camEyeZ, heroPose, dt)
@@ -343,25 +363,14 @@ class IsometricGLRenderer(
                         drawCalls = lit.drawCalls,
                         vramMiB = vramMiB,
                         includeLevel1Debug = debugLevel1Enabled,
-                        projectToScreen = ::projectWorldToNormScreen
+                        projectOutXY = projOutXY,
+                        projectInto = ::projectWorldToNormScreenInto
                     ).copy(fps = currentFps)
                 }
                 return@synchronized
             }
 
-            // Real-time directional shadow pass before clearing the main framebuffer
-            if (shadowMap.isAvailable) {
-                renderShadowPass(hero.x, heroGroundY, hero.z, heroPose, time, includeWorldProps = true)
-            }
-
-            val isLevel1 = l1 != null
-            val clearR = if (isLevel1) 0.09f else biome.fogR
-            val clearG = if (isLevel1) 0.11f else biome.fogG
-            val clearB = if (isLevel1) 0.15f else biome.fogB
-            GLES20.glClearColor(clearR, clearG, clearB, 1f)
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
-
-            // Setup 8 dynamic point lights: 0 = hero torch, 1..7 = smoothed nearest lit map torches
+            // Setup 8 dynamic point lights before Stage Shadow/Opaque so PREP includes light tracking
             val heroFlicker = 1.0f + sin(time * 5.7f) * 0.045f + sin(time * 13.3f) * 0.025f + sin(time * 23.1f) * 0.015f
             val heroSwayX = sin(time * 3.1f) * 0.05f
             val heroSwayZ = cos(time * 2.7f) * 0.05f
@@ -371,13 +380,12 @@ class IsometricGLRenderer(
                 lightPos[0] = if (useTip) heroRenderer.torchTipX else hero.x + heroSwayX
                 lightPos[1] = if (useTip) heroRenderer.torchTipY else heroGroundY + 1.65f + sin(time * 4.3f) * 0.03f
                 lightPos[2] = if (useTip) heroRenderer.torchTipZ else hero.z + heroSwayZ
-                val dimK = 0.0f
-                val k = dimK + (1.52f - dimK) * tb
+                val k = 1.52f * tb
                 lightCol[0] = biome.torchR * k * heroFlicker
                 lightCol[1] = biome.torchG * (k * 0.90f) * heroFlicker
                 lightCol[2] = biome.torchB * (k * 0.86f) * heroFlicker
                 val playerRadM = dbg.playerTorchRadiusCells * LEVEL1_CONFIG.cellSizeMeters
-                lightRad[0] = if (tb > 0.005f) playerRadM * (0.55f + 0.45f * tb) else 0f
+                lightRad[0] = if (dbg.maxDynamicLights > 0 && tb > 0.005f) playerRadM * (0.55f + 0.45f * tb) else 0f
             } else {
                 lightPos[0] = hero.x + heroSwayX
                 lightPos[1] = heroGroundY + 1.88f + sin(time * 4.3f) * 0.04f
@@ -391,6 +399,94 @@ class IsometricGLRenderer(
             val envSlotsBudget = if (isLevel1) (dbg.maxDynamicLights - 1).coerceIn(0, 7) else 7
             val envRadM = if (isLevel1) dbg.envTorchRadiusCells * LEVEL1_CONFIG.cellSizeMeters else 7.8f
             updateEnvTorchLightSlots(floor.braziers, hero.x, hero.z, time, dt, envSlotsBudget, envRadM)
+
+            var activeLightCount = 0
+            var maxActiveLightIdx = -1
+            for (li in 0 until LitProgram.MAX_LIGHTS) {
+                if (lightRad[li] > 0.01f) {
+                    activeLightCount++
+                    maxActiveLightIdx = li
+                }
+            }
+            val shaderLightCount = if (isLevel1 && dbg.perfLightShaderOpt) {
+                (maxActiveLightIdx + 1).coerceIn(0, dbg.maxDynamicLights.coerceIn(0, LitProgram.MAX_LIGHTS))
+            } else {
+                LitProgram.MAX_LIGHTS
+            }
+            val lightShaderOptFlag = if (!isLevel1 || dbg.perfLightShaderOpt) 1f else 0f
+            val normalMapsFlag = if (!isLevel1 || dbg.perfNormalMapsEnabled) 1f else 0f
+            perfProfiler.activeDynamicLights = activeLightCount
+
+            // Real-time directional shadow pass (Step B: selective radius + move threshold cache)
+            perfProfiler.beginStage(PerfProfiler.STAGE_SHADOW)
+            val shadowsActive = shadowMap.isAvailable && (!isLevel1 || dbg.perfShadowsEnabled)
+            if (shadowsActive) {
+                val flagsHash =
+                    (if (dbg.perfShadowOpt) 1 else 0) or
+                    (if (dbg.perfTreesEnabled) 2 else 0) or
+                    (if (dbg.perfFencesEnabled) 4 else 0) or
+                    (if (dbg.perfEnemiesEnabled) 8 else 0) or
+                    (if (dbg.perfMergedTrees) 16 else 0) or
+                    (if (dbg.perfMergedFence) 32 else 0) or
+                    (if (dbg.perfStaticBatching) 64 else 0)
+                if (flagsHash != lastShadowFlagsHash) {
+                    shadowDirty = true
+                    lastShadowFlagsHash = flagsHash
+                }
+                var nearbyMovingCaster = false
+                if (!isLevel1 || !dbg.perfShadowOpt) {
+                    nearbyMovingCaster = true
+                } else {
+                    if (hero.attackTimer > 0f || hero.dashTimer > 0f || hero.skillAnimTimer > 0f) {
+                        nearbyMovingCaster = true
+                    } else if (dbg.perfEnemiesEnabled) {
+                        val sRad = LEVEL1_CONFIG.shadowRadiusMeters + 1.5f
+                        val sRadSq = sRad * sRad
+                        val enemies = floor.enemies
+                        for (ei in enemies.indices) {
+                            val e = enemies[ei]
+                            val dx = e.x - hero.x
+                            val dz = e.z - hero.z
+                            if (dx * dx + dz * dz <= sRadSq && (e.vx != 0f || e.vz != 0f || e.swingAnim > 0f)) {
+                                nearbyMovingCaster = true
+                                break
+                            }
+                        }
+                    }
+                }
+                val rebuildShadow = PerfMath.shouldRebuildShadowMap(
+                    dirty = shadowDirty || nearbyMovingCaster,
+                    heroX = hero.x,
+                    heroZ = hero.z,
+                    lastShadowX = lastShadowHeroX,
+                    lastShadowZ = lastShadowHeroZ,
+                    thresholdMeters = LEVEL1_CONFIG.shadowRebuildMoveThresholdMeters
+                )
+                if (rebuildShadow) {
+                    renderShadowPass(
+                        heroX = hero.x,
+                        heroY = heroGroundY,
+                        heroZ = hero.z,
+                        heroPose = heroPose,
+                        time = time,
+                        includeWorldProps = true,
+                        dbg = dbg,
+                        isLevel1 = isLevel1
+                    )
+                    shadowDirty = false
+                    lastShadowHeroX = hero.x
+                    lastShadowHeroZ = hero.z
+                    perfProfiler.recordCurrentStageDraw(lit.shadowDrawCalls, lit.shadowTriangleCount)
+                }
+            }
+
+            // Stage: Opaque world (Terrain + Buildings + Environment)
+            perfProfiler.beginStage(PerfProfiler.STAGE_OPAQUE)
+            val clearR = if (isLevel1) 0.09f else biome.fogR
+            val clearG = if (isLevel1) 0.11f else biome.fogG
+            val clearB = if (isLevel1) 0.15f else biome.fogB
+            GLES20.glClearColor(clearR, clearG, clearB, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
             val ambR = if (isLevel1) dbg.ambientIntensity * 0.92f else biome.ambientR
             val ambG = if (isLevel1) dbg.ambientIntensity * 1.00f else biome.ambientG
@@ -407,18 +503,20 @@ class IsometricGLRenderer(
                 if (dbg.distFogDensity <= 0.01f) 220f
                 else (LEVEL1_CONFIG.fogEndDim + (LEVEL1_CONFIG.fogEndTorch - LEVEL1_CONFIG.fogEndDim) * torchLightBlend) * fogDistScale
             } else 15.8f
-            val shadowStrength = if (shadowMap.isAvailable) 0.72f else 0f
+            val shadowStrength = if (shadowsActive) 0.72f else 0f
 
-            // Level 1 multi-texture terrain heightmap pass
+            // Level 1 multi-texture terrain heightmap pass (16x16 terrain chunks when enabled)
             val cm = cemeteryMeshes
             if (l1 != null && cm != null) {
                 drawTerrainPass(
-                    cm.terrainMesh,
-                    camEyeX, camEyeY, camEyeZ,
-                    hero.x, heroGroundY, hero.z,
-                    ambR, ambG, ambB,
-                    clearR, clearG, clearB,
-                    fogStart, fogEnd, shadowStrength,
+                    cm = cm,
+                    useChunks = dbg.perfTerrainChunks,
+                    camEyeX = camEyeX, camEyeY = camEyeY, camEyeZ = camEyeZ,
+                    heroX = hero.x, heroY = heroGroundY, heroZ = hero.z,
+                    ambR = ambR, ambG = ambG, ambB = ambB,
+                    fogR = clearR, fogG = clearG, fogB = clearB,
+                    fogStart = fogStart, fogEnd = fogEnd,
+                    shadowStrength = shadowStrength,
                     moonIntensity = moonIntensity,
                     exposure = exposure,
                     minBrightness = minBrightness,
@@ -427,9 +525,11 @@ class IsometricGLRenderer(
                     groundMistStrength = dbg.groundMistStrength,
                     heroClearRadiusMeters = dbg.heroClearRadiusCells * LEVEL1_CONFIG.cellSizeMeters,
                     fogDriftSpeed = dbg.fogDriftSpeed,
-                    time = time
+                    time = time,
+                    shaderLightCount = shaderLightCount,
+                    lightShaderOptFlag = lightShaderOptFlag,
+                    normalMapsFlag = normalMapsFlag
                 )
-                extraDrawCalls++
                 // Restore unit 3 (uShadowMap) immediately because TerrainProgram binds uMud2Tex on unit 3
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
@@ -447,10 +547,17 @@ class IsometricGLRenderer(
                 heroY = heroGroundY,
                 moonIntensity = moonIntensity,
                 exposure = exposure,
-                minBrightness = minBrightness
+                minBrightness = minBrightness,
+                shaderLightCount = shaderLightCount,
+                lightShaderOptFlag = lightShaderOptFlag,
+                normalMapsFlag = normalMapsFlag
             )
 
+            var visibleCount = 0
+            val litOpaqueStartDc = lit.drawCalls
+            val litOpaqueStartTri = lit.triangleCount
             val cutOn = l1 != null && cutawayController.cutActive
+
             if (l1 != null && cm != null) {
                 // Floors, stairs and pit walls never cut
                 drawStaticLit(cm.cryptPitWalls, textures.mossyStone, 0.72f, 0.72f, 0.70f, 0.06f)
@@ -482,65 +589,90 @@ class IsometricGLRenderer(
                 if (cutOn) {
                     lit.setCutaway(active = false)
                 }
-            } else {
-                dungeonMeshes?.let { dm ->
-                    drawStaticLit(dm.floorMesh, textures.stoneFloor, biome.floorTintR, biome.floorTintG, biome.floorTintB, 0.04f)
-                    drawStaticLit(dm.wallMesh, textures.stoneWall, biome.wallTintR, biome.wallTintG, biome.wallTintB, 0.03f)
-                    drawStaticLit(dm.capMesh, textures.iron, 0.36f, 0.32f, 0.30f, 0.0f)
-                }
-                val bossAlive = floor.enemies.any { it.kind.isBoss }
-                if (bossAlive) {
-                    for (i in -1..1) {
-                        drawBox(floor.stairsX + i * 0.25f, 0.08f, floor.stairsZ, 0f, 0.06f, 0.08f, 0.9f, textures.iron, 0.6f, 0.56f, 0.52f, 0.35f)
+
+                // Step C: Static world chunk batches (indestructible stones, graves, iron fences, pillars, gate, boulders, stumps, logs, torch poles, bushes)
+                val grid = cm.spatialGrid
+                if (dbg.perfStaticBatching) {
+                    val batchRad = LEVEL1_CONFIG.obstacleCullRadiusMeters
+                    val batchRadSq = batchRad * batchRad
+                    val batches = cm.staticBatches
+                    for (ci in batches.indices) {
+                        val ch = batches[ci]
+                        val cdx = ch.centerX - hero.x
+                        val cdz = ch.centerZ - hero.z
+                        val maxR = batchRad + ch.boundingRadius
+                        if (cdx * cdx + cdz * cdz > maxR * maxR && cdx * cdx + cdz * cdz > batchRadSq) continue
+                        val draws = ch.draws
+                        for (di in draws.indices) {
+                            val dr = draws[di]
+                            if (dr.isFence && !dbg.perfFencesEnabled) continue
+                            if (cutOn && dr.isCuttable) {
+                                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                                lit.setCutaway(
+                                    active = true,
+                                    centerX = cutawayController.cutCenterX,
+                                    centerZ = cutawayController.cutCenterZ,
+                                    halfSize = cutawayController.cutHalfSizeMeters,
+                                    cutY = cutawayController.cutY,
+                                    backfaceSolid = true
+                                )
+                            } else {
+                                lit.setCutaway(active = false)
+                            }
+                            lit.drawBatched(dr.mesh, identityMatrix, activeVp, dr.texId, 1f, 1f, 1f, dr.spec, 0f, alphaCutoff = dr.alphaCutoff)
+                            visibleCount++
+                        }
                     }
-                }
-            }
-
-            // Torches (wall sconces or free-standing cemetery corner poles) — never cut
-            val torchCull = if (isLevel1) 56f else 16.5f
-            for (b in floor.braziers) {
-                if (hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
-                if (b.isFreeStanding) {
-                    envRenderer.drawStandingTorch(lit, vpMatrix, b, floor.terrainHeightAtSim(b.x, b.z))
-                } else {
-                    envRenderer.drawWallTorch(lit, vpMatrix, b)
-                }
-            }
-
-            // Trees (autumn oaks & dark spruces) — opaque, trunks & crowns sliced cleanly when cutaway is active
-            if (l1 != null) {
-                val treeCull = 34f
-                if (cutOn) {
-                    GLES20.glDisable(GLES20.GL_CULL_FACE)
-                    lit.setCutaway(
-                        active = true,
-                        centerX = cutawayController.cutCenterX,
-                        centerZ = cutawayController.cutCenterZ,
-                        halfSize = cutawayController.cutHalfSizeMeters,
-                        cutY = cutawayController.cutY,
-                        backfaceSolid = true
-                    )
-                }
-                for (t in l1.trees) {
-                    if (hypot(t.x - hero.x, t.y - hero.z) > treeCull) continue
-                    envRenderer.drawTree(lit, vpMatrix, t)
-                }
-                if (cutOn) {
                     lit.setCutaway(active = false)
                 }
-                for (np in l1.natureProps) {
-                    if (np.kind != com.example.game.NaturePropKind.DRY_BUSH) continue
-                    if (hypot(np.x - hero.x, np.y - hero.z) > treeCull) continue
-                    envRenderer.drawDryBush(lit, vpMatrix, np)
-                }
-            }
 
-            // Level obstacles (only tall obstacles above hero height are sliced; graves & low fences are untouched)
-            val obsCull = if (isLevel1) 34f else 17.5f
-            for (o in floor.obstacles) {
-                if (hypot(o.x - hero.x, o.z - hero.z) > obsCull) continue
-                if (isLevel1) {
-                    if (cutOn && CutawayController.isCuttableObstacle(o)) {
+                // Torches (wall sconces always here; free-standing poles here only if static batching is OFF)
+                val torchCull = LEVEL1_CONFIG.torchCullRadiusMeters
+                val torchCullSq = torchCull * torchCull
+                if (dbg.perfChunkCulling) {
+                    grid.chunkRangeForRadius(hero.x, hero.z, torchCull, chunkBoundsScratch)
+                    val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                    val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                    for (cy in minCy..maxCy) {
+                        for (cx in minCx..maxCx) {
+                            val bucket = grid.brazierChunks[cy * grid.chunkCols + cx]
+                            for (bi in bucket.indices) {
+                                val b = floor.braziers[bucket[bi]]
+                                if (dbg.perfStaticBatching && b.isFreeStanding) continue
+                                val dx = b.x - hero.x
+                                val dz = b.z - hero.z
+                                if (dx * dx + dz * dz > torchCullSq) continue
+                                if (b.isFreeStanding) {
+                                    envRenderer.drawStandingTorch(lit, vpMatrix, b, floor.terrainHeightAtSim(b.x, b.z))
+                                } else {
+                                    envRenderer.drawWallTorch(lit, vpMatrix, b)
+                                }
+                                visibleCount++
+                            }
+                        }
+                    }
+                } else {
+                    val braziers = floor.braziers
+                    for (bi in braziers.indices) {
+                        val b = braziers[bi]
+                        if (dbg.perfStaticBatching && b.isFreeStanding) continue
+                        val dx = b.x - hero.x
+                        val dz = b.z - hero.z
+                        if (dx * dx + dz * dz > torchCullSq) continue
+                        if (b.isFreeStanding) {
+                            envRenderer.drawStandingTorch(lit, vpMatrix, b, floor.terrainHeightAtSim(b.x, b.z))
+                        } else {
+                            envRenderer.drawWallTorch(lit, vpMatrix, b)
+                        }
+                        visibleCount++
+                    }
+                }
+
+                // Trees (autumn oaks & dark spruces) — Step B2 merged 1-DC trees or legacy multi-DC trees
+                val treeCull = LEVEL1_CONFIG.treeCullRadiusMeters
+                val treeCullSq = treeCull * treeCull
+                if (dbg.perfTreesEnabled) {
+                    if (cutOn) {
                         GLES20.glDisable(GLES20.GL_CULL_FACE)
                         lit.setCutaway(
                             active = true,
@@ -550,53 +682,260 @@ class IsometricGLRenderer(
                             cutY = cutawayController.cutY,
                             backfaceSolid = true
                         )
+                    }
+                    if (dbg.perfChunkCulling) {
+                        grid.chunkRangeForRadius(hero.x, hero.z, treeCull, chunkBoundsScratch)
+                        val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                        val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                        for (cy in minCy..maxCy) {
+                            for (cx in minCx..maxCx) {
+                                val bucket = grid.treeChunks[cy * grid.chunkCols + cx]
+                                for (ti in bucket.indices) {
+                                    val t = l1.trees[bucket[ti]]
+                                    val dx = t.x - hero.x
+                                    val dz = t.y - hero.z
+                                    if (dx * dx + dz * dz > treeCullSq) continue
+                                    drawLevel1Tree(cm, t, dbg.perfMergedTrees)
+                                    visibleCount++
+                                }
+                            }
+                        }
                     } else {
+                        val trees = l1.trees
+                        for (ti in trees.indices) {
+                            val t = trees[ti]
+                            val dx = t.x - hero.x
+                            val dz = t.y - hero.z
+                            if (dx * dx + dz * dz > treeCullSq) continue
+                            drawLevel1Tree(cm, t, dbg.perfMergedTrees)
+                            visibleCount++
+                        }
+                    }
+                    if (cutOn) {
                         lit.setCutaway(active = false)
                     }
-                    envRenderer.drawLevel1Obstacle(lit, vpMatrix, o, floor.terrainHeightAtSim(o.x, o.z), time)
+                }
+
+                // Dry bushes (only when static batching is OFF)
+                if (!dbg.perfStaticBatching) {
+                    if (dbg.perfChunkCulling) {
+                        grid.chunkRangeForRadius(hero.x, hero.z, treeCull, chunkBoundsScratch)
+                        val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                        val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                        for (cy in minCy..maxCy) {
+                            for (cx in minCx..maxCx) {
+                                val bucket = grid.naturePropChunks[cy * grid.chunkCols + cx]
+                                for (ni in bucket.indices) {
+                                    val np = l1.natureProps[bucket[ni]]
+                                    if (np.kind != NaturePropKind.DRY_BUSH) continue
+                                    val dx = np.x - hero.x
+                                    val dz = np.y - hero.z
+                                    if (dx * dx + dz * dz > treeCullSq) continue
+                                    envRenderer.drawDryBush(lit, vpMatrix, np)
+                                    visibleCount++
+                                }
+                            }
+                        }
+                    } else {
+                        val nps = l1.natureProps
+                        for (ni in nps.indices) {
+                            val np = nps[ni]
+                            if (np.kind != NaturePropKind.DRY_BUSH) continue
+                            val dx = np.x - hero.x
+                            val dz = np.y - hero.z
+                            if (dx * dx + dz * dz > treeCullSq) continue
+                            envRenderer.drawDryBush(lit, vpMatrix, np)
+                            visibleCount++
+                        }
+                    }
+                }
+
+                // Level 1 Obstacles:
+                // When perfStaticBatching is ON, ONLY dynamic/destructible obstacles remain here
+                // (WOOD_FENCE with intact merged cache vs per-part break animation, STOREHOUSE_DOOR, CRYPT_GATE).
+                val obsCull = LEVEL1_CONFIG.obstacleCullRadiusMeters
+                val obsCullSq = obsCull * obsCull
+                if (dbg.perfChunkCulling) {
+                    grid.chunkRangeForRadius(hero.x, hero.z, obsCull, chunkBoundsScratch)
+                    val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                    val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                    for (cy in minCy..maxCy) {
+                        for (cx in minCx..maxCx) {
+                            val bucket = grid.obstacleChunks[cy * grid.chunkCols + cx]
+                            for (oi in bucket.indices) {
+                                val o = floor.obstacles[bucket[oi]]
+                                if (dbg.perfStaticBatching && isStaticBatchableObstacle(o.kind)) continue
+                                if (!dbg.perfFencesEnabled && (o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE)) continue
+                                val dx = o.x - hero.x
+                                val dz = o.z - hero.z
+                                if (dx * dx + dz * dz > obsCullSq) continue
+                                drawLevel1SingleObstacle(cm, o, floor.terrainHeightAtSim(o.x, o.z), time, cutOn, dbg.perfMergedFence)
+                                visibleCount++
+                            }
+                        }
+                    }
                 } else {
+                    val obs = floor.obstacles
+                    for (oi in obs.indices) {
+                        val o = obs[oi]
+                        if (dbg.perfStaticBatching && isStaticBatchableObstacle(o.kind)) continue
+                        if (!dbg.perfFencesEnabled && (o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE)) continue
+                        val dx = o.x - hero.x
+                        val dz = o.z - hero.z
+                        if (dx * dx + dz * dz > obsCullSq) continue
+                        drawLevel1SingleObstacle(cm, o, floor.terrainHeightAtSim(o.x, o.z), time, cutOn, dbg.perfMergedFence)
+                        visibleCount++
+                    }
+                }
+
+                // Reset cutaway before props/chests
+                lit.setCutaway(active = false)
+
+                // Breakable props (crates — always individual destructibles)
+                val propCull = LEVEL1_CONFIG.propCullRadiusMeters
+                val propCullSq = propCull * propCull
+                if (dbg.perfChunkCulling) {
+                    grid.chunkRangeForRadius(hero.x, hero.z, propCull, chunkBoundsScratch)
+                    val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                    val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                    for (cy in minCy..maxCy) {
+                        for (cx in minCx..maxCx) {
+                            val bucket = grid.propChunks[cy * grid.chunkCols + cx]
+                            for (pi in bucket.indices) {
+                                val p = floor.props[bucket[pi]]
+                                val dx = p.x - hero.x
+                                val dz = p.z - hero.z
+                                if (dx * dx + dz * dz > propCullSq) continue
+                                drawLevel1CrateOrDebris(p, floor.terrainHeightAtSim(p.x, p.z))
+                                visibleCount++
+                            }
+                        }
+                    }
+                } else {
+                    val props = floor.props
+                    for (pi in props.indices) {
+                        val p = props[pi]
+                        val dx = p.x - hero.x
+                        val dz = p.z - hero.z
+                        if (dx * dx + dz * dz > propCullSq) continue
+                        drawLevel1CrateOrDebris(p, floor.terrainHeightAtSim(p.x, p.z))
+                        visibleCount++
+                    }
+                }
+
+                // Loot chests
+                val chestCull = LEVEL1_CONFIG.chestCullRadiusMeters
+                val chestCullSq = chestCull * chestCull
+                if (dbg.perfChunkCulling) {
+                    grid.chunkRangeForRadius(hero.x, hero.z, chestCull, chunkBoundsScratch)
+                    val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                    val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                    for (cy in minCy..maxCy) {
+                        for (cx in minCx..maxCx) {
+                            val bucket = grid.chestChunks[cy * grid.chunkCols + cx]
+                            for (ci in bucket.indices) {
+                                val c = floor.chests[bucket[ci]]
+                                val dx = c.x - hero.x
+                                val dz = c.z - hero.z
+                                if (dx * dx + dz * dz > chestCullSq) continue
+                                envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
+                                visibleCount++
+                            }
+                        }
+                    }
+                } else {
+                    val chests = floor.chests
+                    for (ci in chests.indices) {
+                        val c = chests[ci]
+                        val dx = c.x - hero.x
+                        val dz = c.z - hero.z
+                        if (dx * dx + dz * dz > chestCullSq) continue
+                        envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
+                        visibleCount++
+                    }
+                }
+            } else {
+                dungeonMeshes?.let { dm ->
+                    drawStaticLit(dm.floorMesh, textures.stoneFloor, biome.floorTintR, biome.floorTintG, biome.floorTintB, 0.04f)
+                    drawStaticLit(dm.wallMesh, textures.stoneWall, biome.wallTintR, biome.wallTintG, biome.wallTintB, 0.03f)
+                    drawStaticLit(dm.capMesh, textures.iron, 0.36f, 0.32f, 0.30f, 0.0f)
+                }
+                var bossAlive = false
+                for (ei in floor.enemies.indices) {
+                    if (floor.enemies[ei].kind.isBoss) { bossAlive = true; break }
+                }
+                if (bossAlive) {
+                    for (i in -1..1) {
+                        drawBox(floor.stairsX + i * 0.25f, 0.08f, floor.stairsZ, 0f, 0.06f, 0.08f, 0.9f, textures.iron, 0.6f, 0.56f, 0.52f, 0.35f)
+                    }
+                }
+                val torchCullSq = 16.5f * 16.5f
+                for (bi in floor.braziers.indices) {
+                    val b = floor.braziers[bi]
+                    val dx = b.x - hero.x; val dz = b.z - hero.z
+                    if (dx * dx + dz * dz > torchCullSq) continue
+                    if (b.isFreeStanding) envRenderer.drawStandingTorch(lit, vpMatrix, b, floor.terrainHeightAtSim(b.x, b.z))
+                    else envRenderer.drawWallTorch(lit, vpMatrix, b)
+                    visibleCount++
+                }
+                val obsCullSq = 17.5f * 17.5f
+                for (oi in floor.obstacles.indices) {
+                    val o = floor.obstacles[oi]
+                    val dx = o.x - hero.x; val dz = o.z - hero.z
+                    if (dx * dx + dz * dz > obsCullSq) continue
                     drawObstacle(o, time)
+                    visibleCount++
+                }
+                val propCullSq = 30f * 30f
+                for (pi in floor.props.indices) {
+                    val p = floor.props[pi]
+                    val dx = p.x - hero.x; val dz = p.z - hero.z
+                    if (dx * dx + dz * dz > propCullSq) continue
+                    val py = floor.terrainHeightAtSim(p.x, p.z)
+                    if (!p.alive) {
+                        envRenderer.drawBrokenPropDebris(lit, vpMatrix, p)
+                        continue
+                    }
+                    if (p.kind == PropKind.BARREL) {
+                        drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
+                        drawCylinder(p.x, py + 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
+                        drawCylinder(p.x, py + 0.50f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
+                    } else {
+                        drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.wood, 0.92f, 0.84f, 0.74f, 0.06f)
+                        drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.61f, 0.08f, 0.61f, textures.rustedIron, 0.56f, 0.52f, 0.50f, 0.42f)
+                    }
+                    visibleCount++
+                }
+                for (ci in floor.chests.indices) {
+                    val c = floor.chests[ci]
+                    val dx = c.x - hero.x; val dz = c.z - hero.z
+                    if (dx * dx + dz * dz > propCullSq) continue
+                    envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
+                    visibleCount++
                 }
             }
 
-            // Explicitly reset cutaway and GL state so nothing leaks onto props, chests, hero, or enemies
+            // Explicitly reset cutaway and GL state so nothing leaks onto actors
             lit.setCutaway(active = false)
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glDepthMask(true)
             GLES20.glDepthFunc(GLES20.GL_LEQUAL)
             GLES20.glUniform1f(lit.uOpacity, 1.0f)
 
-            // Breakable props (crates on Level 1; crates & barrels elsewhere)
-            for (p in floor.props) {
-                if (hypot(p.x - hero.x, p.z - hero.z) > 30f) continue
-                val py = floor.terrainHeightAtSim(p.x, p.z)
-                if (!p.alive) {
-                    if (isLevel1) {
-                        envRenderer.drawLevel1CrateDebris(lit, vpMatrix, p, py)
-                    } else {
-                        envRenderer.drawBrokenPropDebris(lit, vpMatrix, p)
-                    }
-                    continue
-                }
-                if (p.kind == PropKind.BARREL && !isLevel1) {
-                    drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 0.92f, 0.78f, 0.62f, 0.08f)
-                    drawCylinder(p.x, py + 0.18f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
-                    drawCylinder(p.x, py + 0.50f, p.z, 0.56f, 0.06f, textures.iron, 0.48f, 0.46f, 0.44f, 0.42f)
-                } else {
-                    val crateTex = if (isLevel1) textures.crate else textures.wood
-                    drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, crateTex, 0.92f, 0.84f, 0.74f, 0.06f)
-                    drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.61f, 0.08f, 0.61f, textures.rustedIron, 0.56f, 0.52f, 0.50f, 0.42f)
-                }
-            }
+            perfProfiler.recordCurrentStageDraw(
+                lit.drawCalls - litOpaqueStartDc,
+                lit.triangleCount - litOpaqueStartTri
+            )
 
-            // Loot chests
-            for (c in floor.chests) {
-                if (hypot(c.x - hero.x, c.z - hero.z) > 30f) continue
-                envRenderer.drawChest(lit, vpMatrix, c, floor.terrainHeightAtSim(c.x, c.z))
-            }
+            // Stage: Actors (Hero, Enemies, Projectiles, Loot Drops, Solid Debris)
+            perfProfiler.beginStage(PerfProfiler.STAGE_ACTORS)
+            val litActorsStartDc = lit.drawCalls
+            val litActorsStartTri = lit.triangleCount
 
             // Loot drops (height-matched to ground terrain)
-            for (d in simulation.lootDrops) {
+            val lootDrops = simulation.lootDrops
+            for (di in lootDrops.indices) {
+                val d = lootDrops[di]
                 val dy = floor.terrainHeightAtSim(d.x, d.z)
                 val bob = dy + d.y + sin(time * 3.4f + d.id) * 0.045f
                 when (d.kind) {
@@ -607,28 +946,45 @@ class IsometricGLRenderer(
                         heroRenderer.drawDroppedGear(lit, vpMatrix, textures, item, d.x, bob, d.z, time * 56f + d.id * 53f)
                     }
                 }
+                visibleCount++
             }
 
             // Projectiles (steel crossbow bolts)
-            for (p in simulation.projectiles) {
+            val projectiles = simulation.projectiles
+            for (pi in projectiles.indices) {
+                val p = projectiles[pi]
                 val py = floor.terrainHeightAtSim(p.x, p.z)
                 val yaw = atan2(p.vx, p.vz)
-                val (r, g, b) = if (p.fromHero) Triple(0.96f, 0.84f, 0.45f) else Triple(0.96f, 0.36f, 0.26f)
-                drawBox(p.x, py + 0.78f, p.z, yaw, 0.09f, 0.08f, 0.62f, textures.white, r, g, b, 0.6f)
+                val pr: Float; val pg: Float; val pb: Float
+                if (p.fromHero) { pr = 0.96f; pg = 0.84f; pb = 0.45f }
+                else { pr = 0.96f; pg = 0.36f; pb = 0.26f }
+                drawBox(p.x, py + 0.78f, p.z, yaw, 0.09f, 0.08f, 0.62f, textures.white, pr, pg, pb, 0.6f)
+                visibleCount++
             }
 
             // Articulated Hero (strictly untouched by cutaway and always uOpacity = 1.0)
             drawHero(heroPose, dt, heroGroundY)
+            visibleCount++
 
             // Articulated Enemies & Bosses (strictly untouched by cutaway and always uOpacity = 1.0)
-            val enemyCull = if (isLevel1) 38f else 16.5f
-            for (e in floor.enemies) {
-                if (hypot(e.x - hero.x, e.z - hero.z) > enemyCull) continue
-                enemyRenderer.draw(lit, vpMatrix, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+            if (!isLevel1 || dbg.perfEnemiesEnabled) {
+                val enemyCull = if (isLevel1) LEVEL1_CONFIG.enemyCullRadiusMeters else 16.5f
+                val enemyCullSq = enemyCull * enemyCull
+                val enemies = floor.enemies
+                for (ei in enemies.indices) {
+                    val e = enemies[ei]
+                    val dx = e.x - hero.x
+                    val dz = e.z - hero.z
+                    if (dx * dx + dz * dz > enemyCullSq) continue
+                    enemyRenderer.draw(lit, vpMatrix, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+                    visibleCount++
+                }
             }
 
             // Solid physical debris particles (lit pass, NO glow/hitFlash)
-            for (pt in simulation.particles) {
+            val particles = simulation.particles
+            for (pti in particles.indices) {
+                val pt = particles[pti]
                 val pty = pt.y + (if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f)
                 when (pt.kind) {
                     ParticleKind.BLOOD -> {
@@ -654,8 +1010,16 @@ class IsometricGLRenderer(
                     else -> Unit
                 }
             }
+            perfProfiler.recordCurrentStageDraw(
+                lit.drawCalls - litActorsStartDc,
+                lit.triangleCount - litActorsStartTri
+            )
 
-            // Drifting thick low-lying ground fog layers (v1.2.3: 1.00 / 0.65 / 0.30, clears around hero)
+            // Disable color attribute before non-lit shader programs
+            if (lit.aColor >= 0) GLES20.glDisableVertexAttribArray(lit.aColor)
+
+            // Stage: Low-lying ground fog pass (Step B: 2 layers + noise texture + culled chunks)
+            perfProfiler.beginStage(PerfProfiler.STAGE_FOG)
             val effFogDensity = dbg.effectiveGroundFogDensity()
             if (l1 != null && cm != null && effFogDensity > 0.005f) {
                 GLES20.glUseProgram(groundFogProgram.programId)
@@ -670,18 +1034,51 @@ class IsometricGLRenderer(
                 GLES20.glUniform1f(groundFogProgram.uHeroClearRadius, dbg.heroClearRadiusCells * LEVEL1_CONFIG.cellSizeMeters)
                 GLES20.glUniform1f(groundFogProgram.uDriftSpeed, dbg.fogDriftSpeed)
                 GLES20.glUniform3f(groundFogProgram.uFogTint, LEVEL1_CONFIG.fogColorR, LEVEL1_CONFIG.fogColorG, LEVEL1_CONFIG.fogColorB)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.groundNoiseTex)
+                GLES20.glUniform1i(groundFogProgram.uNoiseTex, 0)
+                GLES20.glUniform1f(groundFogProgram.uUseNoiseTex, if (dbg.perfFogOptimized) 1f else 0f)
+
                 val fh = dbg.fogGroundHeight
-                val layerOffsets = floatArrayOf(fh * 0.15f, fh * 0.50f, fh * 0.95f)
-                val layerWeights = floatArrayOf(1.00f, 0.65f, 0.30f)
-                for (li in 0..2) {
-                    GLES20.glUniform1f(groundFogProgram.uLayerOffsetY, layerOffsets[li])
-                    GLES20.glUniform1f(groundFogProgram.uDensity, effFogDensity * layerWeights[li])
-                    cm.terrainMesh.drawPositionsOnly(groundFogProgram.aPos)
-                    extraDrawCalls++
+                val layerCount: Int
+                if (dbg.perfFogOptimized) {
+                    layerCount = 2
+                    fogOffsetsScratch[0] = fh * 0.18f; fogWeightsScratch[0] = 1.00f
+                    fogOffsetsScratch[1] = fh * 0.72f; fogWeightsScratch[1] = 0.50f
+                } else {
+                    layerCount = 3
+                    fogOffsetsScratch[0] = fh * 0.15f; fogWeightsScratch[0] = 1.00f
+                    fogOffsetsScratch[1] = fh * 0.50f; fogWeightsScratch[1] = 0.65f
+                    fogOffsetsScratch[2] = fh * 0.95f; fogWeightsScratch[2] = 0.30f
+                }
+
+                if (dbg.perfTerrainChunks) {
+                    val chunks = cm.terrainChunks
+                    for (li in 0 until layerCount) {
+                        GLES20.glUniform1f(groundFogProgram.uLayerOffsetY, fogOffsetsScratch[li])
+                        GLES20.glUniform1f(groundFogProgram.uDensity, effFogDensity * fogWeightsScratch[li])
+                        for (ci in chunks.indices) {
+                            val ch = chunks[ci]
+                            val dx = ch.centerX - hero.x
+                            val dz = ch.centerZ - hero.z
+                            val maxR = fogEnd + ch.boundingRadius
+                            if (dx * dx + dz * dz > maxR * maxR) continue
+                            ch.mesh.drawPositionsOnly(groundFogProgram.aPos)
+                            perfProfiler.recordCurrentStageDraw(1, ch.triCount)
+                        }
+                    }
+                } else {
+                    val fullTris = cm.terrainMesh.vertexCount / 3
+                    for (li in 0 until layerCount) {
+                        GLES20.glUniform1f(groundFogProgram.uLayerOffsetY, fogOffsetsScratch[li])
+                        GLES20.glUniform1f(groundFogProgram.uDensity, effFogDensity * fogWeightsScratch[li])
+                        cm.terrainMesh.drawPositionsOnly(groundFogProgram.aPos)
+                        perfProfiler.recordCurrentStageDraw(1, fullTris)
+                    }
                 }
             }
 
-            // Unlit transparent pass (shadows, decals, telegraphs, soft dust/smoke, steel slash smears)
+            // Prepare unlit state for Overlays + Transparent passes
             GLES20.glUseProgram(unlit.programId)
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -689,23 +1086,32 @@ class IsometricGLRenderer(
             GLES20.glUniform1i(unlit.uTex, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
-            // Debug visual overlays (sector 16x16 grid, exact colliders, auto-aim radius)
+            // Stage: Debug Visual Overlays
+            perfProfiler.beginStage(PerfProfiler.STAGE_OVERLAYS)
             if (debugLevel1Enabled && l1 != null) {
                 drawLevel1DebugOverlays(l1, floor, hero.x, heroGroundY, hero.z, dbg)
             }
 
+            // Stage: Unlit Transparent Pass (shadows, decals, telegraphs, soft particles, weapon trail, torch flames)
+            perfProfiler.beginStage(PerfProfiler.STAGE_TRANSPARENT)
+
             // Soft boot contact AO complementing the real-time directional shadow map
             drawGroundSprite(hero.x, heroGroundY + 0.02f, hero.z, 0.95f, 0.95f, 0f, textures.radialGlow, 0f, 0f, 0f, if (isLevel1) 0.28f else 0.34f)
             if (!isLevel1) {
-                for (e in floor.enemies) {
-                    if (hypot(e.x - hero.x, e.z - hero.z) > 16f) continue
+                val enemyCullSq = 16f * 16f
+                for (ei in floor.enemies.indices) {
+                    val e = floor.enemies[ei]
+                    val dx = e.x - hero.x; val dz = e.z - hero.z
+                    if (dx * dx + dz * dz > enemyCullSq) continue
                     val s = e.kind.scale * 0.95f
                     drawGroundSprite(e.x, 0.02f, e.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.32f)
                 }
             }
 
             // Ground decals (blood stains, impact dust scuffs, scorch marks)
-            for (dec in simulation.groundDecals) {
+            val decals = simulation.groundDecals
+            for (di in decals.indices) {
+                val dec = decals[di]
                 val frac = (dec.life / dec.maxLife).coerceIn(0f, 1f)
                 val alpha = dec.maxAlpha * (if (frac > 0.85f) 1f else frac / 0.85f)
                 val d = dec.radius * 2f
@@ -713,13 +1119,17 @@ class IsometricGLRenderer(
                 drawGroundSprite(dec.x, dy + 0.024f, dec.z, d, d, dec.yaw, textures.smokePuff, dec.r, dec.g, dec.b, alpha)
             }
 
-            // Soft contact shadows beneath dropped items (skipped on Level 1 to avoid fake circles)
+            // Soft contact shadows beneath dropped items (dungeon mode only)
             if (!isLevel1) {
-                for (d in simulation.lootDrops) {
+                for (di in lootDrops.indices) {
+                    val d = lootDrops[di]
                     val s = if (d.kind == LootKind.GEAR) 0.78f else 0.48f
                     drawGroundSprite(d.x, 0.025f, d.z, s, s, 0f, textures.radialGlow, 0f, 0f, 0f, 0.46f)
                 }
-                val bossAlive = floor.enemies.any { it.kind.isBoss }
+                var bossAlive = false
+                for (ei in floor.enemies.indices) {
+                    if (floor.enemies[ei].kind.isBoss) { bossAlive = true; break }
+                }
                 if (!bossAlive) {
                     val pulse = 0.35f + sin(time * 3.2f) * 0.12f
                     drawGroundSprite(floor.stairsX, 0.03f, floor.stairsZ, 1.55f, 1.55f, 0f, textures.radialGlow, 0.92f, 0.66f, 0.28f, pulse)
@@ -727,46 +1137,49 @@ class IsometricGLRenderer(
             }
 
             // Enemy ground telegraphs (matched exactly to attack hitbox shape)
-            for (e in floor.enemies) {
-                if (!e.telegraphActive) continue
-                val p = e.telegraphProgress.coerceIn(0f, 1f)
-                val yaw = atan2(e.aimDirX, e.aimDirZ)
-                val ey = floor.terrainHeightAtSim(e.x, e.z)
-                when {
-                    e.telegraphIsCircle -> {
-                        val outer = e.telegraphRadius * 2f
-                        drawGroundSprite(e.x, ey + 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
-                        val inner = outer * (0.25f + p * 0.75f)
-                        drawGroundSprite(e.x, ey + 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
-                        drawRing(e.x, ey + 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
-                    }
-                    e.telegraphIsCone -> {
-                        val r = e.telegraphRadius
-                        val fillMesh: GlMesh
-                        val rimMesh: GlMesh
-                        when {
-                            e.telegraphArcDeg >= 126f -> { fillMesh = coneFill138; rimMesh = coneRim138 }
-                            e.telegraphArcDeg >= 110f -> { fillMesh = coneFill115; rimMesh = coneRim115 }
-                            else -> { fillMesh = coneFill105; rimMesh = coneRim105 }
+            if (!isLevel1 || dbg.perfEnemiesEnabled) {
+                for (ei in floor.enemies.indices) {
+                    val e = floor.enemies[ei]
+                    if (!e.telegraphActive) continue
+                    val p = e.telegraphProgress.coerceIn(0f, 1f)
+                    val yaw = atan2(e.aimDirX, e.aimDirZ)
+                    val ey = floor.terrainHeightAtSim(e.x, e.z)
+                    when {
+                        e.telegraphIsCircle -> {
+                            val outer = e.telegraphRadius * 2f
+                            drawGroundSprite(e.x, ey + 0.035f, e.z, outer, outer, 0f, textures.radialGlow, 0.78f, 0.14f, 0.10f, 0.28f + p * 0.22f)
+                            val inner = outer * (0.25f + p * 0.75f)
+                            drawGroundSprite(e.x, ey + 0.04f, e.z, inner, inner, 0f, textures.radialGlow, 0.98f, 0.28f, 0.16f, 0.35f + p * 0.35f)
+                            drawRing(e.x, ey + 0.045f, e.z, e.telegraphRadius, 0.96f, 0.22f, 0.14f, 0.72f)
                         }
-                        drawSector(fillMesh, e.x, ey + 0.035f, e.z, r, yaw, 0.78f, 0.14f, 0.10f, 0.20f + p * 0.16f)
-                        val innerR = r * (0.22f + p * 0.78f)
-                        drawSector(fillMesh, e.x, ey + 0.040f, e.z, innerR, yaw, 0.98f, 0.28f, 0.16f, 0.24f + p * 0.36f)
-                        drawSector(rimMesh, e.x, ey + 0.045f, e.z, r, yaw, 0.98f, 0.24f, 0.14f, 0.74f)
-                    }
-                    e.telegraphIsLine -> {
-                        val len = e.telegraphLength
-                        val w = (e.telegraphRadius * 2f).coerceAtLeast(0.28f)
-                        val cx = e.x + e.aimDirX * (len * 0.5f)
-                        val cz = e.z + e.aimDirZ * (len * 0.5f)
-                        drawGroundSprite(cx, ey + 0.035f, cz, w, len, yaw, textures.white, 0.78f, 0.14f, 0.10f, 0.18f + p * 0.14f)
-                        val fillLen = len * (0.18f + p * 0.82f)
-                        val fx = e.x + e.aimDirX * (fillLen * 0.5f)
-                        val fz = e.z + e.aimDirZ * (fillLen * 0.5f)
-                        drawGroundSprite(fx, ey + 0.040f, fz, w * 0.94f, fillLen, yaw, textures.white, 0.98f, 0.26f, 0.15f, 0.26f + p * 0.40f)
-                        val tx = e.x + e.aimDirX * (len - 0.05f)
-                        val tz = e.z + e.aimDirZ * (len - 0.05f)
-                        drawGroundSprite(tx, ey + 0.045f, tz, w, 0.09f, yaw, textures.white, 0.98f, 0.22f, 0.14f, 0.76f)
+                        e.telegraphIsCone -> {
+                            val r = e.telegraphRadius
+                            val fillMesh: GlMesh
+                            val rimMesh: GlMesh
+                            when {
+                                e.telegraphArcDeg >= 126f -> { fillMesh = coneFill138; rimMesh = coneRim138 }
+                                e.telegraphArcDeg >= 110f -> { fillMesh = coneFill115; rimMesh = coneRim115 }
+                                else -> { fillMesh = coneFill105; rimMesh = coneRim105 }
+                            }
+                            drawSector(fillMesh, e.x, ey + 0.035f, e.z, r, yaw, 0.78f, 0.14f, 0.10f, 0.20f + p * 0.16f)
+                            val innerR = r * (0.22f + p * 0.78f)
+                            drawSector(fillMesh, e.x, ey + 0.040f, e.z, innerR, yaw, 0.98f, 0.28f, 0.16f, 0.24f + p * 0.36f)
+                            drawSector(rimMesh, e.x, ey + 0.045f, e.z, r, yaw, 0.98f, 0.24f, 0.14f, 0.74f)
+                        }
+                        e.telegraphIsLine -> {
+                            val len = e.telegraphLength
+                            val w = (e.telegraphRadius * 2f).coerceAtLeast(0.28f)
+                            val cx = e.x + e.aimDirX * (len * 0.5f)
+                            val cz = e.z + e.aimDirZ * (len * 0.5f)
+                            drawGroundSprite(cx, ey + 0.035f, cz, w, len, yaw, textures.white, 0.78f, 0.14f, 0.10f, 0.18f + p * 0.14f)
+                            val fillLen = len * (0.18f + p * 0.82f)
+                            val fx = e.x + e.aimDirX * (fillLen * 0.5f)
+                            val fz = e.z + e.aimDirZ * (fillLen * 0.5f)
+                            drawGroundSprite(fx, ey + 0.040f, fz, w * 0.94f, fillLen, yaw, textures.white, 0.98f, 0.26f, 0.15f, 0.26f + p * 0.40f)
+                            val tx = e.x + e.aimDirX * (len - 0.05f)
+                            val tz = e.z + e.aimDirZ * (len - 0.05f)
+                            drawGroundSprite(tx, ey + 0.045f, tz, w, 0.09f, yaw, textures.white, 0.98f, 0.22f, 0.14f, 0.76f)
+                        }
                     }
                 }
             }
@@ -782,9 +1195,12 @@ class IsometricGLRenderer(
 
             // Real 3D weapon blade trail ribbon & piercing thrust wake
             weaponTrailRenderer.draw(unlit, vpMatrix, textures)
+            perfProfiler.recordCurrentStageDraw(weaponTrailRenderer.lastDrawCalls, weaponTrailRenderer.lastTriangles)
 
             // Restrained feathered steel/air slash smears
-            for (s in simulation.slashEffects) {
+            val slashes = simulation.slashEffects
+            for (si in slashes.indices) {
+                val s = slashes[si]
                 if (s.additive || s.delay > 0f) continue
                 drawSlashEffect(s, if (isLevel1) floor.terrainHeightAtSim(s.x, s.z) else 0f)
             }
@@ -792,20 +1208,25 @@ class IsometricGLRenderer(
             // Additive pass for fire flames, loot sheen pillars, metallic sparks
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
 
-            // Every generated torch is lit: visible flames, halo, and soft additive radial ground pool
-            for (b in floor.braziers) {
-                if (!b.lit || hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
-                val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
-                val swayX = sin(time * 5.2f + b.phase) * 0.025f
-                val swayZ = cos(time * 4.4f + b.phase) * 0.025f
-                val fx = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.145f)
-                val fz = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.145f)
-                val fy = b.mountY + 0.19f
-                drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.48f * fl, 0.68f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.90f)
-                drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.26f * fl, 0.42f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.86f, 0.40f, 0.98f)
-                drawVerticalSprite(fx, fy - 0.30f, fz, 1.45f * fl, 1.45f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.22f * fl)
-                val gy = floor.terrainHeightAtSim(b.x, b.z)
-                drawGroundSprite(b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.55f), gy + 0.042f, b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.55f), 4.2f * (0.92f + fl * 0.08f), 4.2f * (0.92f + fl * 0.08f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.18f * fl)
+            val torchFlameCull = if (isLevel1) LEVEL1_CONFIG.torchCullRadiusMeters else 16.5f
+            val torchFlameCullSq = torchFlameCull * torchFlameCull
+            if (l1 != null && cm != null && dbg.perfChunkCulling) {
+                val grid = cm.spatialGrid
+                grid.chunkRangeForRadius(hero.x, hero.z, torchFlameCull, chunkBoundsScratch)
+                val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                for (cy in minCy..maxCy) {
+                    for (cx in minCx..maxCx) {
+                        val bucket = grid.brazierChunks[cy * grid.chunkCols + cx]
+                        for (bi in bucket.indices) {
+                            drawTorchFlameSprites(floor.braziers[bucket[bi]], floor, hero.x, hero.z, torchFlameCullSq, time, camBillboardYaw)
+                        }
+                    }
+                }
+            } else {
+                for (bi in floor.braziers.indices) {
+                    drawTorchFlameSprites(floor.braziers[bi], floor, hero.x, hero.z, torchFlameCullSq, time, camBillboardYaw)
+                }
             }
 
             // Hero held offhand Torch flame
@@ -820,7 +1241,8 @@ class IsometricGLRenderer(
             }
 
             // Rising glowing embers from lit torches
-            for (pt in simulation.particles) {
+            for (pti in particles.indices) {
+                val pt = particles[pti]
                 if (pt.kind != ParticleKind.EMBER) continue
                 val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
                 val alpha = (pt.alpha * frac * (if (frac > 0.85f) (1f - frac) / 0.15f else 1f)).coerceIn(0f, 0.95f)
@@ -829,12 +1251,14 @@ class IsometricGLRenderer(
                 drawVerticalSprite(pt.x, py, pt.z, s, s * 1.15f, camBillboardYaw, textures.radialGlow, pt.r, pt.g, pt.b, alpha)
             }
 
-            // Loot sheen rings (dungeon mode only; Level 1 uses clean 3D grounded models)
+            // Loot sheen rings (dungeon mode only)
             if (!isLevel1) {
-                for (d in simulation.lootDrops) {
+                for (di in lootDrops.indices) {
+                    val d = lootDrops[di]
                     when (d.kind) {
                         LootKind.GEAR -> {
-                            val (r, g, b) = rarityRgb(d.item?.rarity ?: ItemRarity.WORN)
+                            val rar = d.item?.rarity ?: ItemRarity.WORN
+                            val r = rarityR(rar); val g = rarityG(rar); val b = rarityB(rar)
                             val pulse = 0.45f + sin(time * 4.5f + d.id) * 0.18f
                             drawRing(d.x, 0.04f, d.z, 0.48f, r, g, b, pulse)
                             drawGroundSprite(d.x, 0.034f, d.z, 0.92f, 0.92f, 0f, textures.radialGlow, r, g, b, 0.16f * pulse)
@@ -859,16 +1283,19 @@ class IsometricGLRenderer(
             }
 
             // Crisp velocity-aligned metallic sparks
-            for (pt in simulation.particles) {
+            for (pti in particles.indices) {
+                val pt = particles[pti]
                 if (pt.kind != ParticleKind.SPARK) continue
                 drawSparkStreak(pt, if (isLevel1) floor.terrainHeightAtSim(pt.x, pt.z) else 0f)
             }
 
             // Subtle leading-edge glint for bladed hero weapons
             weaponTrailRenderer.drawGlint(unlit, vpMatrix, textures)
+            perfProfiler.recordCurrentStageDraw(weaponTrailRenderer.lastDrawCalls, weaponTrailRenderer.lastTriangles)
 
             // Any additive slash overlays
-            for (s in simulation.slashEffects) {
+            for (si in slashes.indices) {
+                val s = slashes[si]
                 if (!s.additive || s.delay > 0f) continue
                 drawSlashEffect(s, if (isLevel1) floor.terrainHeightAtSim(s.x, s.z) else 0f)
             }
@@ -877,11 +1304,14 @@ class IsometricGLRenderer(
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
 
-            lastFrameDrawCalls = lit.drawCalls + extraDrawCalls
+            perfProfiler.visibleObjects = visibleCount
+            perfProfiler.endFrame(now, logcatEnabled = dbg.perfDebugHudEnabled || debugLevel1Enabled)
+            lastFrameDrawCalls = perfProfiler.totalDrawCalls()
 
             // Emit throttled HUD snapshot (~25 Hz)
             if (now - lastHudEmitMs >= 38L) {
                 lastHudEmitMs = now
+                val perfSnap = if (dbg.perfDebugHudEnabled || debugLevel1Enabled) perfProfiler.buildSnapshot() else null
                 pendingSnapshot = simulation.buildHudSnapshot(
                     drawCalls = lastFrameDrawCalls,
                     vramMiB = vramMiB,
@@ -889,12 +1319,110 @@ class IsometricGLRenderer(
                     cutFraction = cutawayController.occlusionFraction,
                     cutOccludedCount = cutawayController.occludedCount,
                     cutActive = cutawayController.cutActive,
-                    projectToScreen = ::projectWorldToNormScreen
-                ).copy(fps = currentFps)
+                    perfMetrics = perfSnap,
+                    projectOutXY = projOutXY,
+                    projectInto = ::projectWorldToNormScreenInto
+                ).copy(fps = perfProfiler.currentFps)
             }
         }
 
         pendingSnapshot?.let(onHudSnapshot)
+    }
+
+    private fun drawLevel1Tree(cm: CemeteryMeshSet, t: TreeData, useMerged: Boolean) {
+        if (!useMerged) {
+            envRenderer.drawTree(lit, vpMatrix, t)
+            return
+        }
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, t.x, t.z, t.y)
+        if (t.yawDeg != 0f) Matrix.rotateM(modelMatrix, 0, t.yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, t.scale, t.scale, t.scale)
+        val atlas = if (t.species == TreeSpecies.OAK) textures.oakTreeAtlasTex else textures.spruceTreeAtlasTex
+        lit.drawBatched(cm.treeCache.getOrBuild(t), modelMatrix, activeVp, atlas, 1f, 1f, 1f, 0.04f, 0f, alphaCutoff = 0.45f)
+    }
+
+    private fun drawLevel1SingleObstacle(
+        cm: CemeteryMeshSet,
+        o: ObstacleSim,
+        groundY: Float,
+        time: Float,
+        cutOn: Boolean,
+        useMergedFence: Boolean
+    ) {
+        val isFence = o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE
+        if (isFence && useMergedFence && o.alive && o.hitShake <= 0f) {
+            if (cutOn && CutawayController.isCuttableObstacle(o)) {
+                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                lit.setCutaway(
+                    active = true,
+                    centerX = cutawayController.cutCenterX,
+                    centerZ = cutawayController.cutCenterZ,
+                    halfSize = cutawayController.cutHalfSizeMeters,
+                    cutY = cutawayController.cutY,
+                    backfaceSolid = true
+                )
+            } else {
+                lit.setCutaway(active = false)
+            }
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, o.x, groundY, o.z)
+            if (o.rotY != 0f) Matrix.rotateM(modelMatrix, 0, o.rotY * (180f / PI.toFloat()), 0f, 1f, 0f)
+            val texId = if (o.kind == ObstacleKind.WOOD_FENCE) textures.woodFenceAtlasTex else textures.ironFenceAtlasTex
+            val spec = if (o.kind == ObstacleKind.WOOD_FENCE) 0.08f else 0.56f
+            lit.drawBatched(cm.fenceCache.getOrBuild(o, textures), modelMatrix, activeVp, texId, 1f, 1f, 1f, spec, 0f)
+            return
+        }
+        if (cutOn && CutawayController.isCuttableObstacle(o)) {
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            lit.setCutaway(
+                active = true,
+                centerX = cutawayController.cutCenterX,
+                centerZ = cutawayController.cutCenterZ,
+                halfSize = cutawayController.cutHalfSizeMeters,
+                cutY = cutawayController.cutY,
+                backfaceSolid = true
+            )
+        } else {
+            lit.setCutaway(active = false)
+        }
+        envRenderer.drawLevel1Obstacle(lit, vpMatrix, o, groundY, time)
+    }
+
+    private fun drawLevel1CrateOrDebris(p: PropSim, py: Float) {
+        if (!p.alive) {
+            envRenderer.drawLevel1CrateDebris(lit, vpMatrix, p, py)
+        } else {
+            val yawRad = p.rotY * (PI.toFloat() / 180f)
+            drawBox(p.x, py + 0.32f, p.z, yawRad, 0.58f, 0.64f, 0.58f, textures.crate, 0.92f, 0.84f, 0.74f, 0.06f)
+            drawBox(p.x, py + 0.32f, p.z, yawRad, 0.61f, 0.08f, 0.61f, textures.rustedIron, 0.56f, 0.52f, 0.50f, 0.42f)
+        }
+    }
+
+    private fun drawTorchFlameSprites(
+        b: BrazierLight,
+        floor: com.example.game.DungeonFloor,
+        heroX: Float,
+        heroZ: Float,
+        cullSq: Float,
+        time: Float,
+        camBillboardYaw: Float
+    ) {
+        if (!b.lit) return
+        val dx = b.x - heroX
+        val dz = b.z - heroZ
+        if (dx * dx + dz * dz > cullSq) return
+        val fl = 0.84f + sin(time * 8.9f + b.phase) * 0.14f + sin(time * 16.7f + b.phase * 2.1f) * 0.08f
+        val swayX = sin(time * 5.2f + b.phase) * 0.025f
+        val swayZ = cos(time * 4.4f + b.phase) * 0.025f
+        val fx = b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.145f)
+        val fz = b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.145f)
+        val fy = b.mountY + 0.19f
+        drawVerticalSprite(fx + swayX, fy, fz + swayZ, 0.48f * fl, 0.68f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.44f, 0.10f, 0.90f)
+        drawVerticalSprite(fx - swayX * 0.5f, fy + 0.04f, fz - swayZ * 0.5f, 0.26f * fl, 0.42f * fl, camBillboardYaw + 0.15f, textures.radialGlow, 1.0f, 0.86f, 0.40f, 0.98f)
+        drawVerticalSprite(fx, fy - 0.30f, fz, 1.45f * fl, 1.45f * fl, camBillboardYaw, textures.radialGlow, 1.0f, 0.48f, 0.14f, 0.22f * fl)
+        val gy = floor.terrainHeightAtSim(b.x, b.z)
+        drawGroundSprite(b.x + (if (b.isFreeStanding) 0f else b.wallNormalX * 0.55f), gy + 0.042f, b.z + (if (b.isFreeStanding) 0f else b.wallNormalZ * 0.55f), 4.2f * (0.92f + fl * 0.08f), 4.2f * (0.92f + fl * 0.08f), 0f, textures.radialGlow, 1.0f, 0.46f, 0.12f, 0.18f * fl)
     }
 
     /**
@@ -1176,7 +1704,8 @@ class IsometricGLRenderer(
     }
 
     private fun drawTerrainPass(
-        terrainMesh: TerrainGlMesh,
+        cm: CemeteryMeshSet,
+        useChunks: Boolean,
         camEyeX: Float, camEyeY: Float, camEyeZ: Float,
         heroX: Float, heroY: Float, heroZ: Float,
         ambR: Float, ambG: Float, ambB: Float,
@@ -1191,7 +1720,10 @@ class IsometricGLRenderer(
         groundMistStrength: Float,
         heroClearRadiusMeters: Float,
         fogDriftSpeed: Float,
-        time: Float
+        time: Float,
+        shaderLightCount: Int,
+        lightShaderOptFlag: Float,
+        normalMapsFlag: Float
     ) {
         GLES20.glUseProgram(terrainProgram.programId)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -1207,6 +1739,9 @@ class IsometricGLRenderer(
         GLES20.glUniform3fv(terrainProgram.uLightPos, LitProgram.MAX_LIGHTS, lightPos, 0)
         GLES20.glUniform3fv(terrainProgram.uLightColor, LitProgram.MAX_LIGHTS, lightCol, 0)
         GLES20.glUniform1fv(terrainProgram.uLightRadius, LitProgram.MAX_LIGHTS, lightRad, 0)
+        GLES20.glUniform1i(terrainProgram.uLightCount, shaderLightCount)
+        GLES20.glUniform1f(terrainProgram.uLightShaderOpt, lightShaderOptFlag)
+        GLES20.glUniform1f(terrainProgram.uNormalMapsEnabled, normalMapsFlag)
         GLES20.glUniform1f(terrainProgram.uFogStart, fogStart)
         GLES20.glUniform1f(terrainProgram.uFogEnd, fogEnd)
         GLES20.glUniform1f(terrainProgram.uShadowStrength, shadowStrength)
@@ -1248,7 +1783,21 @@ class IsometricGLRenderer(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
-        terrainMesh.drawTerrain(terrainProgram)
+        if (useChunks) {
+            val chunks = cm.terrainChunks
+            for (ci in chunks.indices) {
+                val ch = chunks[ci]
+                val dx = ch.centerX - heroX
+                val dz = ch.centerZ - heroZ
+                val maxR = fogEnd + ch.boundingRadius
+                if (dx * dx + dz * dz > maxR * maxR) continue
+                ch.mesh.drawTerrain(terrainProgram)
+                perfProfiler.recordCurrentStageDraw(1, ch.triCount)
+            }
+        } else {
+            cm.terrainMesh.drawTerrain(terrainProgram)
+            perfProfiler.recordCurrentStageDraw(1, cm.terrainMesh.vertexCount / 3)
+        }
     }
 
     private fun renderShadowPass(
@@ -1257,7 +1806,9 @@ class IsometricGLRenderer(
         heroZ: Float,
         heroPose: HeroPose,
         time: Float,
-        includeWorldProps: Boolean
+        includeWorldProps: Boolean,
+        dbg: Level1RuntimeDebugState = level1DebugState,
+        isLevel1: Boolean = simulation.floor.level1 != null
     ) {
         shadowMap.updateLightMatrix(heroX, heroY, heroZ)
         shadowMap.begin()
@@ -1285,44 +1836,105 @@ class IsometricGLRenderer(
                 }
             }
             if (includeWorldProps) {
-                for (b in floor.braziers) {
-                    if (hypot(b.x - heroX, b.z - heroZ) > 10.5f) continue
-                    if (b.isFreeStanding) {
-                        envRenderer.drawStandingTorch(lit, activeVp, b, floor.terrainHeightAtSim(b.x, b.z))
-                    } else {
-                        envRenderer.drawWallTorch(lit, activeVp, b)
+                if (isLevel1 && l1 != null && cm != null && dbg.perfShadowOpt) {
+                    // Selective shadow pass (<= 8m): trees + GRAVE_STONE + enemies + hero only (skip fences, props, chests, torches)
+                    val sRad = LEVEL1_CONFIG.shadowRadiusMeters
+                    val sRadSq = sRad * sRad
+                    val grid = cm.spatialGrid
+                    grid.chunkRangeForRadius(heroX, heroZ, sRad, chunkBoundsScratch)
+                    val minCx = chunkBoundsScratch[0]; val maxCx = chunkBoundsScratch[1]
+                    val minCy = chunkBoundsScratch[2]; val maxCy = chunkBoundsScratch[3]
+                    if (dbg.perfTreesEnabled) {
+                        for (cy in minCy..maxCy) {
+                            for (cx in minCx..maxCx) {
+                                val bucket = grid.treeChunks[cy * grid.chunkCols + cx]
+                                for (ti in bucket.indices) {
+                                    val t = l1.trees[bucket[ti]]
+                                    val dx = t.x - heroX; val dz = t.y - heroZ
+                                    if (dx * dx + dz * dz > sRadSq) continue
+                                    drawLevel1Tree(cm, t, dbg.perfMergedTrees)
+                                }
+                            }
+                        }
                     }
-                }
-                if (l1 != null) {
-                    for (t in l1.trees) {
-                        if (hypot(t.x - heroX, t.y - heroZ) > 12f) continue
-                        envRenderer.drawTree(lit, activeVp, t)
+                    for (cy in minCy..maxCy) {
+                        for (cx in minCx..maxCx) {
+                            val bucket = grid.obstacleChunks[cy * grid.chunkCols + cx]
+                            for (oi in bucket.indices) {
+                                val o = floor.obstacles[bucket[oi]]
+                                if (!o.alive || o.kind != ObstacleKind.GRAVE_STONE) continue
+                                val dx = o.x - heroX; val dz = o.z - heroZ
+                                if (dx * dx + dz * dz > sRadSq) continue
+                                envRenderer.drawLevel1Obstacle(lit, activeVp, o, floor.terrainHeightAtSim(o.x, o.z), time)
+                            }
+                        }
                     }
-                }
-                for (o in floor.obstacles) {
-                    if (!o.alive || hypot(o.x - heroX, o.z - heroZ) > 11.0f) continue
-                    if (l1 != null) {
-                        envRenderer.drawLevel1Obstacle(lit, activeVp, o, floor.terrainHeightAtSim(o.x, o.z), time)
-                    } else {
-                        drawObstacle(o, time)
+                    if (dbg.perfEnemiesEnabled) {
+                        val enemies = floor.enemies
+                        for (ei in enemies.indices) {
+                            val e = enemies[ei]
+                            val dx = e.x - heroX; val dz = e.z - heroZ
+                            if (dx * dx + dz * dz > sRadSq) continue
+                            enemyRenderer.draw(lit, activeVp, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+                        }
                     }
-                }
-                for (p in floor.props) {
-                    if (!p.alive || hypot(p.x - heroX, p.z - heroZ) > 10.5f) continue
-                    val py = floor.terrainHeightAtSim(p.x, p.z)
-                    if (p.kind == PropKind.BARREL && l1 == null) {
-                        drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 1f, 1f, 1f, 0f)
-                    } else {
-                        drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.crate, 1f, 1f, 1f, 0f)
+                } else {
+                    val torchSq = 10.5f * 10.5f
+                    for (bi in floor.braziers.indices) {
+                        val b = floor.braziers[bi]
+                        val dx = b.x - heroX; val dz = b.z - heroZ
+                        if (dx * dx + dz * dz > torchSq) continue
+                        if (b.isFreeStanding) envRenderer.drawStandingTorch(lit, activeVp, b, floor.terrainHeightAtSim(b.x, b.z))
+                        else envRenderer.drawWallTorch(lit, activeVp, b)
                     }
-                }
-                for (c in floor.chests) {
-                    if (hypot(c.x - heroX, c.z - heroZ) > 10.5f) continue
-                    envRenderer.drawChest(lit, activeVp, c, floor.terrainHeightAtSim(c.x, c.z))
-                }
-                for (e in floor.enemies) {
-                    if (hypot(e.x - heroX, e.z - heroZ) > 10.0f) continue
-                    enemyRenderer.draw(lit, activeVp, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+                    if (l1 != null && (!isLevel1 || dbg.perfTreesEnabled)) {
+                        val treeSq = 12f * 12f
+                        for (ti in l1.trees.indices) {
+                            val t = l1.trees[ti]
+                            val dx = t.x - heroX; val dz = t.y - heroZ
+                            if (dx * dx + dz * dz > treeSq) continue
+                            if (cm != null && dbg.perfMergedTrees) drawLevel1Tree(cm, t, true)
+                            else envRenderer.drawTree(lit, activeVp, t)
+                        }
+                    }
+                    val obsSq = 11.0f * 11.0f
+                    for (oi in floor.obstacles.indices) {
+                        val o = floor.obstacles[oi]
+                        if (!o.alive) continue
+                        if (isLevel1 && !dbg.perfFencesEnabled && (o.kind == ObstacleKind.WOOD_FENCE || o.kind == ObstacleKind.IRON_FENCE)) continue
+                        val dx = o.x - heroX; val dz = o.z - heroZ
+                        if (dx * dx + dz * dz > obsSq) continue
+                        if (l1 != null) envRenderer.drawLevel1Obstacle(lit, activeVp, o, floor.terrainHeightAtSim(o.x, o.z), time)
+                        else drawObstacle(o, time)
+                    }
+                    val propSq = 10.5f * 10.5f
+                    for (pi in floor.props.indices) {
+                        val p = floor.props[pi]
+                        if (!p.alive) continue
+                        val dx = p.x - heroX; val dz = p.z - heroZ
+                        if (dx * dx + dz * dz > propSq) continue
+                        val py = floor.terrainHeightAtSim(p.x, p.z)
+                        if (p.kind == PropKind.BARREL && l1 == null) {
+                            drawCylinder(p.x, py + 0.34f, p.z, 0.54f, 0.68f, textures.wood, 1f, 1f, 1f, 0f)
+                        } else {
+                            drawBox(p.x, py + 0.32f, p.z, p.rotY * (PI.toFloat() / 180f), 0.58f, 0.64f, 0.58f, textures.crate, 1f, 1f, 1f, 0f)
+                        }
+                    }
+                    for (ci in floor.chests.indices) {
+                        val c = floor.chests[ci]
+                        val dx = c.x - heroX; val dz = c.z - heroZ
+                        if (dx * dx + dz * dz > propSq) continue
+                        envRenderer.drawChest(lit, activeVp, c, floor.terrainHeightAtSim(c.x, c.z))
+                    }
+                    if (!isLevel1 || dbg.perfEnemiesEnabled) {
+                        val enSq = 10.0f * 10.0f
+                        for (ei in floor.enemies.indices) {
+                            val e = floor.enemies[ei]
+                            val dx = e.x - heroX; val dz = e.z - heroZ
+                            if (dx * dx + dz * dz > enSq) continue
+                            enemyRenderer.draw(lit, activeVp, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
+                        }
+                    }
                 }
             }
             heroRenderer.draw(lit, activeVp, textures, simulation, heroPose, heroY)
@@ -1343,7 +1955,10 @@ class IsometricGLRenderer(
         heroY: Float = 0f,
         moonIntensity: Float = 0.22f,
         exposure: Float = 1.05f,
-        minBrightness: Float = 0.0f
+        minBrightness: Float = 0.0f,
+        shaderLightCount: Int = LitProgram.MAX_LIGHTS,
+        lightShaderOptFlag: Float = 1f,
+        normalMapsFlag: Float = 1f
     ) {
         GLES20.glUseProgram(lit.programId)
         lit.resetFrameState()
@@ -1358,6 +1973,9 @@ class IsometricGLRenderer(
         GLES20.glUniform3fv(lit.uLightPos, LitProgram.MAX_LIGHTS, lightPos, 0)
         GLES20.glUniform3fv(lit.uLightColor, LitProgram.MAX_LIGHTS, lightCol, 0)
         GLES20.glUniform1fv(lit.uLightRadius, LitProgram.MAX_LIGHTS, lightRad, 0)
+        GLES20.glUniform1i(lit.uLightCount, shaderLightCount)
+        GLES20.glUniform1f(lit.uLightShaderOpt, lightShaderOptFlag)
+        GLES20.glUniform1f(lit.uNormalMapsEnabled, normalMapsFlag)
         GLES20.glUniform1f(lit.uFogStart, fogStart)
         GLES20.glUniform1f(lit.uFogEnd, fogEnd)
         GLES20.glUniform1f(lit.uShadowStrength, shadowStrength)
@@ -1563,13 +2181,14 @@ class IsometricGLRenderer(
                         kind == SectorKind.STOREHOUSE -> 'H'
                         else -> 'E'
                     }
-                    val (lr, lg, lb) = when (letter) {
-                        'M' -> Triple(1.00f, 0.78f, 0.22f)
-                        'G' -> Triple(0.92f, 0.92f, 0.96f)
-                        'T' -> Triple(0.36f, 0.94f, 0.44f)
-                        'C' -> Triple(0.98f, 0.34f, 0.28f)
-                        'H' -> Triple(0.98f, 0.62f, 0.22f)
-                        else -> Triple(0.62f, 0.68f, 0.74f)
+                    val lr: Float; val lg: Float; val lb: Float
+                    when (letter) {
+                        'M' -> { lr = 1.00f; lg = 0.78f; lb = 0.22f }
+                        'G' -> { lr = 0.92f; lg = 0.92f; lb = 0.96f }
+                        'T' -> { lr = 0.36f; lg = 0.94f; lb = 0.44f }
+                        'C' -> { lr = 0.98f; lg = 0.34f; lb = 0.28f }
+                        'H' -> { lr = 0.98f; lg = 0.62f; lb = 0.22f }
+                        else -> { lr = 0.62f; lg = 0.68f; lb = 0.74f }
                     }
                     drawDebugGlyph(letter, cx, y + 0.02f, cz, size = 2.0f, lineW = 0.24f, lr, lg, lb, 0.90f)
                 }
@@ -1678,7 +2297,7 @@ class IsometricGLRenderer(
                 } else {
                     GLES20.glUniform4f(unlit.uColor, 0.20f, 0.96f, 0.36f, 0.94f)
                 }
-                cube.drawUnlit(unlit)
+                drawUnlitMesh(cube)
             }
 
             // Numeric occlusion fraction near corner of 8x8 cut box (zero allocation: ASCII chars from occludedCount 0..9)
@@ -1714,92 +2333,121 @@ class IsometricGLRenderer(
         drawDebugLine(minX, y, maxZ, minX, y, minZ, w, r, g, b, a)
     }
 
+    private fun drawDebugGlyphSeg(
+        cx: Float, y: Float, cz: Float,
+        rx: Float, rz: Float, ux: Float, uz: Float,
+        size: Float, lineW: Float, r: Float, g: Float, b: Float, a: Float,
+        nx0: Float, ny0: Float, nx1: Float, ny1: Float
+    ) {
+        val wx0 = cx + (nx0 * rx + ny0 * ux) * size
+        val wz0 = cz + (nx0 * rz + ny0 * uz) * size
+        val wx1 = cx + (nx1 * rx + ny1 * ux) * size
+        val wz1 = cz + (nx1 * rz + ny1 * uz) * size
+        drawDebugLine(wx0, y, wz0, wx1, y, wz1, lineW, r, g, b, a)
+    }
+
     private fun drawDebugGlyph(ch: Char, cx: Float, y: Float, cz: Float, size: Float, lineW: Float, r: Float, g: Float, b: Float, a: Float) {
         // Screen-aligned basis on ground plane matching isometric camera eye (+1, +1)
         val rx = 0.70710677f
         val rz = -0.70710677f
         val ux = -0.70710677f
         val uz = -0.70710677f
-        fun seg(nx0: Float, ny0: Float, nx1: Float, ny1: Float) {
-            val wx0 = cx + (nx0 * rx + ny0 * ux) * size
-            val wz0 = cz + (nx0 * rz + ny0 * uz) * size
-            val wx1 = cx + (nx1 * rx + ny1 * ux) * size
-            val wz1 = cz + (nx1 * rz + ny1 * uz) * size
-            drawDebugLine(wx0, y, wz0, wx1, y, wz1, lineW, r, g, b, a)
-        }
         when (ch) {
             'G' -> {
-                seg(0.65f, 1f, -0.65f, 1f)
-                seg(-0.65f, 1f, -0.65f, -1f)
-                seg(-0.65f, -1f, 0.65f, -1f)
-                seg(0.65f, -1f, 0.65f, 0f)
-                seg(0.65f, 0f, 0.05f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.65f, 1f, -0.65f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.65f, 1f, -0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.65f, -1f, 0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.65f, -1f, 0.65f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.65f, 0f, 0.05f, 0f)
             }
             'T' -> {
-                seg(-0.80f, 1f, 0.80f, 1f)
-                seg(0f, 1f, 0f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.80f, 1f, 0.80f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0f, 1f, 0f, -1f)
             }
             'E' -> {
-                seg(-0.60f, 1f, -0.60f, -1f)
-                seg(-0.60f, 1f, 0.65f, 1f)
-                seg(-0.60f, 0f, 0.45f, 0f)
-                seg(-0.60f, -1f, 0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, 1f, -0.60f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, 1f, 0.65f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, 0f, 0.45f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, -1f, 0.65f, -1f)
             }
             'C' -> {
-                seg(0.65f, 1f, -0.60f, 1f)
-                seg(-0.60f, 1f, -0.60f, -1f)
-                seg(-0.60f, -1f, 0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.65f, 1f, -0.60f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, 1f, -0.60f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.60f, -1f, 0.65f, -1f)
             }
             'H' -> {
-                seg(-0.65f, 1f, -0.65f, -1f)
-                seg(0.65f, 1f, 0.65f, -1f)
-                seg(-0.65f, 0f, 0.65f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.65f, 1f, -0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.65f, 1f, 0.65f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.65f, 0f, 0.65f, 0f)
             }
             'M' -> {
-                seg(-0.80f, -1f, -0.80f, 1f)
-                seg(-0.80f, 1f, 0f, -0.15f)
-                seg(0f, -0.15f, 0.80f, 1f)
-                seg(0.80f, 1f, 0.80f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.80f, -1f, -0.80f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.80f, 1f, 0f, -0.15f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0f, -0.15f, 0.80f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.80f, 1f, 0.80f, -1f)
             }
             '.' -> {
-                seg(-0.15f, -0.95f, 0.15f, -0.95f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.15f, -0.95f, 0.15f, -0.95f)
             }
             '0' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
-                seg(0.55f, -1f, -0.55f, -1f); seg(-0.55f, -1f, -0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, -1f, -0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, -0.55f, 1f)
             }
             '1' -> {
-                seg(0f, 1f, 0f, -1f); seg(-0.30f, 0.55f, 0f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0f, 1f, 0f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.30f, 0.55f, 0f, 1f)
             }
             '2' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, 0f)
-                seg(0.55f, 0f, -0.55f, 0f); seg(-0.55f, 0f, -0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 0f, -0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, -0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, 0.55f, -1f)
             }
             '3' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
-                seg(-0.35f, 0f, 0.55f, 0f); seg(-0.55f, -1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.35f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, 0.55f, -1f)
             }
             '4' -> {
-                seg(-0.55f, 1f, -0.55f, 0f); seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, -0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
             }
             '5' -> {
-                seg(0.55f, 1f, -0.55f, 1f); seg(-0.55f, 1f, -0.55f, 0f)
-                seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 0f, 0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, -0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, -0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 0f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, 0.55f, -1f)
             }
             '6' -> {
-                seg(0.55f, 1f, -0.55f, 1f); seg(-0.55f, 1f, -0.55f, -1f)
-                seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 0f, 0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, -0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, -0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 0f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, 0.55f, -1f)
             }
             '7' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
             }
             '8' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
-                seg(0.55f, -1f, -0.55f, -1f); seg(-0.55f, -1f, -0.55f, 1f); seg(-0.55f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, -1f, -0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, -0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, 0.55f, 0f)
             }
             '9' -> {
-                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
-                seg(-0.55f, 1f, -0.55f, 0f); seg(-0.55f, 0f, 0.55f, 0f); seg(-0.55f, -1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, 0.55f, 1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, 0.55f, 1f, 0.55f, -1f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 1f, -0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, 0f, 0.55f, 0f)
+                drawDebugGlyphSeg(cx, y, cz, rx, rz, ux, uz, size, lineW, r, g, b, a, -0.55f, -1f, 0.55f, -1f)
             }
         }
     }
@@ -1811,15 +2459,18 @@ class IsometricGLRenderer(
     private fun drawDebugBoxOutline(cx: Float, y: Float, cz: Float, yaw: Float, halfW: Float, halfD: Float, w: Float, r: Float, g: Float, b: Float, a: Float) {
         val cy = cos(yaw)
         val sy = sin(yaw)
-        fun pt(lx: Float, lz: Float): Pair<Float, Float> = (cx + lx * cy + lz * sy) to (cz - lx * sy + lz * cy)
-        val p0 = pt(-halfW, -halfD)
-        val p1 = pt(halfW, -halfD)
-        val p2 = pt(halfW, halfD)
-        val p3 = pt(-halfW, halfD)
-        drawDebugLine(p0.first, y, p0.second, p1.first, y, p1.second, w, r, g, b, a)
-        drawDebugLine(p1.first, y, p1.second, p2.first, y, p2.second, w, r, g, b, a)
-        drawDebugLine(p2.first, y, p2.second, p3.first, y, p3.second, w, r, g, b, a)
-        drawDebugLine(p3.first, y, p3.second, p0.first, y, p0.second, w, r, g, b, a)
+        val p0x = cx + (-halfW) * cy + (-halfD) * sy
+        val p0z = cz - (-halfW) * sy + (-halfD) * cy
+        val p1x = cx + halfW * cy + (-halfD) * sy
+        val p1z = cz - halfW * sy + (-halfD) * cy
+        val p2x = cx + halfW * cy + halfD * sy
+        val p2z = cz - halfW * sy + halfD * cy
+        val p3x = cx + (-halfW) * cy + halfD * sy
+        val p3z = cz - (-halfW) * sy + halfD * cy
+        drawDebugLine(p0x, y, p0z, p1x, y, p1z, w, r, g, b, a)
+        drawDebugLine(p1x, y, p1z, p2x, y, p2z, w, r, g, b, a)
+        drawDebugLine(p2x, y, p2z, p3x, y, p3z, w, r, g, b, a)
+        drawDebugLine(p3x, y, p3z, p0x, y, p0z, w, r, g, b, a)
     }
 
     private fun drawHero(pose: HeroPose, dt: Float, groundY: Float = 0f) {
@@ -1832,6 +2483,31 @@ class IsometricGLRenderer(
             dtRaw = dt,
             generationId = simulation.floor.generationId
         )
+    }
+
+    private fun drawObstaclePartBox(
+        o: ObstacleSim, cy: Float, sy: Float,
+        breaking: Boolean, bt: Float, shakeX: Float, shakeZ: Float,
+        scaleFade: Float, dropY: Float, spreadMul: Float,
+        ox: Float, oy: Float, oz: Float, sx: Float, syDim: Float, sz: Float,
+        texId: Int, r: Float, g: Float, b: Float, spec: Float,
+        extraYaw: Float = 0f, pitchDeg: Float = 0f, rollDeg: Float = 0f
+    ) {
+        val lox = ox * spreadMul
+        val loz = oz * spreadMul
+        val wx = o.x + shakeX + lox * cy + loz * sy
+        val wz = o.z + shakeZ - lox * sy + loz * cy
+        val wy = (oy * scaleFade - dropY).coerceAtLeast(0.03f)
+        val bPitch = if (breaking) pitchDeg + (if (oz >= 0f) 1f else -1f) * bt * 58f else pitchDeg
+        val bRoll = if (breaking) rollDeg + (if (ox >= 0f) -1f else 1f) * bt * 48f else rollDeg
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, wx, wy, wz)
+        val yDeg = (o.rotY + extraYaw) * (180f / PI.toFloat())
+        if (yDeg != 0f) Matrix.rotateM(modelMatrix, 0, yDeg, 0f, 1f, 0f)
+        if (bPitch != 0f) Matrix.rotateM(modelMatrix, 0, bPitch, 1f, 0f, 0f)
+        if (bRoll != 0f) Matrix.rotateM(modelMatrix, 0, bRoll, 0f, 0f, 1f)
+        Matrix.scaleM(modelMatrix, 0, sx * scaleFade, syDim * scaleFade, sz * scaleFade)
+        lit.draw(cube, modelMatrix, activeVp, texId, r, g, b, spec, if (o.hitShake > 0.08f && !breaking) 0.18f else 0f)
     }
 
     private fun drawObstacle(o: ObstacleSim, time: Float) {
@@ -1848,49 +2524,19 @@ class IsometricGLRenderer(
         val spreadMul = if (breaking) 1f + bt * 0.95f else 1f
         val cy = cos(o.rotY)
         val sy = sin(o.rotY)
-        fun partBox(ox: Float, oy: Float, oz: Float, sx: Float, syDim: Float, sz: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float, extraYaw: Float = 0f, pitchDeg: Float = 0f, rollDeg: Float = 0f) {
-            val lox = ox * spreadMul
-            val loz = oz * spreadMul
-            val wx = o.x + shakeX + lox * cy + loz * sy
-            val wz = o.z + shakeZ - lox * sy + loz * cy
-            val wy = (oy * scaleFade - dropY).coerceAtLeast(0.03f)
-            val bPitch = if (breaking) pitchDeg + (if (oz >= 0f) 1f else -1f) * bt * 58f else pitchDeg
-            val bRoll = if (breaking) rollDeg + (if (ox >= 0f) -1f else 1f) * bt * 48f else rollDeg
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, wx, wy, wz)
-            val yDeg = (o.rotY + extraYaw) * (180f / PI.toFloat())
-            if (yDeg != 0f) Matrix.rotateM(modelMatrix, 0, yDeg, 0f, 1f, 0f)
-            if (bPitch != 0f) Matrix.rotateM(modelMatrix, 0, bPitch, 1f, 0f, 0f)
-            if (bRoll != 0f) Matrix.rotateM(modelMatrix, 0, bRoll, 0f, 0f, 1f)
-            Matrix.scaleM(modelMatrix, 0, sx * scaleFade, syDim * scaleFade, sz * scaleFade)
-            lit.draw(cube, modelMatrix, activeVp, texId, r, g, b, spec, if (o.hitShake > 0.08f && !breaking) 0.18f else 0f)
-        }
 
         val w = o.halfW * 2f
         val d = o.halfD * 2f
         when (o.kind) {
             ObstacleKind.RUBBLE -> {
-                // Dark crushed stone base + stacked tilted masonry slabs
-                partBox(0f, 0.11f, 0f, w * 0.96f, 0.22f, d * 0.96f, textures.stoneFloor, 0.46f, 0.43f, 0.40f, 0.04f)
-                partBox(-w * 0.22f, 0.24f, -d * 0.10f, w * 0.46f, 0.30f, d * 0.54f, textures.stoneWall, 0.62f, 0.58f, 0.54f, 0.06f, 0.25f, 8f, -11f)
-                partBox(w * 0.20f, 0.22f, d * 0.12f, w * 0.42f, 0.26f, d * 0.48f, textures.stoneWall, 0.54f, 0.50f, 0.46f, 0.05f, -0.35f, -10f, 12f)
-                partBox(0.02f, 0.38f, -0.02f, w * 0.34f, 0.22f, d * 0.38f, textures.stoneWall, 0.70f, 0.66f, 0.60f, 0.08f, 0.52f, 14f, 9f)
-                partBox(-w * 0.14f, 0.14f, d * 0.30f, w * 0.24f, 0.16f, d * 0.26f, textures.stoneFloor, 0.50f, 0.46f, 0.44f, 0.04f, 0.9f, -6f, 5f)
+                drawObstaclePartBox(o, cy, sy, breaking, bt, shakeX, shakeZ, scaleFade, dropY, spreadMul, 0f, 0.11f, 0f, w * 0.96f, 0.22f, d * 0.96f, textures.stoneFloor, 0.46f, 0.43f, 0.40f, 0.04f)
+                drawObstaclePartBox(o, cy, sy, breaking, bt, shakeX, shakeZ, scaleFade, dropY, spreadMul, -w * 0.22f, 0.24f, -d * 0.10f, w * 0.46f, 0.30f, d * 0.54f, textures.stoneWall, 0.62f, 0.58f, 0.54f, 0.06f, 0.25f, 8f, -11f)
+                drawObstaclePartBox(o, cy, sy, breaking, bt, shakeX, shakeZ, scaleFade, dropY, spreadMul, w * 0.20f, 0.22f, d * 0.12f, w * 0.42f, 0.26f, d * 0.48f, textures.stoneWall, 0.54f, 0.50f, 0.46f, 0.05f, -0.35f, -10f, 12f)
+                drawObstaclePartBox(o, cy, sy, breaking, bt, shakeX, shakeZ, scaleFade, dropY, spreadMul, 0.02f, 0.38f, -0.02f, w * 0.34f, 0.22f, d * 0.38f, textures.stoneWall, 0.70f, 0.66f, 0.60f, 0.08f, 0.52f, 14f, 9f)
+                drawObstaclePartBox(o, cy, sy, breaking, bt, shakeX, shakeZ, scaleFade, dropY, spreadMul, -w * 0.14f, 0.14f, d * 0.30f, w * 0.24f, 0.16f, d * 0.26f, textures.stoneFloor, 0.50f, 0.46f, 0.44f, 0.04f, 0.9f, -6f, 5f)
             }
             else -> envRenderer.drawLevel1Obstacle(lit, activeVp, o, simulation.floor.terrainHeightAtSim(o.x, o.z), time)
         }
-    }
-
-    private fun drawPart(
-        baseX: Float, baseY: Float, baseZ: Float, yawRad: Float,
-        ox: Float, oy: Float, oz: Float, localYaw: Float,
-        sx: Float, sy: Float, sz: Float,
-        r: Float, g: Float, b: Float, spec: Float, hitFlash: Float
-    ) {
-        val cy = cos(yawRad); val syYaw = sin(yawRad)
-        val wx = baseX + ox * cy + oz * syYaw
-        val wz = baseZ - ox * syYaw + oz * cy
-        drawBox(wx, baseY + oy, wz, yawRad + localYaw, sx, sy, sz, textures.white, r, g, b, spec, hitFlash)
     }
 
     private fun drawStaticLit(mesh: GlMesh, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
@@ -1920,6 +2566,12 @@ class IsometricGLRenderer(
         lit.draw(cylinder, modelMatrix, activeVp, texId, r, g, b, spec, 0f)
     }
 
+    private fun drawUnlitMesh(mesh: GlMesh) {
+        if (mesh.vertexCount == 0) return
+        mesh.drawUnlit(unlit)
+        perfProfiler.recordCurrentStageDraw(1, mesh.vertexCount / 3)
+    }
+
     private fun drawGroundSprite(
         x: Float, y: Float, z: Float, sx: Float, sz: Float, yawRad: Float,
         texId: Int, r: Float, g: Float, b: Float, a: Float
@@ -1932,7 +2584,7 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        groundQuad.drawUnlit(unlit)
+        drawUnlitMesh(groundQuad)
     }
 
     private fun drawVerticalSprite(
@@ -1947,7 +2599,7 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        verticalQuad.drawUnlit(unlit)
+        drawUnlitMesh(verticalQuad)
     }
 
     private fun drawRing(x: Float, y: Float, z: Float, radius: Float, r: Float, g: Float, b: Float, a: Float) {
@@ -1958,7 +2610,7 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
-        fullRing.drawUnlit(unlit)
+        drawUnlitMesh(fullRing)
     }
 
     private fun drawSector(
@@ -1975,12 +2627,14 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniform4f(unlit.uColor, r, g, b, a)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
-        mesh.drawUnlit(unlit)
+        drawUnlitMesh(mesh)
     }
 
     private fun drawSoftParticles(camBillboardYaw: Float, isLevel1: Boolean = false) {
         val floor = simulation.floor
-        for (pt in simulation.particles) {
+        val particles = simulation.particles
+        for (pti in particles.indices) {
+            val pt = particles[pti]
             if (pt.kind != ParticleKind.DUST && pt.kind != ParticleKind.SMOKE && pt.kind != ParticleKind.MIST) continue
             val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
             val env = if (frac > 0.80f) (1f - frac) / 0.20f else frac / 0.80f
@@ -2009,7 +2663,7 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glUniform4f(unlit.uColor, pt.r, pt.g, pt.b, (pt.alpha * frac).coerceIn(0f, 1f))
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
-        cube.drawUnlit(unlit)
+        drawUnlitMesh(cube)
     }
 
     private fun drawSlashEffect(s: com.example.game.SlashEffectSim, groundOffset: Float = 0f) {
@@ -2032,15 +2686,13 @@ class IsometricGLRenderer(
                 Matrix.scaleM(modelMatrix, 0, width, 1f, len)
                 Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
                 GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
-                groundQuad.drawUnlit(unlit)
+                drawUnlitMesh(groundQuad)
             }
             return
         }
         val mesh = if (s.fullCircle) fullRing else slashArc
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, s.x, s.height + groundOffset, s.z)
-        // Rotate by hero yaw, tilt slash plane (diagonal or vertical overhead), THEN sweep along that plane
-        // so vertical chops travel cleanly top-to-bottom without sideways wobble.
         Matrix.rotateM(modelMatrix, 0, s.yaw * (180f / PI.toFloat()), 0f, 1f, 0f)
         if (!s.fullCircle && s.tiltDeg != 0f) {
             Matrix.rotateM(modelMatrix, 0, s.tiltDeg, 0f, 0f, 1f)
@@ -2057,25 +2709,41 @@ class IsometricGLRenderer(
         GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.slashStreak)
         GLES20.glUniform4f(unlit.uColor, s.r, s.g, s.b, alpha)
-        mesh.drawUnlit(unlit)
+        drawUnlitMesh(mesh)
     }
 
-    private fun rarityRgb(rarity: ItemRarity): Triple<Float, Float, Float> = when (rarity) {
-        ItemRarity.WORN -> Triple(0.68f, 0.64f, 0.60f)
-        ItemRarity.FORGED -> Triple(0.82f, 0.86f, 0.92f)
-        ItemRarity.MASTERWORK -> Triple(0.92f, 0.70f, 0.26f)
-        ItemRarity.RELIC -> Triple(0.92f, 0.30f, 0.22f)
+    private fun rarityR(rarity: ItemRarity): Float = when (rarity) {
+        ItemRarity.WORN -> 0.68f
+        ItemRarity.FORGED -> 0.82f
+        ItemRarity.MASTERWORK -> 0.92f
+        ItemRarity.RELIC -> 0.92f
     }
 
-    private fun projectWorldToNormScreen(wx: Float, wy: Float, wz: Float): Pair<Float, Float>? {
+    private fun rarityG(rarity: ItemRarity): Float = when (rarity) {
+        ItemRarity.WORN -> 0.64f
+        ItemRarity.FORGED -> 0.86f
+        ItemRarity.MASTERWORK -> 0.70f
+        ItemRarity.RELIC -> 0.30f
+    }
+
+    private fun rarityB(rarity: ItemRarity): Float = when (rarity) {
+        ItemRarity.WORN -> 0.60f
+        ItemRarity.FORGED -> 0.92f
+        ItemRarity.MASTERWORK -> 0.26f
+        ItemRarity.RELIC -> 0.22f
+    }
+
+    private fun projectWorldToNormScreenInto(wx: Float, wy: Float, wz: Float, outXY: FloatArray): Boolean {
         tmpVecIn[0] = wx; tmpVecIn[1] = wy; tmpVecIn[2] = wz; tmpVecIn[3] = 1f
         Matrix.multiplyMV(tmpVecOut, 0, vpMatrix, 0, tmpVecIn, 0)
         val w = tmpVecOut[3]
-        if (w <= 0.05f) return null
+        if (w <= 0.05f) return false
         val nx = (tmpVecOut[0] / w) * 0.5f + 0.5f
         val ny = 0.5f - (tmpVecOut[1] / w) * 0.5f
-        if (nx < -0.1f || nx > 1.1f || ny < -0.1f || ny > 1.1f) return null
-        return nx to ny
+        if (nx < -0.1f || nx > 1.1f || ny < -0.1f || ny > 1.1f) return false
+        outXY[0] = nx
+        outXY[1] = ny
+        return true
     }
 }
 

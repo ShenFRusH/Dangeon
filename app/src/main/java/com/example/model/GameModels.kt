@@ -589,6 +589,37 @@ sealed interface InteractPrompt {
     data class LightTorch(val torchX: Float, val torchZ: Float) : InteractPrompt
 }
 
+data class PerfMetricsSnapshot(
+    val fps: Int = 0,
+    val frameAvgMs: Float = 0f,
+    val frameP95Ms: Float = 0f,
+    val prepMs: Float = 0f,
+    val shadowMs: Float = 0f,
+    val opaqueMs: Float = 0f,
+    val actorsMs: Float = 0f,
+    val transparentMs: Float = 0f,
+    val fogMs: Float = 0f,
+    val overlaysMs: Float = 0f,
+    val shadowDrawCalls: Int = 0,
+    val shadowTris: Int = 0,
+    val opaqueDrawCalls: Int = 0,
+    val opaqueTris: Int = 0,
+    val actorsDrawCalls: Int = 0,
+    val actorsTris: Int = 0,
+    val transparentDrawCalls: Int = 0,
+    val transparentTris: Int = 0,
+    val fogDrawCalls: Int = 0,
+    val fogTris: Int = 0,
+    val overlaysDrawCalls: Int = 0,
+    val overlaysTris: Int = 0,
+    val totalDrawCalls: Int = 0,
+    val totalTriangles: Int = 0,
+    val visibleObjects: Int = 0,
+    val activeDynamicLights: Int = 0,
+    val gcCountDelta: Int = 0,
+    val allocRateKBPerSec: Float = 0f
+)
+
 data class Level1DebugSnapshot(
     val seed: Long = 0L,
     val gridWidth: Int = 0,
@@ -740,7 +771,8 @@ data class HudSnapshot(
     val torchSwapFrac: Float = 0f,
     val isLevel1PrototypeEnded: Boolean = false,
     val level1FadeAlpha: Float = 0f,
-    val level1Debug: Level1DebugSnapshot? = null
+    val level1Debug: Level1DebugSnapshot? = null,
+    val perfMetrics: PerfMetricsSnapshot? = null
 )
 
 data class LevelUpOffer(

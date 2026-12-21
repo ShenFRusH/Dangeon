@@ -21,6 +21,7 @@ class LitProgram {
     val aPos: Int
     val aNormal: Int
     val aUv: Int
+    val aColor: Int
 
     val uMvp: Int
     val uModel: Int
@@ -38,6 +39,9 @@ class LitProgram {
     val uLightPos: Int
     val uLightColor: Int
     val uLightRadius: Int
+    val uLightCount: Int
+    val uLightShaderOpt: Int
+    val uNormalMapsEnabled: Int
     val uSpecStrength: Int
     val uHitFlash: Int
     val uFogStart: Int
@@ -82,9 +86,18 @@ class LitProgram {
     var activeShadowProgram: ShadowProgram? = null
     var drawCalls: Int = 0
         private set
+    var triangleCount: Int = 0
+        private set
+    var shadowDrawCalls: Int = 0
+        private set
+    var shadowTriangleCount: Int = 0
+        private set
 
     fun resetDrawCalls() {
         drawCalls = 0
+        triangleCount = 0
+        shadowDrawCalls = 0
+        shadowTriangleCount = 0
     }
 
     init {
@@ -95,6 +108,7 @@ class LitProgram {
         aPos = GLES20.glGetAttribLocation(programId, "aPos")
         aNormal = GLES20.glGetAttribLocation(programId, "aNormal")
         aUv = GLES20.glGetAttribLocation(programId, "aUv")
+        aColor = GLES20.glGetAttribLocation(programId, "aColor")
 
         uMvp = GLES20.glGetUniformLocation(programId, "uMvp")
         uModel = GLES20.glGetUniformLocation(programId, "uModel")
@@ -112,6 +126,9 @@ class LitProgram {
         uLightPos = GLES20.glGetUniformLocation(programId, "uLightPos")
         uLightColor = GLES20.glGetUniformLocation(programId, "uLightColor")
         uLightRadius = GLES20.glGetUniformLocation(programId, "uLightRadius")
+        uLightCount = GLES20.glGetUniformLocation(programId, "uLightCount")
+        uLightShaderOpt = GLES20.glGetUniformLocation(programId, "uLightShaderOpt")
+        uNormalMapsEnabled = GLES20.glGetUniformLocation(programId, "uNormalMapsEnabled")
         uSpecStrength = GLES20.glGetUniformLocation(programId, "uSpecStrength")
         uHitFlash = GLES20.glGetUniformLocation(programId, "uHitFlash")
         uFogStart = GLES20.glGetUniformLocation(programId, "uFogStart")
@@ -249,6 +266,8 @@ class LitProgram {
             Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(sp.uMvp, 1, false, scratchMvp, 0)
             mesh.drawShadow(sp)
+            shadowDrawCalls++
+            shadowTriangleCount += mesh.vertexCount / 3
             return
         }
 
@@ -259,6 +278,67 @@ class LitProgram {
             lastSentBackfaceSolid = wantBackfaceSolid
         }
 
+        bindMaterial(texId)
+
+        Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, scratchMvp, 0)
+        GLES20.glUniform3f(uTint, r, g, b)
+        GLES20.glUniform1f(uSpecStrength, spec)
+        GLES20.glUniform1f(uHitFlash, flash)
+        GLES20.glUniform1f(uAlphaCutoff, alphaCutoff)
+        GLES20.glUniform1f(uOpacity, opacity)
+        mesh.drawLit(this)
+        drawCalls++
+        triangleCount += mesh.vertexCount / 3
+    }
+
+    fun drawBatched(
+        mesh: BatchedGlMesh,
+        modelMatrix: FloatArray,
+        vpMatrix: FloatArray,
+        texId: Int,
+        r: Float = 1f,
+        g: Float = 1f,
+        b: Float = 1f,
+        spec: Float = 0.08f,
+        flash: Float = 0f,
+        alphaCutoff: Float = 0f,
+        opacity: Float = 1f
+    ) {
+        if (mesh.vertexCount == 0) return
+        val sp = activeShadowProgram
+        if (sp != null) {
+            Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
+            GLES20.glUniformMatrix4fv(sp.uMvp, 1, false, scratchMvp, 0)
+            mesh.drawShadow(sp)
+            shadowDrawCalls++
+            shadowTriangleCount += mesh.vertexCount / 3
+            return
+        }
+
+        val wantBackfaceSolid = if (cutEnabled && cutBackfaceAllowed && alphaCutoff <= 0.001f) 1f else 0f
+        if (wantBackfaceSolid != lastSentBackfaceSolid) {
+            GLES20.glUniform1f(uCutBackfaceSolid, wantBackfaceSolid)
+            lastSentBackfaceSolid = wantBackfaceSolid
+        }
+
+        bindMaterial(texId)
+
+        Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, scratchMvp, 0)
+        GLES20.glUniform3f(uTint, r, g, b)
+        GLES20.glUniform1f(uSpecStrength, spec)
+        GLES20.glUniform1f(uHitFlash, flash)
+        GLES20.glUniform1f(uAlphaCutoff, alphaCutoff)
+        GLES20.glUniform1f(uOpacity, opacity)
+        mesh.drawLit(this)
+        drawCalls++
+        triangleCount += mesh.vertexCount / 3
+    }
+
+    private fun bindMaterial(texId: Int) {
         if (texId != lastBoundAlbedo) {
             val hasEntry = texId > 0 && texId < normalMapIds.size
             val nId = if (hasEntry && normalMapIds[texId] != 0) normalMapIds[texId] else defaultFlatNormalId
@@ -280,17 +360,6 @@ class LitProgram {
             GLES20.glUniform1f(uMacroNoise, if (macro) 1f else 0f)
             lastBoundAlbedo = texId
         }
-
-        Matrix.multiplyMM(scratchMvp, 0, vpMatrix, 0, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(uMvp, 1, false, scratchMvp, 0)
-        GLES20.glUniform3f(uTint, r, g, b)
-        GLES20.glUniform1f(uSpecStrength, spec)
-        GLES20.glUniform1f(uHitFlash, flash)
-        GLES20.glUniform1f(uAlphaCutoff, alphaCutoff)
-        GLES20.glUniform1f(uOpacity, opacity)
-        mesh.drawLit(this)
-        drawCalls++
     }
 
     fun dispose() {
@@ -305,12 +374,14 @@ class LitProgram {
             attribute vec3 aPos;
             attribute vec3 aNormal;
             attribute vec2 aUv;
+            attribute vec3 aColor;
             uniform mat4 uMvp;
             uniform mat4 uModel;
             uniform mat4 uLightSpace;
             varying vec3 vWorldPos;
             varying vec3 vNormal;
             varying vec2 vUv;
+            varying vec3 vColor;
             varying vec4 vLightSpacePos;
             void main() {
                 vec4 wp = uModel * vec4(aPos, 1.0);
@@ -319,6 +390,7 @@ class LitProgram {
                 float wnLen = max(length(wn), 0.0001);
                 vNormal = wn / wnLen;
                 vUv = aUv;
+                vColor = aColor;
                 vLightSpacePos = uLightSpace * wp;
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
@@ -349,6 +421,9 @@ uniform vec3 uKeyLightDir;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform float uLightRadius[8];
+uniform int uLightCount;
+uniform float uLightShaderOpt;
+uniform float uNormalMapsEnabled;
 uniform float uSpecStrength;
 uniform float uHitFlash;
 uniform float uFogStart;
@@ -372,6 +447,7 @@ uniform float uCutBackfaceSolid;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec2 vUv;
+varying vec3 vColor;
 varying vec4 vLightSpacePos;
 
 float hash21(vec2 p) {
@@ -503,12 +579,12 @@ void main() {
     }
     vec4 texel = texture2D(uTex, vUv);
     if (uAlphaCutoff > 0.001 && texel.a < uAlphaCutoff) discard;
-    vec3 albedoSrgb = clamp(texel.rgb * uTint, 0.0, 1.0);
+    vec3 albedoSrgb = clamp(texel.rgb * uTint * vColor, 0.0, 1.0);
     vec3 albedo = pow(max(albedoSrgb, vec3(0.0001)), vec3(2.2));
 
     vec3 geomN = normalize(vNormal);
     vec3 N = geomN;
-    if (uNormalScale > 0.001) {
+    if (uNormalMapsEnabled > 0.5 && uNormalScale > 0.001) {
         vec3 mapN = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
         mapN.xy *= uNormalScale;
         N = perturbNormal(geomN, vWorldPos, vUv, normalize(mapN));
@@ -573,11 +649,13 @@ void main() {
     vec3 warmBounce = vec3(0.0);
     float lightScale = 4.4;
     for (int i = 0; i < 8; i++) {
+        if (uLightShaderOpt > 0.5 && i >= uLightCount) break;
         float rad = uLightRadius[i];
         if (rad > 0.01) {
             vec3 toL = uLightPos[i] - vWorldPos;
-            float dist = length(toL);
-            if (dist < rad) {
+            float distSq = dot(toL, toL);
+            if (distSq < rad * rad) {
+                float dist = sqrt(distSq);
                 vec3 L = toL / max(dist, 0.001);
                 float normD = dist / rad;
                 float s = clamp(1.0 - normD, 0.0, 1.0);
@@ -726,6 +804,9 @@ class TerrainProgram {
     val uLightPos: Int
     val uLightColor: Int
     val uLightRadius: Int
+    val uLightCount: Int
+    val uLightShaderOpt: Int
+    val uNormalMapsEnabled: Int
     val uFogStart: Int
     val uFogEnd: Int
     val uShadowStrength: Int
@@ -769,6 +850,9 @@ class TerrainProgram {
         uLightPos = GLES20.glGetUniformLocation(programId, "uLightPos")
         uLightColor = GLES20.glGetUniformLocation(programId, "uLightColor")
         uLightRadius = GLES20.glGetUniformLocation(programId, "uLightRadius")
+        uLightCount = GLES20.glGetUniformLocation(programId, "uLightCount")
+        uLightShaderOpt = GLES20.glGetUniformLocation(programId, "uLightShaderOpt")
+        uNormalMapsEnabled = GLES20.glGetUniformLocation(programId, "uNormalMapsEnabled")
         uFogStart = GLES20.glGetUniformLocation(programId, "uFogStart")
         uFogEnd = GLES20.glGetUniformLocation(programId, "uFogEnd")
         uShadowStrength = GLES20.glGetUniformLocation(programId, "uShadowStrength")
@@ -841,6 +925,9 @@ uniform vec3 uKeyLightDir;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightColor[8];
 uniform float uLightRadius[8];
+uniform int uLightCount;
+uniform float uLightShaderOpt;
+uniform float uNormalMapsEnabled;
 uniform float uFogStart;
 uniform float uFogEnd;
 uniform float uShadowStrength;
@@ -968,7 +1055,7 @@ void main() {
     }
 
     vec3 geomN = normalize(vNormal);
-    vec3 N = perturbNormal(geomN, vWorldPos, vUv, mapN);
+    vec3 N = (uNormalMapsEnabled > 0.5) ? perturbNormal(geomN, vWorldPos, vUv, mapN) : geomN;
 
     float roughness = clamp(0.72 * w.x + 0.88 * w.y + 0.78 * w.z + 0.22 * w.w, 0.14, 0.94);
     vec3 V = normalize(uCameraPos - vWorldPos);
@@ -986,11 +1073,13 @@ void main() {
     float specBoost = (1.0 - roughness) * 0.42;
 
     for (int i = 0; i < 8; i++) {
+        if (uLightShaderOpt > 0.5 && i >= uLightCount) break;
         float rad = uLightRadius[i];
         if (rad > 0.01) {
             vec3 toL = uLightPos[i] - vWorldPos;
-            float dist = length(toL);
-            if (dist < rad) {
+            float distSq = dot(toL, toL);
+            if (distSq < rad * rad) {
+                float dist = sqrt(distSq);
                 vec3 L = toL / max(dist, 0.001);
                 float normD = dist / rad;
                 float s = clamp(1.0 - normD, 0.0, 1.0);
@@ -1052,6 +1141,8 @@ class GroundFogProgram {
     val uHeroClearRadius: Int
     val uDriftSpeed: Int
     val uFogTint: Int
+    val uNoiseTex: Int
+    val uUseNoiseTex: Int
 
     init {
         val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
@@ -1068,6 +1159,8 @@ class GroundFogProgram {
         uHeroClearRadius = GLES20.glGetUniformLocation(programId, "uHeroClearRadius")
         uDriftSpeed = GLES20.glGetUniformLocation(programId, "uDriftSpeed")
         uFogTint = GLES20.glGetUniformLocation(programId, "uFogTint")
+        uNoiseTex = GLES20.glGetUniformLocation(programId, "uNoiseTex")
+        uUseNoiseTex = GLES20.glGetUniformLocation(programId, "uUseNoiseTex")
     }
 
     fun dispose() {
@@ -1097,6 +1190,8 @@ class GroundFogProgram {
             uniform float uHeroClearRadius;
             uniform float uDriftSpeed;
             uniform vec3 uFogTint;
+            uniform sampler2D uNoiseTex;
+            uniform float uUseNoiseTex;
             varying vec3 vWorldPos;
 
             float hash21(vec2 p) {
@@ -1120,7 +1215,12 @@ class GroundFogProgram {
                 float t = uTime * uDriftSpeed;
                 vec2 p1 = vWorldPos.xz * 0.12 + vec2(t * 0.038, -t * 0.025);
                 vec2 p2 = vWorldPos.xz * 0.27 - vec2(t * 0.022, t * 0.019);
-                float n = valueNoise(p1) * 0.62 + valueNoise(p2) * 0.38;
+                float n;
+                if (uUseNoiseTex > 0.5) {
+                    n = texture2D(uNoiseTex, p1 * 0.22).r * 0.62 + texture2D(uNoiseTex, p2 * 0.22).r * 0.38;
+                } else {
+                    n = valueNoise(p1) * 0.62 + valueNoise(p2) * 0.38;
+                }
                 float wispy = smoothstep(0.12, 0.70, n);
                 float dist = length(vWorldPos.xz - uHeroPos.xz);
                 float heroClear = (uHeroClearRadius > 0.01) ? smoothstep(uHeroClearRadius * 0.22, uHeroClearRadius, dist) : 1.0;

@@ -3,6 +3,7 @@ package com.example.gl
 import android.opengl.GLES20
 import com.example.game.CryptData
 import com.example.game.DungeonFloor
+import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1Data
 import com.example.game.StorehouseData
 import com.example.game.TILE_FLOOR
@@ -47,6 +48,10 @@ class GlMesh(data: FloatArray) {
         GLES20.glVertexAttribPointer(prog.aNormal, 3, GLES20.GL_FLOAT, false, 32, 12)
         GLES20.glEnableVertexAttribArray(prog.aUv)
         GLES20.glVertexAttribPointer(prog.aUv, 2, GLES20.GL_FLOAT, false, 32, 24)
+        if (prog.aColor >= 0) {
+            GLES20.glDisableVertexAttribArray(prog.aColor)
+            GLES20.glVertexAttrib3f(prog.aColor, 1f, 1f, 1f)
+        }
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount)
     }
 
@@ -150,6 +155,11 @@ class TerrainGlMesh(data: FloatArray) {
 
 class CemeteryMeshSet(
     val terrainMesh: TerrainGlMesh,
+    val terrainChunks: List<TerrainChunk>,
+    val spatialGrid: Level1SpatialGrid,
+    val staticBatches: List<StaticBatchChunk>,
+    val fenceCache: FenceMeshCache,
+    val treeCache: TreeMeshCache,
     val cryptWallNorth: GlMesh,
     val cryptWallSouth: GlMesh,
     val cryptWallWest: GlMesh,
@@ -166,6 +176,10 @@ class CemeteryMeshSet(
 ) {
     fun dispose() {
         terrainMesh.dispose()
+        for (ch in terrainChunks) ch.dispose()
+        for (sb in staticBatches) sb.dispose()
+        fenceCache.dispose()
+        treeCache.dispose()
         cryptWallNorth.dispose()
         cryptWallSouth.dispose()
         cryptWallWest.dispose()
@@ -285,11 +299,15 @@ object MeshBuilder {
     }
 
     /**
-     * Builds the Level 1 cemetery terrain heightmap mesh and continuous masonry building shells.
+     * Builds the Level 1 cemetery terrain heightmap mesh, 16x16 terrain chunks, 14x14 spatial grid,
+     * static chunk batches, merged fence/tree caches, and continuous masonry building shells.
      * Converts pure logic/generator coordinates `(x, y, zUp)` -> OpenGL `(x, yUp=zUp, z=y)`.
      */
-    fun buildCemeteryMeshes(level1: Level1Data): CemeteryMeshSet {
-        val terrain = TerrainVertexAcc(level1.heightSamplesW * level1.heightSamplesH * 72)
+    fun buildCemeteryMeshes(
+        level1: Level1Data,
+        floor: DungeonFloor,
+        textures: TextureAtlas
+    ): CemeteryMeshSet {
         val wCount = level1.heightSamplesW
         val hCount = level1.heightSamplesH
         val step = level1.sampleStepMeters
@@ -303,14 +321,14 @@ object MeshBuilder {
         val holeMinX = crypt.doorX - stairHalfW
         val holeMaxX = crypt.doorX + stairHalfW
 
-        fun emitTerrainVert(sx: Int, sy: Int) {
+        fun emitTerrainVert(acc: TerrainVertexAcc, sx: Int, sy: Int) {
             val wx = sx * step - skirt
             val wy = sy * step - skirt
             val wz = level1.heightGrid[sy * wCount + sx]
             val (nx, ny, nz) = level1.terrainNormalXyz(wx, wy)
             val wi = (sy * wCount + sx) * 4
             // X/Y/+Z -> GL (x, zUp, y)
-            terrain.vert(
+            acc.vert(
                 wx, wz, wy,
                 nx, nz, ny,
                 wx * uvScale, wy * uvScale,
@@ -321,21 +339,71 @@ object MeshBuilder {
             )
         }
 
-        for (sy in 0 until hCount - 1) {
-            val cy = (sy + 0.5f) * step - skirt
-            for (sx in 0 until wCount - 1) {
-                val cx = (sx + 0.5f) * step - skirt
-                if (cx in holeMinX..holeMaxX && cy in stairMinY..stairMaxY) {
-                    continue
+        fun fillTerrainRange(acc: TerrainVertexAcc, sx0: Int, sx1: Int, sy0: Int, sy1: Int): Int {
+            var tris = 0
+            for (sy in sy0 until sy1) {
+                val cy = (sy + 0.5f) * step - skirt
+                for (sx in sx0 until sx1) {
+                    val cx = (sx + 0.5f) * step - skirt
+                    if (cx in holeMinX..holeMaxX && cy in stairMinY..stairMaxY) {
+                        continue
+                    }
+                    emitTerrainVert(acc, sx, sy)
+                    emitTerrainVert(acc, sx, sy + 1)
+                    emitTerrainVert(acc, sx + 1, sy + 1)
+                    emitTerrainVert(acc, sx, sy)
+                    emitTerrainVert(acc, sx + 1, sy + 1)
+                    emitTerrainVert(acc, sx + 1, sy)
+                    tris += 2
                 }
-                emitTerrainVert(sx, sy)
-                emitTerrainVert(sx, sy + 1)
-                emitTerrainVert(sx + 1, sy + 1)
-                emitTerrainVert(sx, sy)
-                emitTerrainVert(sx + 1, sy + 1)
-                emitTerrainVert(sx + 1, sy)
+            }
+            return tris
+        }
+
+        val terrain = TerrainVertexAcc(wCount * hCount * 72)
+        fillTerrainRange(terrain, 0, wCount - 1, 0, hCount - 1)
+
+        val chunkBounds = TerrainChunkUtils.computeTerrainChunkGrid(
+            heightSamplesW = wCount,
+            heightSamplesH = hCount,
+            stepMeters = step,
+            skirtMeters = skirt,
+            chunkSizeCells = LEVEL1_CONFIG.terrainChunkSizeCells,
+            samplesPerCell = level1.samplesPerCell
+        )
+        val terrainChunks = ArrayList<TerrainChunk>(chunkBounds.size)
+        for (b in chunkBounds) {
+            val quadCount = (b.maxSx - b.minSx) * (b.maxSy - b.minSy)
+            val cAcc = TerrainVertexAcc((quadCount * 72).coerceAtLeast(128))
+            val triCount = fillTerrainRange(cAcc, b.minSx, b.maxSx, b.minSy, b.maxSy)
+            if (triCount > 0) {
+                terrainChunks.add(
+                    TerrainChunk(
+                        mesh = TerrainGlMesh(cAcc.toArray()),
+                        centerX = b.centerX,
+                        centerZ = b.centerZ,
+                        boundingRadius = b.boundingRadius,
+                        triCount = triCount
+                    )
+                )
             }
         }
+
+        val spatialGrid = Level1SpatialGrid(
+            gridWidthCells = level1.gridWidth,
+            gridHeightCells = level1.gridHeight,
+            cellSizeMeters = level1.cellSize,
+            chunkSizeCells = LEVEL1_CONFIG.spatialChunkSizeCells,
+            braziers = floor.braziers,
+            trees = level1.trees,
+            obstacles = floor.obstacles,
+            natureProps = level1.natureProps,
+            props = floor.props,
+            chests = floor.chests
+        )
+        val staticBatches = buildStaticBatchChunks(level1, floor, textures, spatialGrid)
+        val fenceCache = FenceMeshCache()
+        val treeCache = TreeMeshCache()
 
         val cN = VertexAcc(1024); val cS = VertexAcc(1024); val cW = VertexAcc(1024); val cE = VertexAcc(1024)
         val cPit = VertexAcc(1024)
@@ -350,6 +418,11 @@ object MeshBuilder {
 
         return CemeteryMeshSet(
             terrainMesh = TerrainGlMesh(terrain.toArray()),
+            terrainChunks = terrainChunks,
+            spatialGrid = spatialGrid,
+            staticBatches = staticBatches,
+            fenceCache = fenceCache,
+            treeCache = treeCache,
             cryptWallNorth = GlMesh(cN.toArray()),
             cryptWallSouth = GlMesh(cS.toArray()),
             cryptWallWest = GlMesh(cW.toArray()),

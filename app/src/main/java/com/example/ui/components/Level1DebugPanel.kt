@@ -308,10 +308,10 @@ fun Level1DebugPanel(
                     DebugSliderRow(
                         label = stringResource(R.string.debug_max_lights, debugState.maxDynamicLights),
                         value = debugState.maxDynamicLights.toFloat(),
-                        valueRange = 1f..8f,
-                        steps = 6,
+                        valueRange = 0f..8f,
+                        steps = 7,
                         tag = "debug_slider_max_lights",
-                        onChange = { onUpdateDebugState(debugState.copy(maxDynamicLights = it.roundToInt().coerceIn(1, 8))) }
+                        onChange = { onUpdateDebugState(debugState.copy(maxDynamicLights = it.roundToInt().coerceIn(0, 8))) }
                     )
 
                     // Toggles (v1.2.1)
@@ -359,6 +359,113 @@ fun Level1DebugPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (snapshot.cutActive) TorchEmber else PositiveGreen
                         )
+                    }
+
+                    // ES 2.0 Performance & Profiling Switches (v1.2.7)
+                    Surface(
+                        color = CharcoalIron.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(1.dp, BrassDim.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("debug_perf_section")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.debug_perf_section).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_hud_toggle),
+                                checked = debugState.perfDebugHudEnabled,
+                                tag = "debug_toggle_perf_hud",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfDebugHudEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_shadows_toggle),
+                                checked = debugState.perfShadowsEnabled,
+                                tag = "debug_toggle_perf_shadows",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfShadowsEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_normal_maps_toggle),
+                                checked = debugState.perfNormalMapsEnabled,
+                                tag = "debug_toggle_perf_normals",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfNormalMapsEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_fences_toggle),
+                                checked = debugState.perfFencesEnabled,
+                                tag = "debug_toggle_perf_fences",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfFencesEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_trees_toggle),
+                                checked = debugState.perfTreesEnabled,
+                                tag = "debug_toggle_perf_trees",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfTreesEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_enemies_toggle),
+                                checked = debugState.perfEnemiesEnabled,
+                                tag = "debug_toggle_perf_enemies",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfEnemiesEnabled = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_merged_fence_toggle),
+                                checked = debugState.perfMergedFence,
+                                tag = "debug_toggle_perf_merged_fence",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfMergedFence = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_merged_trees_toggle),
+                                checked = debugState.perfMergedTrees,
+                                tag = "debug_toggle_perf_merged_trees",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfMergedTrees = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_chunk_culling_toggle),
+                                checked = debugState.perfChunkCulling,
+                                tag = "debug_toggle_perf_chunk_culling",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfChunkCulling = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_terrain_chunks_toggle),
+                                checked = debugState.perfTerrainChunks,
+                                tag = "debug_toggle_perf_terrain_chunks",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfTerrainChunks = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_fog_opt_toggle),
+                                checked = debugState.perfFogOptimized,
+                                tag = "debug_toggle_perf_fog_opt",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfFogOptimized = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_shadow_opt_toggle),
+                                checked = debugState.perfShadowOpt,
+                                tag = "debug_toggle_perf_shadow_opt",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfShadowOpt = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_light_opt_toggle),
+                                checked = debugState.perfLightShaderOpt,
+                                tag = "debug_toggle_perf_light_opt",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfLightShaderOpt = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_static_batching_toggle),
+                                checked = debugState.perfStaticBatching,
+                                tag = "debug_toggle_perf_static_batching",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfStaticBatching = it)) }
+                            )
+                        }
                     }
 
                     // Copy config + reset defaults

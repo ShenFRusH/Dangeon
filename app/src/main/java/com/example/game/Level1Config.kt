@@ -137,7 +137,19 @@ data class Level1Config(
     // Melee Auto-Aim (v1.2.1)
     val autoAimExtraRangeCells: Float = 1.0f,
     val autoAimConeHalfDeg: Float = 45.0f,
-    val autoAimTurnSec: Float = 0.10f
+    val autoAimTurnSec: Float = 0.10f,
+
+    // Culling, Shadow & Chunking Budgets (v1.2.7)
+    val torchCullRadiusMeters: Float = 56.0f,
+    val treeCullRadiusMeters: Float = 34.0f,
+    val obstacleCullRadiusMeters: Float = 34.0f,
+    val propCullRadiusMeters: Float = 30.0f,
+    val chestCullRadiusMeters: Float = 30.0f,
+    val enemyCullRadiusMeters: Float = 38.0f,
+    val shadowRadiusMeters: Float = 8.0f,
+    val shadowRebuildMoveThresholdMeters: Float = 0.25f,
+    val terrainChunkSizeCells: Int = 16,
+    val spatialChunkSizeCells: Int = 14
 ) {
     // Compatibility convenience accessors in meters
     val torchLitLightRadius: Float get() = torchLitLightRadiusCells * cellSizeMeters
@@ -162,7 +174,7 @@ data class Level1Config(
     }
 }
 
-/** Mutable thread-safe runtime debug sliders & visual toggles for Location 1 (v1.2.3). */
+/** Mutable thread-safe runtime debug sliders & visual/perf toggles for Location 1 (v1.2.7). */
 data class Level1RuntimeDebugState(
     val moonIntensity: Float = LEVEL1_CONFIG.moonIntensity,
     val ambientIntensity: Float = LEVEL1_CONFIG.ambientIntensity,
@@ -181,7 +193,25 @@ data class Level1RuntimeDebugState(
     val showCollisions: Boolean = false,
     val showSectorGrid: Boolean = false,
     val showAutoAimRadius: Boolean = false,
-    val showCutDebug: Boolean = false
+    val showCutDebug: Boolean = false,
+
+    // Profiling Debug-HUD (OFF by default) & Scene A/B Toggles
+    val perfDebugHudEnabled: Boolean = false,
+    val perfShadowsEnabled: Boolean = true,
+    val perfNormalMapsEnabled: Boolean = true,
+    val perfFencesEnabled: Boolean = true,
+    val perfTreesEnabled: Boolean = true,
+    val perfEnemiesEnabled: Boolean = true,
+
+    // Optimization Feature Flags (Steps B & C, all ON by default)
+    val perfMergedFence: Boolean = true,
+    val perfMergedTrees: Boolean = true,
+    val perfChunkCulling: Boolean = true,
+    val perfTerrainChunks: Boolean = true,
+    val perfFogOptimized: Boolean = true,
+    val perfShadowOpt: Boolean = true,
+    val perfLightShaderOpt: Boolean = true,
+    val perfStaticBatching: Boolean = true
 ) {
     fun effectiveGroundFogDensity(): Float = if (fogGroundEnabled) fogGroundDensity else 0f
 

@@ -48,9 +48,17 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     val torchTex: Int
     val debris: Int
 
-    // Grave variants 0..5 (256x256 + .obj models)
+    // Grave variants 0..5 (256x256 + .obj models + raw vertex data for static chunk batching)
     val graveTextures: List<Int>
     val graveMeshes: List<GlMesh>
+    val graveRawData: List<FloatArray>
+
+    // Step B/C horizontal POT atlases for 1-draw-call merged fences & trees
+    val oakTreeAtlasTex: Int
+    val spruceTreeAtlasTex: Int
+    val woodFenceAtlasTex: Int
+    val ironFenceAtlasTex: Int
+    val groundNoiseTex: Int
 
     // Enemy textures & gravedigger shovel .obj
     val houndTex: Int
@@ -155,6 +163,7 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
 
         val gravesTexList = ArrayList<Int>(6)
         val gravesMeshList = ArrayList<GlMesh>(6)
+        val gravesRawList = ArrayList<FloatArray>(6)
         for (i in 1..6) {
             val dir = "objects/graves/grave_0$i"
             val (gTex, _) = AssetLoader.loadPbrPair(
@@ -173,12 +182,59 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
             estimatedVramBytes += AssetLoader.estimateTextureVramBytes(256, 256, rgb565 = false, mipmaps = true)
             gravesTexList.add(gTex)
 
-            val mesh = AssetLoader.loadObjMesh(context, "$dir/grave_0$i.obj", convertXyZupToGl = true)
+            val objText = context.assets.open("$dir/grave_0$i.obj").bufferedReader().use { it.readText() }
+            val raw = AssetLoader.parseObjText(objText, convertXyZupToGl = true)
+            gravesRawList.add(raw)
+            val mesh = GlMesh(raw)
             ownedMeshes.add(mesh)
             gravesMeshList.add(mesh)
         }
         graveTextures = gravesTexList
         graveMeshes = gravesMeshList
+        graveRawData = gravesRawList
+
+        // Build horizontal POT atlases for merged trees & fences (keeps OpenGL ES 2.0 to 1 draw call per object)
+        val slotDim = 256
+        oakTreeAtlasTex = buildHorizontalAtlas(
+            context = context,
+            slotAssets = listOf(
+                Triple("textures/objects/oak_bark_albedo.png", Color.rgb(72, 54, 40), false),
+                Triple("textures/objects/oak_foliage_albedo.png", Color.rgb(112, 62, 28), true)
+            ),
+            slotSize = slotDim,
+            hasAlpha = true
+        )
+        spruceTreeAtlasTex = buildHorizontalAtlas(
+            context = context,
+            slotAssets = listOf(
+                Triple("textures/objects/oak_bark_albedo.png", Color.rgb(72, 54, 40), false),
+                Triple("textures/objects/spruce_needles_albedo.png", Color.rgb(42, 58, 38), true)
+            ),
+            slotSize = slotDim,
+            hasAlpha = true
+        )
+        woodFenceAtlasTex = buildHorizontalAtlas(
+            context = context,
+            slotAssets = listOf(
+                Triple("textures/objects/oak_bark_albedo.png", Color.rgb(72, 54, 40), false),
+                Triple("textures/materials/weathered_wood_albedo.png", Color.rgb(88, 64, 44), false),
+                Triple("textures/materials/rusted_iron_albedo.png", Color.rgb(86, 82, 80), false),
+                Triple("textures/objects/wood_fence_albedo.png", Color.rgb(84, 62, 42), false)
+            ),
+            slotSize = slotDim,
+            hasAlpha = false
+        )
+        ironFenceAtlasTex = buildHorizontalAtlas(
+            context = context,
+            slotAssets = listOf(
+                Triple("textures/materials/rusted_iron_albedo.png", Color.rgb(86, 82, 80), false),
+                Triple("textures/objects/iron_fence_albedo.png", Color.rgb(78, 74, 72), false)
+            ),
+            slotSize = slotDim,
+            hasAlpha = false
+        )
+        groundNoiseTex = track(GlTextureHelper.upload2D(createTileableNoiseBitmap(128), repeat = true, mipmap = false))
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(128, 128, rgb565 = false, mipmaps = false)
 
         houndTex = AssetLoader.loadPbrPair(
             context, lit, ::track,
@@ -401,5 +457,96 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         c.drawRect(inset, half + inset, half - inset, size - inset, p)
         c.drawRect(half + inset, half + inset, size - inset, size - inset, p)
         return bmp
+    }
+
+    private fun buildHorizontalAtlas(
+        context: Context,
+        slotAssets: List<Triple<String, Int, Boolean>>,
+        slotSize: Int,
+        hasAlpha: Boolean
+    ): Int {
+        val count = slotAssets.size
+        val atlasW = slotSize * count
+        val atlasH = slotSize
+        val config = if (hasAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        val atlas = Bitmap.createBitmap(atlasW, atlasH, config)
+        val canvas = Canvas(atlas)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        for (i in 0 until count) {
+            val (assetPath, fallbackColor, slotAlpha) = slotAssets[i]
+            val raw = AssetLoader.loadBitmap(context, assetPath, opaqueRgb565 = !slotAlpha)
+            if (raw != null) {
+                val scaled = if (raw.width != slotSize || raw.height != slotSize) {
+                    Bitmap.createScaledBitmap(raw, slotSize, slotSize, true).also { raw.recycle() }
+                } else {
+                    raw
+                }
+                canvas.drawBitmap(scaled, (i * slotSize).toFloat(), 0f, paint)
+                scaled.recycle()
+            } else {
+                paint.color = fallbackColor
+                canvas.drawRect((i * slotSize).toFloat(), 0f, ((i + 1) * slotSize).toFloat(), slotSize.toFloat(), paint)
+            }
+        }
+        estimatedVramBytes += AssetLoader.estimateTextureVramBytes(atlasW, atlasH, rgb565 = !hasAlpha, mipmaps = true)
+        return track(GlTextureHelper.upload2D(atlas, repeat = false, mipmap = true))
+    }
+
+    /** Generates a seamless tileable 2-octave value-noise texture for the optimized ground fog shader. */
+    private fun createTileableNoiseBitmap(size: Int): Bitmap {
+        val grid1 = 8
+        val grid2 = 16
+        val rng = Random(4201)
+        val n1 = FloatArray(grid1 * grid1) { rng.nextFloat() }
+        val n2 = FloatArray(grid2 * grid2) { rng.nextFloat() }
+
+        fun sample(grid: FloatArray, g: Int, u: Float, v: Float): Float {
+            val fx = u * g
+            val fy = v * g
+            val x0 = fx.toInt() % g
+            val y0 = fy.toInt() % g
+            val x1 = (x0 + 1) % g
+            val y1 = (y0 + 1) % g
+            var tx = fx - fx.toInt()
+            var ty = fy - fy.toInt()
+            tx = tx * tx * (3f - 2f * tx)
+            ty = ty * ty * (3f - 2f * ty)
+            val a = grid[y0 * g + x0]
+            val b = grid[y0 * g + x1]
+            val c = grid[y1 * g + x0]
+            val d = grid[y1 * g + x1]
+            val top = a + (b - a) * tx
+            val bot = c + (d - c) * tx
+            return top + (bot - top) * ty
+        }
+
+        val pixels = IntArray(size * size)
+        val inv = 1f / size.toFloat()
+        for (y in 0 until size) {
+            val v = y * inv
+            for (x in 0 until size) {
+                val u = x * inv
+                val lo = sample(n1, grid1, u, v)
+                val hi = sample(n2, grid2, u, v)
+                val gVal = ((lo * 0.65f + hi * 0.35f) * 255f).toInt().coerceIn(0, 255)
+                val aVal = ((sample(n1, grid1, u + 0.37f, v + 0.61f) * 0.6f + sample(n2, grid2, u + 0.19f, v + 0.43f) * 0.4f) * 255f).toInt().coerceIn(0, 255)
+                pixels[y * size + x] = Color.argb(aVal, gVal, hi.times(255f).toInt().coerceIn(0, 255), gVal)
+            }
+        }
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+        return bmp
+    }
+
+    companion object {
+        fun atlasU0(slot: Int, totalSlots: Int): Float {
+            val pad = 0.004f / totalSlots
+            return slot.toFloat() / totalSlots + pad
+        }
+
+        fun atlasU1(slot: Int, totalSlots: Int): Float {
+            val pad = 0.004f / totalSlots
+            return (slot + 1).toFloat() / totalSlots - pad
+        }
     }
 }

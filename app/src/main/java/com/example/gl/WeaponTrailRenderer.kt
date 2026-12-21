@@ -214,13 +214,20 @@ class WeaponTrailRenderer {
         slot.pushSample(nbx, nby, nbz, ntx, nty, ntz, trailLifetime(kind, pose.swingIsHeavy, pose.swingIsSpin))
     }
 
+    var lastDrawCalls: Int = 0
+        private set
+    var lastTriangles: Int = 0
+        private set
+
     /** Standard alpha-blended steel/air smear pass (and piercing thrust wake). */
     fun draw(unlit: UnlitProgram, vpMatrix: FloatArray, textures: TextureAtlas) {
+        lastDrawCalls = 0
+        lastTriangles = 0
         for (i in slots.indices) {
             val slot = slots[i]
             if (slot.count < 2) continue
-            val (r, g, b, a) = baseStyle(slot.weaponKind, slot.isHeavy, slot.isSpin, slot.strength)
-            emitRibbon(unlit, vpMatrix, textures.weaponTrail, slot, innerLerp = 0f, r = r, g = g, b = b, a = a)
+            val style = baseStyle(slot.weaponKind, slot.isHeavy, slot.isSpin, slot.strength)
+            emitRibbon(unlit, vpMatrix, textures.weaponTrail, slot, innerLerp = 0f, r = style[0], g = style[1], b = style[2], a = style[3])
         }
         if (thrustActive) {
             val frac = (1f - thrustAge / thrustMaxAge).coerceIn(0f, 1f)
@@ -230,6 +237,8 @@ class WeaponTrailRenderer {
 
     /** Subtle additive razor-edge glint pass for bladed weapons only (no glow on blunt mace). */
     fun drawGlint(unlit: UnlitProgram, vpMatrix: FloatArray, textures: TextureAtlas) {
+        lastDrawCalls = 0
+        lastTriangles = 0
         for (i in slots.indices) {
             val slot = slots[i]
             if (slot.count < 2 || slot.weaponKind == WeaponKind.MACE) continue
@@ -376,6 +385,8 @@ class WeaponTrailRenderer {
         GLES20.glEnableVertexAttribArray(unlit.aUv)
         GLES20.glVertexAttribPointer(unlit.aUv, 2, GLES20.GL_FLOAT, false, STRIDE_BYTES, 12)
         GLES20.glDrawArrays(mode, 0, vertexCount)
+        lastDrawCalls++
+        lastTriangles += if (mode == GLES20.GL_TRIANGLE_STRIP) (vertexCount - 2).coerceAtLeast(0) else vertexCount / 3
     }
 
     private fun trailLifetime(kind: WeaponKind, isHeavy: Boolean, isSpin: Boolean): Float = when (kind) {

@@ -260,4 +260,26 @@
     <string name="menu_camp_button">Лагерь</string>
     <string name="menu_settings_button">Настройки</string>
     <string name="menu_version_tag">Мрачная осень · v%1$s</string>
+
+    <!-- ES 2.0 Profiler HUD & Perf Switches (v1.2.7) -->
+    <string name="perf_hud_title">Профилировщик ES 2.0</string>
+    <string name="perf_hud_summary">FPS: %1$d · ср. %2$.2f мс · P95 %3$.2f мс</string>
+    <string name="perf_hud_totals">DC: %1$d · Тр: %2$d · Вид: %3$d · Свет: %4$d</string>
+    <string name="perf_hud_gc">GC+%1$d · Аллок: %2$.1f КБ/с</string>
+    <string name="perf_hud_stages">prep %1$.2f · sh %2$.2f(%3$d) · opq %4$.2f(%5$d)\nact %6$.2f(%7$d) · trn %8$.2f(%9$d) · fog %10$.2f(%11$d) · ovl %12$.2f</string>
+    <string name="debug_perf_section">Производительность (ES 2.0)</string>
+    <string name="debug_perf_hud_toggle">Perf Debug-HUD поверх экрана</string>
+    <string name="debug_perf_shadows_toggle">Тени (Shadow Pass)</string>
+    <string name="debug_perf_normal_maps_toggle">Normal Maps</string>
+    <string name="debug_perf_fences_toggle">Заборы</string>
+    <string name="debug_perf_trees_toggle">Деревья</string>
+    <string name="debug_perf_enemies_toggle">Враги</string>
+    <string name="debug_perf_merged_fence_toggle">PERF: Merged Fence (1 DC)</string>
+    <string name="debug_perf_merged_trees_toggle">PERF: Merged Trees (1 DC)</string>
+    <string name="debug_perf_chunk_culling_toggle">PERF: Chunk Culling (14×14)</string>
+    <string name="debug_perf_terrain_chunks_toggle">PERF: Terrain Chunks (16×16)</string>
+    <string name="debug_perf_fog_opt_toggle">PERF: Туман (2 слоя + tex)</string>
+    <string name="debug_perf_shadow_opt_toggle">PERF: Селект. тени (8 м)</string>
+    <string name="debug_perf_light_opt_toggle">PERF: Свет (uLightCount)</string>
+    <string name="debug_perf_static_batching_toggle">PERF: Static Batching (чанками)</string>
 </resources>

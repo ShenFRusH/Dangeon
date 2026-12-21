@@ -2218,5 +2218,106 @@ class DungeonAndRpgTest {
         assertTrue("Hero inside crypt must be occluded by crypt walls/roof", controller.occludedCount >= 5)
         assertTrue("Cutaway must turn on inside crypt", controller.cutActive)
     }
+
+    @Test
+    fun level1PerfOptimizationsProfilerAndDestructiblePreservation() {
+        // 1. Default runtime flags: Debug HUD OFF by default, all Step B/C optimizations ON by default
+        val def = com.example.game.Level1RuntimeDebugState()
+        assertTrue(!def.perfDebugHudEnabled)
+        assertTrue(def.perfShadowsEnabled)
+        assertTrue(def.perfNormalMapsEnabled)
+        assertTrue(def.perfMergedFence)
+        assertTrue(def.perfMergedTrees)
+        assertTrue(def.perfChunkCulling)
+        assertTrue(def.perfTerrainChunks)
+        assertTrue(def.perfFogOptimized)
+        assertTrue(def.perfShadowOpt)
+        assertTrue(def.perfLightShaderOpt)
+        assertTrue(def.perfStaticBatching)
+
+        // 2. Profiler P95 & shadow map move threshold math
+        val sorted = FloatArray(100) { (it + 1).toFloat() }
+        assertEquals(95f, com.example.gl.PerfMath.computeP95FromSorted(sorted, 100), 0.001f)
+        assertTrue(!com.example.gl.PerfMath.shouldRebuildShadowMap(false, 10.10f, 10.10f, 10.0f, 10.0f, 0.25f))
+        assertTrue(com.example.gl.PerfMath.shouldRebuildShadowMap(false, 10.30f, 10.0f, 10.0f, 10.0f, 0.25f))
+        assertTrue(com.example.gl.PerfMath.shouldRebuildShadowMap(true, 10.0f, 10.0f, 10.0f, 10.0f, 0.25f))
+
+        // 3. Static batching strictly EXCLUDES destructible objects (WOOD_FENCE, STOREHOUSE_DOOR, CRYPT_GATE)
+        assertTrue(!com.example.gl.isStaticBatchableObstacle(ObstacleKind.WOOD_FENCE))
+        assertTrue(!com.example.gl.isStaticBatchableObstacle(ObstacleKind.STOREHOUSE_DOOR))
+        assertTrue(!com.example.gl.isStaticBatchableObstacle(ObstacleKind.CRYPT_GATE))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.GRAVE_STONE))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.IRON_FENCE))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.BRICK_PILLAR))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.ENTRANCE_IRON_GATE))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.BOULDER))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.STUMP))
+        assertTrue(com.example.gl.isStaticBatchableObstacle(ObstacleKind.FALLEN_LOG))
+
+        // 4. Terrain chunks (16x16 cells) tile 100% of Level 1 heightmap quads without gaps or overlaps
+        val cfg = com.example.game.LEVEL1_CONFIG
+        val floor = com.example.game.Level1CemeteryGenerator.generate(4242L, DevTuningConfig.DEFAULT, cfg)
+        val l1 = floor.level1!!
+        val chunks = com.example.gl.TerrainChunkUtils.computeTerrainChunkGrid(
+            heightSamplesW = l1.heightSamplesW,
+            heightSamplesH = l1.heightSamplesH,
+            stepMeters = l1.sampleStepMeters,
+            skirtMeters = l1.skirtMeters,
+            chunkSizeCells = cfg.terrainChunkSizeCells,
+            samplesPerCell = l1.samplesPerCell
+        )
+        assertTrue("Expected >= 25 terrain chunks for 98x104 map", chunks.size >= 25)
+        val coveredQuads = chunks.sumOf { (it.maxSx - it.minSx) * (it.maxSy - it.minSy) }
+        val expectedQuads = (l1.heightSamplesW - 1) * (l1.heightSamplesH - 1)
+        assertEquals(expectedQuads, coveredQuads)
+
+        // 5. Spatial grid (14x14 cells) indexes 100% of obstacles/trees/braziers/chests/props
+        val grid = com.example.gl.Level1SpatialGrid(
+            gridWidthCells = l1.gridWidth,
+            gridHeightCells = l1.gridHeight,
+            cellSizeMeters = l1.cellSize,
+            chunkSizeCells = cfg.spatialChunkSizeCells,
+            braziers = floor.braziers,
+            trees = l1.trees,
+            obstacles = floor.obstacles,
+            natureProps = l1.natureProps,
+            props = floor.props,
+            chests = floor.chests
+        )
+        assertEquals(floor.obstacles.size, grid.obstacleChunks.sumOf { it.size })
+        assertEquals(l1.trees.size, grid.treeChunks.sumOf { it.size })
+        assertEquals(floor.braziers.size, grid.brazierChunks.sumOf { it.size })
+        assertEquals(floor.chests.size, grid.chestChunks.sumOf { it.size })
+        assertEquals(floor.props.size, grid.propChunks.sumOf { it.size })
+
+        // 6. Destructible wood fences on generated Level 1 keep individual HP=15, zero collision & neighbor mask update on break
+        val input = InputState(clockMs = { 1_000L })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val simFloor = sim.floor
+        val simWoodList = simFloor.obstacles.filter { it.kind == ObstacleKind.WOOD_FENCE && it.gridX >= 0 }
+        assertTrue("Expected generated Level 1 to contain wood fences", simWoodList.isNotEmpty())
+        val simWood = simWoodList.first { !it.hasCornerTorch }
+        assertEquals(15f, simWood.hp, 0.001f)
+        val adjNeighbor = simWoodList.firstOrNull {
+            it.id != simWood.id && kotlin.math.abs(it.gridX - simWood.gridX) + kotlin.math.abs(it.gridY - simWood.gridY) == 1
+        }
+        assertTrue("Standing at intact wood fence center must collide", !sim.canStand(simWood.x, simWood.z, 0.25f))
+        val prevNeighborMask = adjNeighbor?.fenceMask ?: 0
+        simWood.hp = 0f
+        simWood.alive = false
+        val refreshMethod = DungeonSimulation::class.java.getDeclaredMethod("refreshFenceNeighbors", ObstacleSim::class.java).apply {
+            isAccessible = true
+        }
+        refreshMethod.invoke(sim, simWood)
+        assertTrue("Standing at broken wood fence must have zero collision", sim.canStand(simWood.x, simWood.z, 0.25f))
+        assertTrue("Broken wood fence must keep debris flag", simWood.hasDebris)
+        if (adjNeighbor != null) {
+            assertEquals(15f, adjNeighbor.hp, 0.001f)
+            assertTrue("Adjacent wood fence remains intact", adjNeighbor.alive)
+            assertTrue("Adjacent fence mask must drop link to broken cell", adjNeighbor.fenceMask != prevNeighborMask)
+        }
+    }
 }
+
 
