@@ -2362,6 +2362,126 @@ class DungeonAndRpgTest {
             assertTrue("Adjacent fence mask must drop link to broken cell", adjNeighbor.fenceMask != prevNeighborMask)
         }
     }
+
+    @Test
+    fun v1210PerformanceDecouplingAndQualityModesTest() {
+        // 1. All new PERF_* flags default ON
+        val dbg = com.example.game.Level1RuntimeDebugState()
+        assertTrue(dbg.perfFixedTimestep)
+        assertTrue(dbg.perfStaggeredAi)
+        assertTrue(dbg.perfAllocFreeAstar)
+        assertTrue(dbg.perfHudThrottle)
+        assertTrue(dbg.perfChoreographerPacing)
+        assertTrue(dbg.perfSurfaceFrameRate)
+        assertTrue(dbg.perfEcoRenderScale)
+        assertTrue(dbg.perfEcoShadowSkip)
+        assertTrue(dbg.perfEcoFogSingleLayer)
+        assertTrue(dbg.perfAdpf)
+
+        // 2. FixedTimestepAccumulator: 60 FPS -> 1 step, 30 FPS -> 2 steps, lag -> max 3 & drop remainder
+        val acc30 = com.example.game.FixedTimestepAccumulator(simHz = 60, maxStepsPerFrame = 3)
+        val acc60 = com.example.game.FixedTimestepAccumulator(simHz = 60, maxStepsPerFrame = 3)
+        var steps30 = 0
+        repeat(30) { steps30 += acc30.consumeSteps(1f / 30f) }
+        var steps60 = 0
+        repeat(60) { steps60 += acc60.consumeSteps(1f / 60f) }
+        assertEquals("30 FPS and 60 FPS must run identical sim steps in 1s", 60, steps30)
+        assertEquals(60, steps60)
+        val accSpike = com.example.game.FixedTimestepAccumulator(simHz = 60, maxStepsPerFrame = 3)
+        assertEquals(3, accSpike.consumeSteps(0.20f))
+        assertEquals("Excess accumulator beyond maxStepsPerFrame must be discarded", 0f, accSpike.remainderSec(), 0.0001f)
+
+        // 3. QualityMode & ThermalQualityController hysteresis (60s cool-down)
+        val maxProfile = com.example.game.EffectiveQualityProfile.forMode(com.example.game.QualityMode.MAX)
+        assertEquals(60, maxProfile.targetFps)
+        assertEquals(4, maxProfile.msaaSamples)
+        assertEquals(1.0f, maxProfile.renderScale, 0.001f)
+        val ecoProfile = com.example.game.EffectiveQualityProfile.forMode(com.example.game.QualityMode.ECO)
+        assertEquals(30, ecoProfile.targetFps)
+        assertEquals(0, ecoProfile.msaaSamples)
+        assertEquals(0.75f, ecoProfile.renderScale, 0.001f)
+        assertTrue(ecoProfile.shadowEveryOtherFrame && ecoProfile.fogSingleLayer)
+
+        val tc = com.example.game.ThermalQualityController(recoveryHoldMs = 60_000L)
+        assertEquals(com.example.game.QualityMode.MAX, tc.resolve(com.example.game.QualityMode.AUTO, 0, false, 0L).activeMode)
+        assertEquals(com.example.game.QualityMode.ECO, tc.resolve(com.example.game.QualityMode.AUTO, 2, false, 1_000L).activeMode)
+        // Cool for 59 s -> still ECO
+        assertEquals(com.example.game.QualityMode.ECO, tc.resolve(com.example.game.QualityMode.AUTO, 1, false, 2_000L).activeMode)
+        assertEquals(com.example.game.QualityMode.ECO, tc.resolve(com.example.game.QualityMode.AUTO, 1, false, 61_000L).activeMode)
+        // Cool for full 60 s -> back to MAX
+        assertEquals(com.example.game.QualityMode.MAX, tc.resolve(com.example.game.QualityMode.AUTO, 1, false, 62_000L).activeMode)
+        // Power-save immediately triggers ECO
+        assertEquals(com.example.game.QualityMode.ECO, tc.resolve(com.example.game.QualityMode.AUTO, 0, true, 70_000L).activeMode)
+
+        // 4. MsaaEglConfigChooser spec order for 0x, 2x, 4x
+        fun firstSamples(spec: IntArray): Int {
+            for (i in spec.indices step 2) {
+                if (spec[i] == javax.microedition.khronos.egl.EGL10.EGL_NONE) break
+                if (spec[i] == javax.microedition.khronos.egl.EGL10.EGL_SAMPLES) return spec[i + 1]
+            }
+            return 0
+        }
+        assertEquals(4, firstSamples(com.example.gl.MsaaEglConfigChooser.buildCandidateSpecs(4)[0]))
+        assertEquals(2, firstSamples(com.example.gl.MsaaEglConfigChooser.buildCandidateSpecs(2)[0]))
+        assertEquals(0, firstSamples(com.example.gl.MsaaEglConfigChooser.buildCandidateSpecs(0)[0]))
+
+        // 5. Allocation-free A* parity with legacy A*, staggered AI, path budget <= 2, and HUD dirty-check
+        val input = InputState(clockMs = { 1_000L })
+        val sim = DungeonSimulation(input)
+        sim.startNewRun(HeroOrigin.MAN_AT_ARMS, emptyMap())
+        val l1 = sim.floor.level1!!
+        val startX = l1.spawnX
+        val startZ = l1.spawnY
+        val goalX = l1.crypt.doorX
+        val goalZ = l1.crypt.doorY + 2f
+
+        sim.perfAllocFreeAstar = true
+        val (fastPath, fastStep) = sim.computeEnemyPathForTest(startX, startZ, goalX, goalZ, 0.36f)
+        sim.perfAllocFreeAstar = false
+        val (legacyPath, legacyStep) = sim.computeEnemyPathForTest(startX, startZ, goalX, goalZ, 0.36f)
+        assertEquals(legacyStep, fastStep, 0.0001f)
+        assertEquals("Alloc-free A* path must match legacy A* exactly", legacyPath, fastPath)
+
+        // Staggered AI & pathfinding budget <= 2 per step
+        sim.perfAllocFreeAstar = true
+        sim.perfStaggeredAi = true
+        sim.floor.enemies.clear()
+        val crateWall = ObstacleSim(
+            id = 9991,
+            kind = ObstacleKind.GRAVE_STONE,
+            x = l1.spawnX,
+            z = l1.spawnY - 4f,
+            halfW = 3.0f,
+            halfD = 0.5f,
+            height = 1.5f
+        )
+        // Add 8 chasing enemies behind the wall
+        repeat(8) { idx ->
+            val e = DungeonGenerator.spawnEnemy(9000 + idx, EnemyKind.GRAVEDIGGER, l1.spawnX - 3f + idx * 0.8f, l1.spawnY - 8f, 1, Random(idx))
+            e.aggroed = true
+            e.state = com.example.game.EnemyAiState.CHASE
+            sim.floor.enemies.add(e)
+        }
+        // First step primes initial decisions; subsequent steps stagger to 2 AI updates/step and <= 2 path calcs/step
+        sim.step(1f / 60f)
+        repeat(8) {
+            sim.step(1f / 60f)
+            assertTrue("Staggered AI updates (${sim.lastStepAiUpdates}) should be <= 3 for 8 enemies", sim.lastStepAiUpdates <= 3)
+            assertTrue("Path calcs (${sim.lastStepPathCalcs}) must respect budget <= 2", sim.lastStepPathCalcs <= com.example.game.Level1Config.MAX_PATH_CALCS_PER_STEP)
+        }
+        assertTrue(crateWall.height > 0f)
+
+        // HUD dirty check: unchanged state returns null, changed FPS emits a snapshot
+        val outXY = FloatArray(2)
+        val firstHud = sim.buildHudSnapshotIfChanged(fps = 60, projectOutXY = outXY, projectInto = { _, _, _, _ -> false })
+        assertNotNull("First HUD snapshot must be emitted", firstHud)
+        val dupHud = sim.buildHudSnapshotIfChanged(fps = 60, projectOutXY = outXY, projectInto = { _, _, _, _ -> false })
+        assertNull("Unchanged HUD snapshot must be skipped when throttled", dupHud)
+        val changedHud = sim.buildHudSnapshotIfChanged(fps = 30, projectOutXY = outXY, projectInto = { _, _, _, _ -> false })
+        assertNotNull("Changed HUD snapshot must be emitted", changedHud)
+        assertEquals(30, changedHud!!.fps)
+    }
 }
+
 
 

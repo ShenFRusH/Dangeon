@@ -51,6 +51,22 @@ class PerfProfiler {
     var p95FrameMs: Float = 16.6f
         private set
 
+    // Step A diagnostic breakdown (v1.2.10)
+    var simMs: Float = 0f
+    var simSteps: Int = 0
+    var hudBuildMs: Float = 0f
+    var renderCpuMs: Float = 0f
+    var waitMs: Float = 0f
+    var thermalStatusCode: Int = 0
+    var thermalStatusLabel: String = "N/A"
+    var usedMemMb: Float = 0f
+    var gcPerMin: Float = 0f
+    var targetFps: Int = 60
+    var simHz: Int = 60
+    var activeQualityMode: String = "max"
+    var soakActive: Boolean = false
+    var soakElapsedSec: Int = 0
+
     private var lastGcCount: Long = -1L
     private var lastAllocBytes: Long = -1L
     private var lastGcSampleMs: Long = 0L
@@ -104,6 +120,7 @@ class PerfProfiler {
         endCurrentStage()
         val elapsedNs = (System.nanoTime() - frameStartNs).coerceAtLeast(1L)
         val ms = elapsedNs / 1_000_000f
+        renderCpuMs = renderCpuMs * 0.86f + ms * 0.14f
 
         frameTimesMs[frameWriteIdx] = ms
         frameWriteIdx = (frameWriteIdx + 1) % WINDOW_FRAMES
@@ -145,8 +162,10 @@ class PerfProfiler {
                 val totalTri = totalTriangles()
                 Log.i(
                     TAG,
-                    "FPS=%d avg=%.2fms p95=%.2fms DC=%d Tri=%d Vis=%d L=%d GC+%d alloc=%.1fKB/s | prep=%.2f sh=%.2f(%d) opq=%.2f(%d) act=%.2f(%d) trn=%.2f(%d) fog=%.2f(%d) ovl=%.2f(%d)".format(
-                        currentFps, avgFrameMs, p95FrameMs, totalDc, totalTri, visibleObjects, activeDynamicLights,
+                    "FPS=%d/%d simHz=%d avg=%.2fms p95=%.2fms sim=%.2f(%d) hud=%.2f ren=%.2f wait=%.2f therm=%s mem=%.1fMB gc/m=%.1f DC=%d Tri=%d Vis=%d L=%d GC+%d alloc=%.1fKB/s | prep=%.2f sh=%.2f(%d) opq=%.2f(%d) act=%.2f(%d) trn=%.2f(%d) fog=%.2f(%d) ovl=%.2f(%d)".format(
+                        currentFps, targetFps, simHz, avgFrameMs, p95FrameMs, simMs, simSteps, hudBuildMs, renderCpuMs, waitMs,
+                        thermalStatusLabel, usedMemMb, gcPerMin,
+                        totalDc, totalTri, visibleObjects, activeDynamicLights,
                         gcCountDeltaWindow, allocRateKBPerSec,
                         stageAvgMs[STAGE_PREP],
                         stageAvgMs[STAGE_SHADOW], stageDrawCalls[STAGE_SHADOW],
@@ -201,7 +220,21 @@ class PerfProfiler {
         visibleObjects = visibleObjects,
         activeDynamicLights = activeDynamicLights,
         gcCountDelta = gcCountDeltaWindow,
-        allocRateKBPerSec = allocRateKBPerSec
+        allocRateKBPerSec = allocRateKBPerSec,
+        simMs = simMs,
+        simSteps = simSteps,
+        hudBuildMs = hudBuildMs,
+        renderCpuMs = renderCpuMs,
+        waitMs = waitMs,
+        thermalStatusCode = thermalStatusCode,
+        thermalStatusLabel = thermalStatusLabel,
+        usedMemMb = usedMemMb,
+        gcPerMin = gcPerMin,
+        targetFps = targetFps,
+        simHz = simHz,
+        activeQualityMode = activeQualityMode,
+        soakActive = soakActive,
+        soakElapsedSec = soakElapsedSec
     )
 
     private fun sampleGcStatsIfDue(nowMs: Long) {

@@ -22,6 +22,8 @@ import com.example.game.InputState
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1CemeteryGenerator
 import com.example.game.Level1RuntimeDebugState
+import com.example.game.QualityMode
+import com.example.gl.SoakTestLogger
 import com.example.model.ActiveRunData
 import com.example.model.AnvilState
 import com.example.model.AudioEvent
@@ -97,6 +99,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     private val _level1DebugState = MutableStateFlow(Level1RuntimeDebugState())
     val level1DebugState: StateFlow<Level1RuntimeDebugState> = _level1DebugState.asStateFlow()
+
+    private val _qualityMode = MutableStateFlow(tuningRepository.loadQualityMode())
+    val qualityMode: StateFlow<QualityMode> = _qualityMode.asStateFlow()
+
+    val soakTestLogger = SoakTestLogger()
+    private val _soakActive = MutableStateFlow(false)
+    val soakActive: StateFlow<Boolean> = _soakActive.asStateFlow()
 
     private val _stressTestStatus = MutableStateFlow<String?>(null)
     val stressTestStatus: StateFlow<String?> = _stressTestStatus.asStateFlow()
@@ -383,6 +392,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application), D
 
     fun resetLevel1DebugState() {
         _level1DebugState.value = Level1RuntimeDebugState()
+    }
+
+    fun updateQualityMode(mode: QualityMode) {
+        _qualityMode.value = mode
+        tuningRepository.saveQualityMode(mode)
+    }
+
+    fun toggleSoakTest() {
+        if (soakTestLogger.active) {
+            soakTestLogger.stop("manual")
+            _soakActive.value = false
+        } else {
+            soakTestLogger.start(android.os.SystemClock.uptimeMillis())
+            _soakActive.value = true
+        }
     }
 
     fun triggerTorch() {

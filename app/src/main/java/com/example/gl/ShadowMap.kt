@@ -226,40 +226,15 @@ class ShadowMap(val size: Int = DEFAULT_SIZE) {
 }
 
 /**
- * Progressive EGLConfigChooser preferring 4x MSAA + 24-bit depth and gracefully stepping
- * down on GPUs or emulators without multisampling or 24-bit depth buffers.
+ * Progressive EGLConfigChooser honoring [preferredSamples] (0 = off, 2 = 2x MSAA, 4 = 4x MSAA)
+ * with graceful downward fallback on GPUs or emulators without multisampling or 24-bit depth buffers.
  */
-internal class MsaaEglConfigChooser : GLSurfaceView.EGLConfigChooser {
+internal class MsaaEglConfigChooser(
+    private val preferredSamples: Int = 4
+) : GLSurfaceView.EGLConfigChooser {
+
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
-        val candidates = arrayOf(
-            // 4x MSAA, 24-bit depth
-            intArrayOf(
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4,
-                EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_NONE
-            ),
-            // 2x MSAA, 24-bit depth
-            intArrayOf(
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4,
-                EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 2, EGL10.EGL_NONE
-            ),
-            // No MSAA, 24-bit depth
-            intArrayOf(
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
-            ),
-            // No MSAA, 16-bit depth (original baseline)
-            intArrayOf(
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-                EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
-            ),
-            // Minimal ES2 fallback
-            intArrayOf(
-                EGL10.EGL_RED_SIZE, 5, EGL10.EGL_GREEN_SIZE, 6, EGL10.EGL_BLUE_SIZE, 5,
-                EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
-            )
-        )
+        val candidates = buildCandidateSpecs(preferredSamples)
         val numConfig = IntArray(1)
         val configs = arrayOfNulls<EGLConfig>(1)
         for (spec in candidates) {
@@ -268,5 +243,37 @@ internal class MsaaEglConfigChooser : GLSurfaceView.EGLConfigChooser {
             }
         }
         throw IllegalStateException("No matching OpenGL ES 2.0 EGLConfig found")
+    }
+
+    companion object {
+        internal fun buildCandidateSpecs(preferredSamples: Int): Array<IntArray> {
+            val msaa4 = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4,
+                EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4, EGL10.EGL_NONE
+            )
+            val msaa2 = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4,
+                EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 2, EGL10.EGL_NONE
+            )
+            val noMsaa24 = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
+            )
+            val noMsaa16 = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
+            )
+            val minimal = intArrayOf(
+                EGL10.EGL_RED_SIZE, 5, EGL10.EGL_GREEN_SIZE, 6, EGL10.EGL_BLUE_SIZE, 5,
+                EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
+            )
+            return when {
+                preferredSamples >= 4 -> arrayOf(msaa4, msaa2, noMsaa24, noMsaa16, minimal)
+                preferredSamples >= 2 -> arrayOf(msaa2, noMsaa24, noMsaa16, minimal)
+                else -> arrayOf(noMsaa24, noMsaa16, minimal)
+            }
+        }
     }
 }

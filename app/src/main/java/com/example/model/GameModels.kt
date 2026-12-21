@@ -617,7 +617,21 @@ data class PerfMetricsSnapshot(
     val visibleObjects: Int = 0,
     val activeDynamicLights: Int = 0,
     val gcCountDelta: Int = 0,
-    val allocRateKBPerSec: Float = 0f
+    val allocRateKBPerSec: Float = 0f,
+    val simMs: Float = 0f,
+    val simSteps: Int = 0,
+    val hudBuildMs: Float = 0f,
+    val renderCpuMs: Float = 0f,
+    val waitMs: Float = 0f,
+    val thermalStatusCode: Int = 0,
+    val thermalStatusLabel: String = "N/A",
+    val usedMemMb: Float = 0f,
+    val gcPerMin: Float = 0f,
+    val targetFps: Int = 60,
+    val simHz: Int = 60,
+    val activeQualityMode: String = "max",
+    val soakActive: Boolean = false,
+    val soakElapsedSec: Int = 0
 )
 
 data class Level1DebugSnapshot(

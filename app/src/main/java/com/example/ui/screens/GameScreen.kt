@@ -66,8 +66,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.DungeonSimulation
 import com.example.game.Level1RuntimeDebugState
+import com.example.game.QualityMode
 import com.example.gl.HeroPreviewController
 import com.example.gl.IsometricGameView
+import com.example.gl.SoakTestLogger
 import com.example.model.FloatingTextKind
 import com.example.model.GameOverlay
 import com.example.model.HeroOrigin
@@ -145,7 +147,11 @@ fun GameScreen(
     onToggleTorch: () -> Unit = {},
     onRegenerateLevel1: () -> Unit = {},
     onRunStressTest: () -> Unit = {},
-    onRestartLevel1: () -> Unit = {}
+    onRestartLevel1: () -> Unit = {},
+    qualityMode: QualityMode = QualityMode.MAX,
+    soakTestLogger: SoakTestLogger = remember { SoakTestLogger() },
+    soakActive: Boolean = false,
+    onToggleSoakTest: () -> Unit = {}
 ) {
     BackHandler(enabled = overlay is GameOverlay.None) {
         onOpenPause()
@@ -177,6 +183,8 @@ fun GameScreen(
             heroPreview = heroPreview,
             debugLevel1Enabled = debugLevel1Enabled,
             level1DebugState = level1DebugState,
+            qualityMode = qualityMode,
+            soakTestLogger = soakTestLogger,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -345,17 +353,43 @@ fun GameScreen(
                                 onUpdateDebugState = onUpdateLevel1DebugState,
                                 onResetDebugState = onResetLevel1DebugState,
                                 onRegenerateLevel1 = onRegenerateLevel1,
-                                onRunStressTest = onRunStressTest
+                                onRunStressTest = onRunStressTest,
+                                soakActive = soakActive,
+                                onToggleSoakTest = onToggleSoakTest
                             )
                         }
                     }
 
-                    // Top-right: Bag and Pause
+                    // Top-right: FPS badge, Bag, and Pause
                     Column(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = ObsidianVoid.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, BrassDim)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 40.dp)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${hud.fps} FPS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (hud.fps >= 55) PositiveGreen else if (hud.fps >= 30) BrassBright else TorchEmber,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.testTag("fps_counter_text")
+                                    )
+                                }
+                            }
                             Box {
                                 Surface(
                                     color = ObsidianVoid.copy(alpha = 0.72f),
@@ -483,6 +517,40 @@ fun GameScreen(
                                     )
                                     Text(
                                         text = stringResource(
+                                            R.string.perf_hud_breakdown,
+                                            pm.simMs, pm.simSteps,
+                                            pm.hudBuildMs,
+                                            pm.renderCpuMs,
+                                            pm.waitMs
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrassBright,
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.perf_hud_device,
+                                            pm.thermalStatusLabel,
+                                            pm.usedMemMb,
+                                            pm.gcPerMin,
+                                            pm.targetFps,
+                                            pm.simHz
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AshLinen,
+                                        fontSize = 10.sp
+                                    )
+                                    if (pm.soakActive) {
+                                        Text(
+                                            text = stringResource(R.string.perf_hud_soak, pm.soakElapsedSec),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PositiveGreen,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
                                             R.string.perf_hud_stages,
                                             pm.prepMs,
                                             pm.shadowMs, pm.shadowDrawCalls,
@@ -507,8 +575,8 @@ fun GameScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (isCompactPortrait) 104.dp else 12.dp)
-                        .widthIn(max = 320.dp),
+                        .padding(top = if (isCompactPortrait) 124.dp else 12.dp)
+                        .widthIn(max = 300.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {

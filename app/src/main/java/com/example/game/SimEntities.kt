@@ -637,6 +637,16 @@ class EnemySim(
     var pathTimer: Float = 0f,
     var pathGoalTx: Int = -1,
     var pathGoalTz: Int = -1,
+    var pathStartTx: Int = -1,
+    var pathStartTz: Int = -1,
+    var pathNodes: IntArray = IntArray(0),
+    var pathLength: Int = 0,
+    var pathGridW: Int = 0,
+    var pathNeedsRecompute: Boolean = false,
+    var aiSteerX: Float = 0f,
+    var aiSteerZ: Float = 1f,
+    var aiHasClearLine: Boolean = false,
+    var aiHasDecision: Boolean = false,
     val aggroRadius: Float = 22f,
     val packId: Int = -1
 )

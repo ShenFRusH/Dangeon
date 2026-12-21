@@ -290,4 +290,28 @@
     <string name="debug_perf_shadow_opt_toggle">PERF: Селект. тени (8 м)</string>
     <string name="debug_perf_light_opt_toggle">PERF: Свет (uLightCount)</string>
     <string name="debug_perf_static_batching_toggle">PERF: Static Batching (чанками)</string>
+
+    <!-- v1.2.10 Diagnostics, Decoupled Sim, Frame Pacing & Quality Modes -->
+    <string name="perf_hud_breakdown">sim %1$.2f(%2$d) · hud %3$.2f · ren %4$.2f · wait %5$.2f мс</string>
+    <string name="perf_hud_device">Терм: %1$s · Пам: %2$.1f МБ · GC/м: %3$.1f · Цель: %4$d/%5$d Гц</string>
+    <string name="perf_hud_soak">Soak-тест активен: %1$d / 600 с (Logcat: GameSoak)</string>
+    <string name="debug_perf_fixed_timestep_toggle">PERF_FIXED_TIMESTEP (60 Гц, ≤3)</string>
+    <string name="debug_perf_staggered_ai_toggle">PERF_STAGGERED_AI (15 Гц)</string>
+    <string name="debug_perf_alloc_free_astar_toggle">PERF_ALLOC_FREE_ASTAR (≤2/шаг)</string>
+    <string name="debug_perf_hud_throttle_toggle">PERF_HUD_THROTTLE (15 Гц + diff)</string>
+    <string name="debug_perf_choreographer_toggle">PERF_CHOREOGRAPHER (WHEN_DIRTY)</string>
+    <string name="debug_perf_surface_rate_toggle">PERF_SURFACE_FRAME_RATE (API 30+)</string>
+    <string name="debug_perf_eco_scale_toggle">PERF_ECO_RENDER_SCALE (0.75×)</string>
+    <string name="debug_perf_eco_shadow_skip_toggle">PERF_ECO_SHADOW_SKIP (через кадр)</string>
+    <string name="debug_perf_eco_fog_single_toggle">PERF_ECO_FOG_SINGLE (1 слой)</string>
+    <string name="debug_perf_adpf_toggle">PERF_ADPF (PerformanceHint API 31+)</string>
+    <string name="debug_soak_test_start">Soak-тест (10 мин → Logcat)</string>
+    <string name="debug_soak_test_stop">Остановить Soak-тест</string>
+    <string name="settings_quality_section">Режим графики</string>
+    <string name="settings_quality_max">Макс</string>
+    <string name="settings_quality_eco">Эконом</string>
+    <string name="settings_quality_auto">Авто</string>
+    <string name="settings_quality_max_hint">60 FPS, MSAA 4×, масштаб 1.0, полные тени и туман.</string>
+    <string name="settings_quality_eco_hint">30 FPS, MSAA выкл, масштаб 0.75×, тени через кадр, туман 1 слой.</string>
+    <string name="settings_quality_auto_hint">Работает как «Макс», переходит в «Эконом» при нагреве (Moderate+) или энергосбережении. Возврат через 60 с охлаждения.</string>
 </resources>

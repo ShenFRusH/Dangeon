@@ -175,6 +175,13 @@ data class Level1Config(
         const val CUT_FLOOR_BAND_M = 1.0f
         const val CUT_BEHIND_MARGIN_M = 0.3f
         const val ROOF_FADE_SEC = 0.25f
+
+        // Simulation, AI, A*, and HUD pacing constants (v1.2.10)
+        const val SIM_HZ = 60
+        const val MAX_SIM_STEPS_PER_FRAME = 3
+        const val AI_UPDATE_INTERVAL_STEPS = 4
+        const val MAX_PATH_CALCS_PER_STEP = 2
+        const val HUD_EMIT_INTERVAL_MS = 67L
     }
 }
 
@@ -224,7 +231,19 @@ data class Level1RuntimeDebugState(
     val perfFogOptimized: Boolean = true,
     val perfShadowOpt: Boolean = true,
     val perfLightShaderOpt: Boolean = true,
-    val perfStaticBatching: Boolean = true
+    val perfStaticBatching: Boolean = true,
+
+    // Decoupled Sim, AI, A*, HUD, Frame Pacing & Eco Flags (v1.2.10, all ON by default)
+    val perfFixedTimestep: Boolean = true,
+    val perfStaggeredAi: Boolean = true,
+    val perfAllocFreeAstar: Boolean = true,
+    val perfHudThrottle: Boolean = true,
+    val perfChoreographerPacing: Boolean = true,
+    val perfSurfaceFrameRate: Boolean = true,
+    val perfEcoRenderScale: Boolean = true,
+    val perfEcoShadowSkip: Boolean = true,
+    val perfEcoFogSingleLayer: Boolean = true,
+    val perfAdpf: Boolean = true
 ) {
     fun effectiveGroundFogDensity(): Float = if (fogGroundEnabled) fogGroundDensity else 0f
 

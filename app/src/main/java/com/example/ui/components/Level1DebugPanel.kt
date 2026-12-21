@@ -48,6 +48,7 @@ import com.example.game.Level1RuntimeDebugState
 import com.example.model.Level1DebugSnapshot
 import com.example.ui.theme.AntiqueBrass
 import com.example.ui.theme.AshLinen
+import com.example.ui.theme.BloodCrimson
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.CharcoalIron
@@ -67,6 +68,8 @@ fun Level1DebugPanel(
     onResetDebugState: () -> Unit,
     onRegenerateLevel1: () -> Unit,
     onRunStressTest: () -> Unit,
+    soakActive: Boolean = false,
+    onToggleSoakTest: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -550,6 +553,89 @@ fun Level1DebugPanel(
                                 tag = "debug_toggle_perf_static_batching",
                                 onCheckedChange = { onUpdateDebugState(debugState.copy(perfStaticBatching = it)) }
                             )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_fixed_timestep_toggle),
+                                checked = debugState.perfFixedTimestep,
+                                tag = "debug_toggle_perf_fixed_timestep",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfFixedTimestep = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_staggered_ai_toggle),
+                                checked = debugState.perfStaggeredAi,
+                                tag = "debug_toggle_perf_staggered_ai",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfStaggeredAi = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_alloc_free_astar_toggle),
+                                checked = debugState.perfAllocFreeAstar,
+                                tag = "debug_toggle_perf_alloc_free_astar",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfAllocFreeAstar = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_hud_throttle_toggle),
+                                checked = debugState.perfHudThrottle,
+                                tag = "debug_toggle_perf_hud_throttle",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfHudThrottle = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_choreographer_toggle),
+                                checked = debugState.perfChoreographerPacing,
+                                tag = "debug_toggle_perf_choreographer",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfChoreographerPacing = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_surface_rate_toggle),
+                                checked = debugState.perfSurfaceFrameRate,
+                                tag = "debug_toggle_perf_surface_rate",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfSurfaceFrameRate = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_eco_scale_toggle),
+                                checked = debugState.perfEcoRenderScale,
+                                tag = "debug_toggle_perf_eco_scale",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfEcoRenderScale = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_eco_shadow_skip_toggle),
+                                checked = debugState.perfEcoShadowSkip,
+                                tag = "debug_toggle_perf_eco_shadow_skip",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfEcoShadowSkip = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_eco_fog_single_toggle),
+                                checked = debugState.perfEcoFogSingleLayer,
+                                tag = "debug_toggle_perf_eco_fog_single",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfEcoFogSingleLayer = it)) }
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_adpf_toggle),
+                                checked = debugState.perfAdpf,
+                                tag = "debug_toggle_perf_adpf",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfAdpf = it)) }
+                            )
+                            Surface(
+                                onClick = onToggleSoakTest,
+                                color = if (soakActive) BloodCrimson else CharcoalIron,
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, if (soakActive) BrassBright else AntiqueBrass),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(top = 4.dp)
+                                    .testTag("debug_soak_test_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(
+                                        text = stringResource(
+                                            if (soakActive) R.string.debug_soak_test_stop else R.string.debug_soak_test_start
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (soakActive) BrassBright else ParchmentInk,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
 

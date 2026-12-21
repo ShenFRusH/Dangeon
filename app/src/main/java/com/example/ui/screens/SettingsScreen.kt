@@ -16,14 +16,18 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.game.QualityMode
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +61,9 @@ fun SettingsScreen(
     onResetProgress: () -> Unit,
     onBack: () -> Unit,
     debugLevel1Enabled: Boolean = false,
-    onToggleDebugLevel1: (Boolean) -> Unit = {}
+    onToggleDebugLevel1: (Boolean) -> Unit = {},
+    qualityMode: QualityMode = QualityMode.MAX,
+    onUpdateQualityMode: (QualityMode) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     var confirmReset by remember { mutableStateOf(false) }
@@ -155,6 +161,63 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_haptics_switch")
                             )
                         }
+                    }
+
+                    GothicPanel(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.settings_quality_section),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AntiqueBrass
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val options = listOf(
+                                Triple(QualityMode.MAX, R.string.settings_quality_max, "settings_quality_max"),
+                                Triple(QualityMode.ECO, R.string.settings_quality_eco, "settings_quality_eco"),
+                                Triple(QualityMode.AUTO, R.string.settings_quality_auto, "settings_quality_auto")
+                            )
+                            for ((mode, labelRes, tag) in options) {
+                                val selected = qualityMode == mode
+                                Surface(
+                                    onClick = { onUpdateQualityMode(mode) },
+                                    color = if (selected) BloodCrimson else CharcoalIron,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) BrassBright else AntiqueBrass.copy(alpha = 0.6f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag(tag)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (selected) BrassBright else ParchmentInk,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                when (qualityMode) {
+                                    QualityMode.MAX -> R.string.settings_quality_max_hint
+                                    QualityMode.ECO -> R.string.settings_quality_eco_hint
+                                    QualityMode.AUTO -> R.string.settings_quality_auto_hint
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AshLinen
+                        )
                     }
 
                     GothicPanel(modifier = Modifier.fillMaxWidth()) {

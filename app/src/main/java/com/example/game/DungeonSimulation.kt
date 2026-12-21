@@ -106,6 +106,18 @@ class DungeonSimulation(
     @Volatile
     var listener: Listener? = null
 
+    // Runtime performance feature flags (v1.2.10, all ON by default)
+    @Volatile var perfStaggeredAi: Boolean = true
+    @Volatile var perfAllocFreeAstar: Boolean = true
+    @Volatile var perfHudThrottle: Boolean = true
+
+    internal var enemySimTick: Int = 0
+        private set
+    internal var lastStepPathCalcs: Int = 0
+        private set
+    internal var lastStepAiUpdates: Int = 0
+        private set
+
     private val rng = Random(System.currentTimeMillis())
     private var nextId = 1000
     private var runEnded = false
@@ -160,6 +172,32 @@ class DungeonSimulation(
         private var cachedNavH: Int = 0
         private var cachedNavStep: Float = 0.5f
         private val cachedNavPassableByRadiusMm = HashMap<Int, BooleanArray>(4)
+
+        // Pre-allocated zero-allocation A* buffers (v1.2.10)
+        private var astarGScore: IntArray = IntArray(0)
+        private var astarGStamp: IntArray = IntArray(0)
+        private var astarParent: IntArray = IntArray(0)
+        private var astarClosedStamp: IntArray = IntArray(0)
+        private var astarHeapNodes: IntArray = IntArray(0)
+        private var astarHeapF: IntArray = IntArray(0)
+        private var astarRevPath: IntArray = IntArray(4096)
+        private var astarStamp: Int = 1
+
+        // Reusable pathfinding request budget scratch buffers (max 2 calcs/step)
+        private var pathReqEnemyIdx: IntArray = IntArray(64)
+        private var pathReqDistSq: FloatArray = FloatArray(64)
+
+        // Double-buffered HUD snapshot lists to reuse memory safely across GL->UI thread
+        private val projectedTextsPool = arrayOf(ArrayList<FloatingTextItem>(16), ArrayList<FloatingTextItem>(16))
+        private val enemyBarsPool = arrayOf(ArrayList<EnemyBarItem>(16), ArrayList<EnemyBarItem>(16))
+        private var hudPoolSlot = 0
+        private var lastHudSignature: Long = Long.MIN_VALUE
+        private var hasLastHudSignature: Boolean = false
+
+        private val astarDxDirs = intArrayOf(1, -1, 0, 0, 1, 1, -1, -1)
+        private val astarDzDirs = intArrayOf(0, 0, 1, -1, 1, -1, 1, -1)
+        private val astarStepCosts = intArrayOf(10, 10, 10, 10, 14, 14, 14, 14)
+        private val whiskerOffsets = floatArrayOf(0.62f, -0.62f, 1.15f, -1.15f, 1.65f, -1.65f)
 
     private var anvilRestUsed = false
     private var anvilSharpenPurchases = 0
@@ -2324,7 +2362,22 @@ class DungeonSimulation(
         val summons = summonsBuffer
         summons.clear()
 
-        for (i in floor.enemies.indices) {
+        val tick = enemySimTick++
+        lastStepAiUpdates = 0
+        lastStepPathCalcs = 0
+        val useStagger = perfStaggeredAi
+        val useAllocFree = perfAllocFreeAstar
+        val aiInterval = Level1Config.AI_UPDATE_INTERVAL_STEPS
+
+        val enemyCount = floor.enemies.size
+        var pathReqCount = 0
+        if (pathReqEnemyIdx.size < enemyCount) {
+            pathReqEnemyIdx = IntArray(enemyCount + 16)
+            pathReqDistSq = FloatArray(enemyCount + 16)
+        }
+
+        // First pass: timers, staggered AI decisions, pathfinding requests (budgeted below)
+        for (i in 0 until enemyCount) {
             val e = floor.enemies[i]
             e.hitFlash = (e.hitFlash - dt * 5.5f).coerceAtLeast(0f)
             e.swingAnim = (e.swingAnim - dt * 4.5f).coerceAtLeast(0f)
@@ -2354,12 +2407,15 @@ class DungeonSimulation(
 
             val dx = hero.x - e.x
             val dz = hero.z - e.z
-            val dist = hypot(dx, dz).coerceAtLeast(0.001f)
+            val distSq = dx * dx + dz * dz
+            val dist = kotlin.math.sqrt(distSq).coerceAtLeast(0.001f)
             val baseAggro = if (floor.level1 != null) {
                 e.aggroRadius
             } else if (e.kind.isBoss) 11.5f else 8.6f
             val aggroRange = (baseAggro * tuning.enemyAggroFactor)
                 .coerceAtMost(LEVEL1_CONFIG.enemyMaxAggroRadiusCells * floor.cellSizeMeters)
+
+            val runAiThisStep = !useStagger || !e.aiHasDecision || ((tick + i) % aiInterval == 0)
 
             when (e.state) {
                 EnemyAiState.STUNNED -> {
@@ -2372,19 +2428,23 @@ class DungeonSimulation(
                 EnemyAiState.IDLE -> {
                     e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
                     e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
-                    if (e.aggroed || dist <= aggroRange) {
-                        val newlyAggroed = !e.aggroed
-                        e.aggroed = true
-                        e.state = EnemyAiState.CHASE
-                        if (newlyAggroed && e.kind == EnemyKind.HOUND) {
-                            audioQueue.add(AudioEvent.HOUND_BARK)
-                            if (e.packId > 0) {
-                                for (pi in floor.enemies.indices) {
-                                    val mate = floor.enemies[pi]
-                                    if (mate.packId == e.packId && !mate.aggroed) {
-                                        mate.aggroed = true
-                                        if (mate.state == EnemyAiState.IDLE) {
-                                            mate.state = EnemyAiState.CHASE
+                    if (runAiThisStep) {
+                        lastStepAiUpdates++
+                        e.aiHasDecision = true
+                        if (e.aggroed || dist <= aggroRange) {
+                            val newlyAggroed = !e.aggroed
+                            e.aggroed = true
+                            e.state = EnemyAiState.CHASE
+                            if (newlyAggroed && e.kind == EnemyKind.HOUND) {
+                                audioQueue.add(AudioEvent.HOUND_BARK)
+                                if (e.packId > 0) {
+                                    for (pi in floor.enemies.indices) {
+                                        val mate = floor.enemies[pi]
+                                        if (mate.packId == e.packId && !mate.aggroed) {
+                                            mate.aggroed = true
+                                            if (mate.state == EnemyAiState.IDLE) {
+                                                mate.state = EnemyAiState.CHASE
+                                            }
                                         }
                                     }
                                 }
@@ -2397,33 +2457,51 @@ class DungeonSimulation(
                     val desiredRange = e.kind.attackRange
                     val dirX = dx / dist
                     val dirZ = dz / dist
-                    val steer = computeEnemySteeringDir(e, hero.x, hero.z, dirX, dirZ, dist, dt)
-                    val moveX = steer.first
-                    val moveZ = steer.second
-                    e.yaw = lerpAngle(
-                        e.yaw,
-                        if (dist <= desiredRange * 1.15f) atan2(dirX, dirZ) else atan2(moveX, moveZ),
-                        (9f * dt).coerceAtMost(1f)
-                    )
+                    e.pathTimer -= dt
+                    if (runAiThisStep) {
+                        lastStepAiUpdates++
+                        e.aiHasDecision = true
+                        val clearLine = dist <= 1.15f || hasLineClear(e.x, e.z, hero.x, hero.z, e.kind.radius)
+                        e.aiHasClearLine = clearLine
+                        if (!clearLine && useAllocFree) {
+                            val step = if (floor.level1 != null) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
+                            val stx = kotlin.math.floor(e.x / step).toInt()
+                            val stz = kotlin.math.floor(e.z / step).toInt()
+                            val gtx = kotlin.math.floor(hero.x / step).toInt()
+                            val gtz = kotlin.math.floor(hero.z / step).toInt()
+                            val startGoalChanged = e.pathStartTx != stx || e.pathStartTz != stz || e.pathGoalTx != gtx || e.pathGoalTz != gtz
+                            val exhausted = e.pathLength == 0 || e.pathIndex >= e.pathLength
+                            if (startGoalChanged && (e.pathTimer <= 0f || e.pathGoalTx != gtx || e.pathGoalTz != gtz || e.pathStepMeters != step || exhausted)) {
+                                e.pathNeedsRecompute = true
+                            } else if (exhausted && e.pathTimer <= 0f) {
+                                e.pathNeedsRecompute = true
+                            }
+                            if (e.pathNeedsRecompute) {
+                                pathReqEnemyIdx[pathReqCount] = i
+                                pathReqDistSq[pathReqCount] = distSq
+                                pathReqCount++
+                            }
+                        } else if (!clearLine && !useAllocFree) {
+                            computeEnemySteeringDir(e, hero.x, hero.z, dirX, dirZ, dist, dt, allowPathCalc = true, useAllocFree = false)
+                        } else {
+                            e.pathNeedsRecompute = false
+                            e.pathLength = 0
+                            e.pathTiles = emptyList()
+                            e.pathIndex = 0
+                            e.pathTimer = 0f
+                        }
+                    }
 
-                    if (dist <= desiredRange && e.attackCooldown <= 0f) {
-                        beginEnemyWindup(e, dirX, dirZ)
-                    } else if (e.kind.isRanged && dist < 3.4f) {
-                        // Crossbowman steps back slightly
-                        val spd = e.kind.moveSpeed * tuning.enemySpeedFactor
-                        val tx = -dirX * spd * 0.7f
-                        val tz = -dirZ * spd * 0.7f
-                        e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
-                        e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
-                    } else if (dist > desiredRange * 0.82f) {
-                        val spd = e.kind.moveSpeed * tuning.enemySpeedFactor
-                        val tx = moveX * spd
-                        val tz = moveZ * spd
-                        e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
-                        e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
-                    } else {
-                        e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
-                        e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
+                    // Follow cached path / clear line & local whisker avoidance every step
+                    if (e.aiHasClearLine || !useAllocFree) {
+                        if (e.aiHasClearLine) {
+                            e.aiSteerX = dirX
+                            e.aiSteerZ = dirZ
+                        }
+                    }
+                    // Queue any still-pending path computation if not already queued
+                    if (!useAllocFree && !e.aiHasClearLine && runAiThisStep) {
+                        // already updated above
                     }
                 }
                 EnemyAiState.WINDUP -> {
@@ -2452,9 +2530,83 @@ class DungeonSimulation(
                     if (e.stateTimer <= 0f) e.state = EnemyAiState.CHASE
                 }
             }
+        }
+
+        // Budgeted pathfinding pass: sort requests by distance to hero (insertion sort, zero alloc)
+        if (useAllocFree && pathReqCount > 0) {
+            for (a in 1 until pathReqCount) {
+                val keyIdx = pathReqEnemyIdx[a]
+                val keyDist = pathReqDistSq[a]
+                var b = a - 1
+                while (b >= 0 && pathReqDistSq[b] > keyDist) {
+                    pathReqEnemyIdx[b + 1] = pathReqEnemyIdx[b]
+                    pathReqDistSq[b + 1] = pathReqDistSq[b]
+                    b--
+                }
+                pathReqEnemyIdx[b + 1] = keyIdx
+                pathReqDistSq[b + 1] = keyDist
+            }
+            val budget = minOf(pathReqCount, Level1Config.MAX_PATH_CALCS_PER_STEP)
+            val useFine = floor.level1 != null
+            val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
+            for (k in 0 until budget) {
+                val e = floor.enemies[pathReqEnemyIdx[k]]
+                computeEnemyPathInto(e, e.x, e.z, hero.x, hero.z, e.kind.radius, step)
+                e.pathNeedsRecompute = false
+                e.pathTimer = 0.35f
+                lastStepPathCalcs++
+            }
+        }
+
+        // Second pass: movement, physics, separation, collision (ALWAYS every sim step)
+        for (i in 0 until enemyCount) {
+            val e = floor.enemies[i]
+            if (e.state == EnemyAiState.CHASE) {
+                val dx = hero.x - e.x
+                val dz = hero.z - e.z
+                val dist = hypot(dx, dz).coerceAtLeast(0.001f)
+                val dirX = dx / dist
+                val dirZ = dz / dist
+                val desiredRange = e.kind.attackRange
+
+                val moveX: Float
+                val moveZ: Float
+                if (useAllocFree) {
+                    computeEnemySteeringInto(e, dirX, dirZ)
+                    moveX = e.aiSteerX
+                    moveZ = e.aiSteerZ
+                } else {
+                    moveX = e.aiSteerX
+                    moveZ = e.aiSteerZ
+                }
+                e.yaw = lerpAngle(
+                    e.yaw,
+                    if (dist <= desiredRange * 1.15f) atan2(dirX, dirZ) else atan2(moveX, moveZ),
+                    (9f * dt).coerceAtMost(1f)
+                )
+
+                if (dist <= desiredRange && e.attackCooldown <= 0f) {
+                    beginEnemyWindup(e, dirX, dirZ)
+                } else if (e.kind.isRanged && dist < 3.4f) {
+                    val spd = e.kind.moveSpeed * tuning.enemySpeedFactor
+                    val tx = -dirX * spd * 0.7f
+                    val tz = -dirZ * spd * 0.7f
+                    e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
+                    e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
+                } else if (dist > desiredRange * 0.82f) {
+                    val spd = e.kind.moveSpeed * tuning.enemySpeedFactor
+                    val tx = moveX * spd
+                    val tz = moveZ * spd
+                    e.vx += (tx - e.vx) * (8f * dt).coerceAtMost(1f)
+                    e.vz += (tz - e.vz) * (8f * dt).coerceAtMost(1f)
+                } else {
+                    e.vx *= (1f - 8f * dt).coerceAtLeast(0f)
+                    e.vz *= (1f - 8f * dt).coerceAtLeast(0f)
+                }
+            }
 
             // Soft separation from other enemies
-            for (j in floor.enemies.indices) {
+            for (j in 0 until enemyCount) {
                 if (i == j) continue
                 val other = floor.enemies[j]
                 val sx = e.x - other.x
@@ -3673,18 +3825,289 @@ class DungeonSimulation(
         return mask
     }
 
+    private fun ensureAstarBuffers(total: Int, useFine: Boolean) {
+        if (astarGScore.size < total) {
+            astarGScore = IntArray(total)
+            astarGStamp = IntArray(total)
+            astarParent = IntArray(total)
+            astarClosedStamp = IntArray(total)
+            astarStamp = 1
+        }
+        val heapNeed = if (useFine) maxOf(4096, minOf(total, 16384)) else maxOf(4096, total)
+        if (astarHeapNodes.size < heapNeed) {
+            astarHeapNodes = IntArray(heapNeed)
+            astarHeapF = IntArray(heapNeed)
+        }
+    }
+
+    /**
+     * Allocation-free A* writing directly into [enemy.pathNodes] (reusable primitive IntArray).
+     * Reuses the existing path if start and goal cells are unchanged and path is still valid.
+     */
+    private fun computeEnemyPathInto(
+        enemy: EnemySim,
+        startX: Float, startZ: Float,
+        goalX: Float, goalZ: Float,
+        enemyRadius: Float,
+        stepMeters: Float
+    ): Int {
+        val useFine = floor.level1 != null
+        val subs = if (useFine) LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else 1
+        val w = floor.width * subs
+        val h = floor.height * subs
+        val step = floor.cellSizeMeters / subs
+        val sx = kotlin.math.floor(startX / step).toInt().coerceIn(0, w - 1)
+        val sz = kotlin.math.floor(startZ / step).toInt().coerceIn(0, h - 1)
+        val gx = kotlin.math.floor(goalX / step).toInt().coerceIn(0, w - 1)
+        val gz = kotlin.math.floor(goalZ / step).toInt().coerceIn(0, h - 1)
+
+        if (sx == gx && sz == gz) {
+            enemy.pathLength = 0
+            enemy.pathIndex = 0
+            enemy.pathStartTx = sx
+            enemy.pathStartTz = sz
+            enemy.pathGoalTx = gx
+            enemy.pathGoalTz = gz
+            enemy.pathStepMeters = stepMeters
+            enemy.pathGridW = w
+            return 0
+        }
+
+        // Reuse cached path if start & goal tiles did not change
+        if (enemy.pathLength > 0 &&
+            enemy.pathGridW == w &&
+            enemy.pathStartTx == sx &&
+            enemy.pathStartTz == sz &&
+            enemy.pathGoalTx == gx &&
+            enemy.pathGoalTz == gz &&
+            enemy.pathIndex < enemy.pathLength
+        ) {
+            return enemy.pathLength
+        }
+
+        val len = runAstarIntoRevBuffer(sx, sz, gx, gz, w, h, useFine, enemyRadius)
+        if (enemy.pathNodes.size < len) {
+            enemy.pathNodes = IntArray(maxOf(64, len))
+        }
+        val dst = enemy.pathNodes
+        val rev = astarRevPath
+        for (i in 0 until len) {
+            dst[i] = rev[len - 1 - i]
+        }
+        enemy.pathLength = len
+        enemy.pathIndex = 0
+        enemy.pathGridW = w
+        enemy.pathStepMeters = stepMeters
+        enemy.pathStartTx = sx
+        enemy.pathStartTz = sz
+        enemy.pathGoalTx = gx
+        enemy.pathGoalTz = gz
+        return len
+    }
+
+    /**
+     * Core allocation-free A* search storing reversed node indices in [astarRevPath].
+     * Preserves exact octile/manhattan heuristics, diagonal corner check, and maxExpand limits.
+     */
+    private fun runAstarIntoRevBuffer(
+        sx: Int, sz: Int,
+        gx: Int, gz: Int,
+        w: Int, h: Int,
+        useFine: Boolean,
+        enemyRadius: Float
+    ): Int {
+        val passable = if (useFine) ensureLevel1NavGrid(enemyRadius) else ensurePassableMask()
+        val total = w * h
+        ensureAstarBuffers(total, useFine)
+
+        astarStamp++
+        if (astarStamp == Int.MAX_VALUE) {
+            astarGStamp.fill(0)
+            astarClosedStamp.fill(0)
+            astarStamp = 1
+        }
+        val stamp = astarStamp
+
+        val gScore = astarGScore
+        val gStamp = astarGStamp
+        val parent = astarParent
+        val closedStamp = astarClosedStamp
+        val heapNodes = astarHeapNodes
+        val heapF = astarHeapF
+        val heapCap = heapNodes.size
+        var heapSize = 0
+
+        fun heapPush(node: Int, f: Int) {
+            if (heapSize >= heapCap) return
+            var pos = heapSize++
+            heapNodes[pos] = node
+            heapF[pos] = f
+            while (pos > 0) {
+                val p = (pos - 1) ushr 1
+                if (heapF[pos] < heapF[p]) {
+                    val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[p]; heapNodes[p] = tn
+                    val tf = heapF[pos]; heapF[pos] = heapF[p]; heapF[p] = tf
+                    pos = p
+                } else break
+            }
+        }
+
+        fun heapPop(): Int {
+            val top = heapNodes[0]
+            heapSize--
+            if (heapSize > 0) {
+                heapNodes[0] = heapNodes[heapSize]
+                heapF[0] = heapF[heapSize]
+                var pos = 0
+                while (true) {
+                    val l = (pos shl 1) + 1
+                    if (l >= heapSize) break
+                    val r = l + 1
+                    val best = if (r < heapSize && heapF[r] < heapF[l]) r else l
+                    if (heapF[best] < heapF[pos]) {
+                        val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[best]; heapNodes[best] = tn
+                        val tf = heapF[pos]; heapF[pos] = heapF[best]; heapF[best] = tf
+                        pos = best
+                    } else break
+                }
+            }
+            return top
+        }
+
+        val startIdx = sz * w + sx
+        val goalIdx = gz * w + gx
+        gScore[startIdx] = 0
+        gStamp[startIdx] = stamp
+
+        val initDx = abs(gx - sx)
+        val initDz = abs(gz - sz)
+        val initH = if (useFine) {
+            val mn = if (initDx < initDz) initDx else initDz
+            val mx = if (initDx > initDz) initDx else initDz
+            mn * 14 + (mx - mn) * 10
+        } else {
+            initDx + initDz
+        }
+        heapPush(startIdx, initH)
+
+        val dirCount = if (useFine) 8 else 4
+        val dxDirs = astarDxDirs
+        val dzDirs = astarDzDirs
+        val stepCosts = astarStepCosts
+        val maxExpand = if (useFine) 2400 else 900
+
+        var found = false
+        var bestIdx = startIdx
+        var bestH = initH
+        var expanded = 0
+
+        while (heapSize > 0 && expanded < maxExpand) {
+            val cur = heapPop()
+            if (closedStamp[cur] == stamp) continue
+            closedStamp[cur] = stamp
+            expanded++
+            if (cur == goalIdx) {
+                found = true
+                bestIdx = cur
+                break
+            }
+            val cx = cur % w
+            val cz = cur / w
+            if (gStamp[cur] != stamp) continue
+            val curG = gScore[cur]
+            for (d in 0 until dirCount) {
+                val nx = cx + dxDirs[d]
+                val nz = cz + dzDirs[d]
+                if (nx < 0 || nx >= w || nz < 0 || nz >= h) continue
+                val nIdx = nz * w + nx
+                if (closedStamp[nIdx] == stamp) continue
+                if (!passable[nIdx] && nIdx != goalIdx && nIdx != startIdx) continue
+                if (d >= 4) {
+                    val adj1 = cz * w + nx
+                    val adj2 = nz * w + cx
+                    if (!passable[adj1] || !passable[adj2]) continue
+                }
+                val tentG = curG + if (useFine) stepCosts[d] else 1
+                val prevG = if (gStamp[nIdx] == stamp) gScore[nIdx] else Int.MAX_VALUE
+                if (tentG < prevG) {
+                    gScore[nIdx] = tentG
+                    gStamp[nIdx] = stamp
+                    val hDx = abs(gx - nx)
+                    val hDz = abs(gz - nz)
+                    val hDist = if (useFine) {
+                        val mn = if (hDx < hDz) hDx else hDz
+                        val mx = if (hDx > hDz) hDx else hDz
+                        mn * 14 + (mx - mn) * 10
+                    } else {
+                        hDx + hDz
+                    }
+                    parent[nIdx] = cur
+                    heapPush(nIdx, tentG + hDist)
+                    if (hDist < bestH) {
+                        bestH = hDist
+                        bestIdx = nIdx
+                    }
+                }
+            }
+        }
+
+        val endIdx = if (found) goalIdx else bestIdx
+        if (endIdx == startIdx) return 0
+
+        var len = 0
+        var node = endIdx
+        while (node != startIdx && len < maxExpand + 4) {
+            if (len >= astarRevPath.size) {
+                astarRevPath = astarRevPath.copyOf(astarRevPath.size * 2)
+            }
+            astarRevPath[len++] = node
+            if (gStamp[node] != stamp) break
+            node = parent[node]
+        }
+        return len
+    }
+
     internal fun computeEnemyPathForTest(
         startX: Float, startZ: Float,
         goalX: Float, goalZ: Float,
         enemyRadius: Float
     ): Pair<List<Pair<Int, Int>>, Float> {
         val useFine = floor.level1 != null
-        val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
+        val subs = if (useFine) LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else 1
+        val step = floor.cellSizeMeters / subs
         val path = computeEnemyPath(startX, startZ, goalX, goalZ, enemyRadius)
         return path to step
     }
 
     private fun computeEnemyPath(
+        startX: Float, startZ: Float,
+        goalX: Float, goalZ: Float,
+        enemyRadius: Float = 0.36f
+    ): List<Pair<Int, Int>> {
+        if (!perfAllocFreeAstar) {
+            return computeEnemyPathLegacy(startX, startZ, goalX, goalZ, enemyRadius)
+        }
+        val useFine = floor.level1 != null
+        val subs = if (useFine) LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else 1
+        val w = floor.width * subs
+        val h = floor.height * subs
+        val step = floor.cellSizeMeters / subs
+        val sx = kotlin.math.floor(startX / step).toInt().coerceIn(0, w - 1)
+        val sz = kotlin.math.floor(startZ / step).toInt().coerceIn(0, h - 1)
+        val gx = kotlin.math.floor(goalX / step).toInt().coerceIn(0, w - 1)
+        val gz = kotlin.math.floor(goalZ / step).toInt().coerceIn(0, h - 1)
+        if (sx == gx && sz == gz) return emptyList()
+        val len = runAstarIntoRevBuffer(sx, sz, gx, gz, w, h, useFine, enemyRadius)
+        if (len == 0) return emptyList()
+        val out = ArrayList<Pair<Int, Int>>(len)
+        for (i in len - 1 downTo 0) {
+            val node = astarRevPath[i]
+            out.add((node % w) to (node / w))
+        }
+        return out
+    }
+
+    private fun computeEnemyPathLegacy(
         startX: Float, startZ: Float,
         goalX: Float, goalZ: Float,
         enemyRadius: Float = 0.36f
@@ -3702,7 +4125,6 @@ class DungeonSimulation(
 
         val passable = if (useFine) ensureLevel1NavGrid(enemyRadius) else ensurePassableMask()
         val total = w * h
-        // Use compact sparse HashMaps/arrays so even 512x512 Level 1 maps allocate tiny memory per A* call!
         val parent = HashMap<Int, Int>(256)
         val gScore = HashMap<Int, Int>(256)
         val closed = HashSet<Int>(256)
@@ -3744,77 +4166,47 @@ class DungeonSimulation(
             }
             return top
         }
-
-        fun heuristic(ax: Int, az: Int): Int {
-            return if (useFine) {
-                // Octile distance scaled by 10 (straight=10, diagonal=14)
-                val dx = abs(gx - ax)
-                val dz = abs(gz - az)
-                val mn = minOf(dx, dz)
-                val mx = maxOf(dx, dz)
-                mn * 14 + (mx - mn) * 10
-            } else {
-                abs(gx - ax) + abs(gz - az)
-            }
-        }
+        fun heuristic(ax: Int, az: Int): Int = if (useFine) {
+            val dx = abs(gx - ax); val dz = abs(gz - az)
+            val mn = minOf(dx, dz); val mx = maxOf(dx, dz)
+            mn * 14 + (mx - mn) * 10
+        } else abs(gx - ax) + abs(gz - az)
 
         val startIdx = sz * w + sx
         val goalIdx = gz * w + gx
         gScore[startIdx] = 0
         val initH = heuristic(sx, sz)
         heapPush(startIdx, initH)
-
         val dirCount = if (useFine) 8 else 4
-        val dxDirs = intArrayOf(1, -1, 0, 0, 1, 1, -1, -1)
-        val dzDirs = intArrayOf(0, 0, 1, -1, 1, -1, 1, -1)
-        val stepCosts = intArrayOf(10, 10, 10, 10, 14, 14, 14, 14)
         val maxExpand = if (useFine) 2400 else 900
-
         var found = false
         var bestIdx = startIdx
         var bestH = initH
         var expanded = 0
-
         while (heapSize > 0 && expanded < maxExpand) {
             val cur = heapPop()
             if (!closed.add(cur)) continue
             expanded++
-            if (cur == goalIdx) {
-                found = true
-                bestIdx = cur
-                break
-            }
-            val cx = cur % w
-            val cz = cur / w
+            if (cur == goalIdx) { found = true; bestIdx = cur; break }
+            val cx = cur % w; val cz = cur / w
             val curG = gScore[cur] ?: continue
             for (d in 0 until dirCount) {
-                val nx = cx + dxDirs[d]
-                val nz = cz + dzDirs[d]
+                val nx = cx + astarDxDirs[d]; val nz = cz + astarDzDirs[d]
                 if (nx !in 0 until w || nz !in 0 until h) continue
                 val nIdx = nz * w + nx
                 if (nIdx in closed) continue
                 if (!passable[nIdx] && nIdx != goalIdx && nIdx != startIdx) continue
-                // Prevent diagonal corner cutting through solid posts/rails/graves
-                if (d >= 4) {
-                    val adj1 = cz * w + nx
-                    val adj2 = nz * w + cx
-                    if (!passable[adj1] || !passable[adj2]) continue
-                }
-                val tentG = curG + if (useFine) stepCosts[d] else 1
-                val prevG = gScore[nIdx] ?: Int.MAX_VALUE
-                if (tentG < prevG) {
+                if (d >= 4 && (!passable[cz * w + nx] || !passable[nz * w + cx])) continue
+                val tentG = curG + if (useFine) astarStepCosts[d] else 1
+                if (tentG < (gScore[nIdx] ?: Int.MAX_VALUE)) {
                     gScore[nIdx] = tentG
                     val hDist = heuristic(nx, nz)
                     parent[nIdx] = cur
                     heapPush(nIdx, tentG + hDist)
-                    if (hDist < bestH) {
-                        bestH = hDist
-                        bestIdx = nIdx
-                    }
+                    if (hDist < bestH) { bestH = hDist; bestIdx = nIdx }
                 }
             }
         }
-
         val endIdx = if (found) goalIdx else bestIdx
         if (endIdx == startIdx) return emptyList()
         val rev = ArrayList<Pair<Int, Int>>()
@@ -3838,6 +4230,56 @@ class DungeonSimulation(
         return true
     }
 
+    private fun computeEnemySteeringInto(e: EnemySim, directX: Float, directZ: Float) {
+        val r = e.kind.radius
+        val useFine = floor.level1 != null
+        val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
+        var desiredX = directX
+        var desiredZ = directZ
+
+        if (!e.aiHasClearLine && e.pathLength > 0 && e.pathGridW > 0) {
+            val pStep = if (e.pathStepMeters > 0f) e.pathStepMeters else step
+            val w = e.pathGridW
+            val nodes = e.pathNodes
+            val threshold = (if (useFine) 0.55f else 0.45f) * pStep
+            while (e.pathIndex < e.pathLength) {
+                val node = nodes[e.pathIndex]
+                val tx = node % w
+                val tz = node / w
+                val wx = (tx + 0.5f) * pStep
+                val wz = (tz + 0.5f) * pStep
+                if (hypot(wx - e.x, wz - e.z) < threshold) {
+                    e.pathIndex++
+                } else {
+                    val pdx = wx - e.x
+                    val pdz = wz - e.z
+                    val plen = hypot(pdx, pdz).coerceAtLeast(0.001f)
+                    desiredX = pdx / plen
+                    desiredZ = pdz / plen
+                    break
+                }
+            }
+        }
+
+        val probe = (r + 0.42f).coerceAtLeast(0.65f)
+        if (!canStand(e.x + desiredX * probe, e.z + desiredZ * probe, r * 0.90f)) {
+            val baseAng = atan2(desiredX, desiredZ)
+            val offsets = whiskerOffsets
+            for (oi in offsets.indices) {
+                val ang = baseAng + offsets[oi]
+                val ax = sin(ang)
+                val az = cos(ang)
+                if (canStand(e.x + ax * probe, e.z + az * probe, r * 0.90f)) {
+                    e.aiSteerX = ax
+                    e.aiSteerZ = az
+                    return
+                }
+            }
+        }
+        e.aiSteerX = desiredX
+        e.aiSteerZ = desiredZ
+    }
+
     private fun computeEnemySteeringDir(
         e: EnemySim,
         goalX: Float,
@@ -3845,8 +4287,10 @@ class DungeonSimulation(
         directX: Float,
         directZ: Float,
         dist: Float,
-        dt: Float
-    ): Pair<Float, Float> {
+        dt: Float,
+        allowPathCalc: Boolean = true,
+        useAllocFree: Boolean = perfAllocFreeAstar
+    ) {
         val r = e.kind.radius
         val useFine = floor.level1 != null
         val step = if (useFine) floor.cellSizeMeters / LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else floor.cellSizeMeters
@@ -3856,9 +4300,8 @@ class DungeonSimulation(
         if (dist > 1.15f && !hasLineClear(e.x, e.z, goalX, goalZ, r)) {
             val gtx = kotlin.math.floor(goalX / step).toInt()
             val gtz = kotlin.math.floor(goalZ / step).toInt()
-            e.pathTimer -= dt
-            if (e.pathTimer <= 0f || e.pathGoalTx != gtx || e.pathGoalTz != gtz || e.pathStepMeters != step || e.pathIndex >= e.pathTiles.size) {
-                e.pathTiles = computeEnemyPath(e.x, e.z, goalX, goalZ, r)
+            if (allowPathCalc && (e.pathTimer <= 0f || e.pathGoalTx != gtx || e.pathGoalTz != gtz || e.pathStepMeters != step || e.pathIndex >= e.pathTiles.size)) {
+                e.pathTiles = if (useAllocFree) computeEnemyPath(e.x, e.z, goalX, goalZ, r) else computeEnemyPathLegacy(e.x, e.z, goalX, goalZ, r)
                 e.pathStepMeters = step
                 e.pathIndex = 0
                 e.pathGoalTx = gtx
@@ -3887,21 +4330,23 @@ class DungeonSimulation(
             e.pathTimer = 0f
         }
 
-        // Local whisker avoidance so enemies smoothly skirt corners, graves, fences, and crates
         val probe = (r + 0.42f).coerceAtLeast(0.65f)
         if (!canStand(e.x + desiredX * probe, e.z + desiredZ * probe, r * 0.90f)) {
             val baseAng = atan2(desiredX, desiredZ)
-            val offsets = floatArrayOf(0.62f, -0.62f, 1.15f, -1.15f, 1.65f, -1.65f)
-            for (off in offsets) {
-                val ang = baseAng + off
+            val offsets = whiskerOffsets
+            for (oi in offsets.indices) {
+                val ang = baseAng + offsets[oi]
                 val ax = sin(ang)
                 val az = cos(ang)
                 if (canStand(e.x + ax * probe, e.z + az * probe, r * 0.90f)) {
-                    return ax to az
+                    e.aiSteerX = ax
+                    e.aiSteerZ = az
+                    return
                 }
             }
         }
-        return desiredX to desiredZ
+        e.aiSteerX = desiredX
+        e.aiSteerZ = desiredZ
     }
 
     private fun spawnDustPuff(
@@ -4251,9 +4696,11 @@ class DungeonSimulation(
     }
 
     fun buildHudSnapshot(
+        fps: Int = 0,
         drawCalls: Int = 0,
         vramMiB: Float = 0f,
         includeLevel1Debug: Boolean = false,
+        includePerfMetrics: Boolean = false,
         insideBuilding: Boolean = false,
         cryptRoofHide: Float = 0f,
         storeRoofHide: Float = 0f,
@@ -4262,12 +4709,43 @@ class DungeonSimulation(
         perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
         projectOutXY: FloatArray,
         projectInto: (wx: Float, wy: Float, wz: Float, outXY: FloatArray) -> Boolean
-    ): HudSnapshot = synchronized(lock) {
-        val boss = floor.enemies.firstOrNull { it.kind.isBoss && it.aggroed }
-            ?: floor.enemies.firstOrNull { it.kind.isBoss && hypot(it.x - hero.x, it.z - hero.z) < 12f }
-        val target = if (boss == null) floor.enemies.firstOrNull { it.id == lastHitEnemyId } else null
+    ): HudSnapshot {
+        hasLastHudSignature = false
+        return buildHudSnapshotIfChanged(
+            fps = fps,
+            drawCalls = drawCalls,
+            vramMiB = vramMiB,
+            includeLevel1Debug = includeLevel1Debug,
+            includePerfMetrics = includePerfMetrics || perfMetrics != null,
+            insideBuilding = insideBuilding,
+            cryptRoofHide = cryptRoofHide,
+            storeRoofHide = storeRoofHide,
+            activeCutRInner = activeCutRInner,
+            activeCutROuter = activeCutROuter,
+            perfMetrics = perfMetrics,
+            projectOutXY = projectOutXY,
+            projectInto = projectInto
+        )!!
+    }
 
-        val projectedTexts = ArrayList<FloatingTextItem>(worldTexts.size)
+    fun buildHudSnapshotIfChanged(
+        fps: Int = 0,
+        drawCalls: Int = 0,
+        vramMiB: Float = 0f,
+        includeLevel1Debug: Boolean = false,
+        includePerfMetrics: Boolean = false,
+        insideBuilding: Boolean = false,
+        cryptRoofHide: Float = 0f,
+        storeRoofHide: Float = 0f,
+        activeCutRInner: Float = 0f,
+        activeCutROuter: Float = 0f,
+        perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
+        projectOutXY: FloatArray,
+        projectInto: (wx: Float, wy: Float, wz: Float, outXY: FloatArray) -> Boolean
+    ): HudSnapshot? = synchronized(lock) {
+        val reuseLists = perfHudThrottle
+        val slot = hudPoolSlot
+        val projectedTexts = if (reuseLists) projectedTextsPool[slot].also { it.clear() } else ArrayList(worldTexts.size)
         for (i in worldTexts.indices) {
             val t = worldTexts[i]
             if (!projectInto(t.x, t.y, t.z, projectOutXY)) continue
@@ -4284,7 +4762,7 @@ class DungeonSimulation(
             )
         }
 
-        val bars = ArrayList<EnemyBarItem>(12)
+        val bars = if (reuseLists) enemyBarsPool[slot].also { it.clear() } else ArrayList(12)
         for (i in floor.enemies.indices) {
             val e = floor.enemies[i]
             if (e.kind.isBoss) continue
@@ -4304,6 +4782,63 @@ class DungeonSimulation(
                     bleeding = e.bleedTimer > 0f
                 )
             )
+        }
+
+        val boss = floor.enemies.firstOrNull { it.kind.isBoss && it.aggroed }
+            ?: floor.enemies.firstOrNull { it.kind.isBoss && hypot(it.x - hero.x, it.z - hero.z) < 12f }
+        val target = if (boss == null) floor.enemies.firstOrNull { it.id == lastHitEnemyId } else null
+
+        if (reuseLists && !includeLevel1Debug && !includePerfMetrics) {
+            var sig = 17L
+            sig = sig * 31L + floor.floorNumber
+            sig = sig * 31L + fps
+            sig = sig * 31L + level
+            sig = sig * 31L + xp
+            sig = sig * 31L + (hero.hp * 2f).toInt()
+            sig = sig * 31L + (hero.stamina * 2f).toInt()
+            sig = sig * 31L + hero.flaskCharges
+            sig = sig * 31L + runGold
+            sig = sig * 31L + runIron
+            sig = sig * 31L + kills
+            sig = sig * 31L + floor.enemies.size
+            sig = sig * 31L + bag.size
+            sig = sig * 31L + (hero.dashCooldown * 20f).toInt()
+            sig = sig * 31L + (hero.skillCooldown * 20f).toInt()
+            sig = sig * 31L + (hero.cryCooldown * 20f).toInt()
+            sig = sig * 31L + (hero.cryActiveTimer * 20f).toInt()
+            sig = sig * 31L + (if (hero.isBlocking) 1 else 0)
+            sig = sig * 31L + (if (hero.torchActive) 2 else 0)
+            sig = sig * 31L + (if (hero.parryWindowTimer > 0f) 4 else 0)
+            sig = sig * 31L + (if (hero.dashTimer > 0f) 8 else 0)
+            sig = sig * 31L + (boss?.hp?.toInt() ?: -1)
+            sig = sig * 31L + (target?.hp?.toInt() ?: -1)
+            sig = sig * 31L + (damageFlashAlpha * 30f).toInt()
+            sig = sig * 31L + (toastMessage?.hashCode() ?: 0)
+            sig = sig * 31L + pendingLevelQueue.size
+            sig = sig * 31L + projectedTexts.size
+            for (i in projectedTexts.indices) {
+                val pt = projectedTexts[i]
+                sig = sig * 31L + pt.id + (pt.screenX * 100f).toInt() + (pt.screenY * 100f).toInt()
+            }
+            sig = sig * 31L + bars.size
+            for (i in bars.indices) {
+                val b = bars[i]
+                sig = sig * 31L + b.id + (b.hpFraction * 100f).toInt() + (b.screenX * 100f).toInt() + (b.screenY * 100f).toInt()
+            }
+            sig = sig * 31L + (hero.level1FadeAlpha * 30f).toInt()
+            sig = sig * 31L + (if (hero.level1PrototypeEnded) 1 else 0)
+            sig = sig * 31L + (computeInteractPromptInternal()?.hashCode() ?: 0)
+            if (hasLastHudSignature && sig == lastHudSignature) {
+                return@synchronized null
+            }
+            lastHudSignature = sig
+            hasLastHudSignature = true
+        } else {
+            hasLastHudSignature = false
+        }
+
+        if (reuseLists) {
+            hudPoolSlot = slot xor 1
         }
 
         val dashCdMax = tuning.dashCooldown.coerceAtLeast(0.01f)
@@ -4406,7 +4941,8 @@ class DungeonSimulation(
             isLevel1PrototypeEnded = hero.level1PrototypeEnded,
             level1FadeAlpha = hero.level1FadeAlpha,
             level1Debug = debugSnap,
-            perfMetrics = perfMetrics
+            perfMetrics = if (includePerfMetrics) perfMetrics else null,
+            fps = fps
         )
     }
 

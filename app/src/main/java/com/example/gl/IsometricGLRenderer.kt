@@ -4,9 +4,14 @@ import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.Build
 import android.os.SystemClock
+import android.view.Choreographer
+import android.view.Surface
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -17,10 +22,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.game.BrazierLight
 import com.example.game.CutawayController
 import com.example.game.DungeonSimulation
+import com.example.game.EffectiveQualityProfile
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.FenceMode
+import com.example.game.FixedTimestepAccumulator
 import com.example.game.LEVEL1_CONFIG
+import com.example.game.Level1Config
 import com.example.game.Level1RuntimeDebugState
 import com.example.game.LootKind
 import com.example.game.NaturePropKind
@@ -30,7 +38,9 @@ import com.example.game.ParticleKind
 import com.example.game.ParticleSim
 import com.example.game.PropKind
 import com.example.game.PropSim
+import com.example.game.QualityMode
 import com.example.game.SectorKind
+import com.example.game.ThermalQualityController
 import com.example.game.TreeData
 import com.example.game.TreeSpecies
 import com.example.model.EnemyKind
@@ -81,7 +91,9 @@ class IsometricGLRenderer(
     @Volatile var greyboxMode: Boolean = false,
     private val heroPreview: HeroPreviewController = HeroPreviewController(),
     @Volatile var debugLevel1Enabled: Boolean = false,
-    @Volatile var level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState()
+    @Volatile var level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState(),
+    @Volatile var qualityMode: QualityMode = QualityMode.MAX,
+    private val soakTestLogger: SoakTestLogger = SoakTestLogger()
 ) : GLSurfaceView.Renderer {
 
     private lateinit var lit: LitProgram
@@ -136,6 +148,18 @@ class IsometricGLRenderer(
 
     private val cutawayController = CutawayController()
     private val perfProfiler = PerfProfiler()
+    private val deviceTelemetry = DeviceTelemetry(context)
+    private val thermalController = ThermalQualityController()
+    private val adpfHelper = AdpfHintHelper(context)
+    private val fixedAccumulator = FixedTimestepAccumulator()
+    @Volatile var effectiveProfile: EffectiveQualityProfile = EffectiveQualityProfile.MAX
+        private set
+    @Volatile var currentTargetFps: Int = 60
+        private set
+    @Volatile var currentRenderScale: Float = 1.0f
+        private set
+    private var frameCounter: Int = 0
+    private var lastChoreoTimestampNs: Long = 0L
     private val projOutXY = FloatArray(2)
     private val chunkBoundsScratch = IntArray(4)
     private val fogOffsetsScratch = FloatArray(3)
@@ -167,6 +191,26 @@ class IsometricGLRenderer(
     private val previewOrtho = FloatArray(16)
     private var previewTime = 0f
     private var wasHeroPreview = false
+
+    fun onHostPaused() {
+        adpfHelper.close()
+        fixedAccumulator.reset()
+        lastChoreoTimestampNs = 0L
+    }
+
+    fun recordWaitNs(waitNs: Long) {
+        if (waitNs >= 0L) {
+            val ms = waitNs / 1_000_000f
+            perfProfiler.waitMs = perfProfiler.waitMs * 0.85f + ms * 0.15f
+        }
+    }
+
+    fun notifyRenderScheduled(nowNs: Long) {
+        if (lastChoreoTimestampNs > 0L) {
+            recordWaitNs((nowNs - lastChoreoTimestampNs).coerceAtLeast(0L))
+        }
+        lastChoreoTimestampNs = nowNs
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -220,13 +264,37 @@ class IsometricGLRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val frameStartNs = System.nanoTime()
-        if (nextFrameDeadlineNs == 0L || frameStartNs > nextFrameDeadlineNs + TARGET_FRAME_NS) {
-            nextFrameDeadlineNs = frameStartNs + TARGET_FRAME_NS
-        } else {
-            nextFrameDeadlineNs += TARGET_FRAME_NS
-        }
         val now = SystemClock.uptimeMillis()
+        val dbgFlags = level1DebugState
+
+        // Sync simulation PERF_* flags each frame (volatile reads)
+        simulation.perfStaggeredAi = dbgFlags.perfStaggeredAi
+        simulation.perfAllocFreeAstar = dbgFlags.perfAllocFreeAstar
+        simulation.perfHudThrottle = dbgFlags.perfHudThrottle
+
+        // Sample thermal / power-save / heap / GC/min telemetry every 1 s
+        deviceTelemetry.sampleIfDue(now)
+        val effProfile = thermalController.resolve(
+            requestedMode = qualityMode,
+            thermalStatusCode = deviceTelemetry.thermalStatusCode,
+            isPowerSaveMode = deviceTelemetry.isPowerSaveMode,
+            nowMs = now
+        )
+        effectiveProfile = effProfile
+        currentTargetFps = effProfile.targetFps
+        currentRenderScale = if (dbgFlags.perfEcoRenderScale) effProfile.renderScale else 1.0f
+        val targetFrameNs = 1_000_000_000L / effProfile.targetFps.coerceAtLeast(1)
+
+        if (!dbgFlags.perfChoreographerPacing) {
+            if (nextFrameDeadlineNs == 0L || frameStartNs > nextFrameDeadlineNs + targetFrameNs) {
+                nextFrameDeadlineNs = frameStartNs + targetFrameNs
+            } else {
+                nextFrameDeadlineNs += targetFrameNs
+            }
+        }
+
         val dt = ((now - lastFrameMs).coerceIn(1L, 40L)) / 1000f
+        val rawFrameSec = if (lastFrameMs == 0L) fixedAccumulator.fixedDt else ((now - lastFrameMs).coerceIn(1L, 120L)) / 1000f
         lastFrameMs = now
         fpsFrameCount++
         if (fpsWindowStartMs == 0L) fpsWindowStartMs = now
@@ -237,8 +305,33 @@ class IsometricGLRenderer(
             fpsWindowStartMs = now
         }
 
-        simulation.step(dt)
+        // Simulation step(s): fixed timestep (60 Hz, max 3/frame, drop excess) or legacy variable dt
+        val simStartNs = System.nanoTime()
+        val simSteps = if (dbgFlags.perfFixedTimestep) {
+            val steps = fixedAccumulator.consumeSteps(rawFrameSec)
+            for (si in 0 until steps) {
+                simulation.step(fixedAccumulator.fixedDt)
+            }
+            steps
+        } else {
+            fixedAccumulator.reset()
+            simulation.step(dt)
+            1
+        }
+        val simElapsedMs = (System.nanoTime() - simStartNs) / 1_000_000f
+        perfProfiler.simMs = perfProfiler.simMs * 0.85f + simElapsedMs * 0.15f
+        perfProfiler.simSteps = simSteps
+        perfProfiler.simHz = if (dbgFlags.perfFixedTimestep) Level1Config.SIM_HZ else 0
+        perfProfiler.targetFps = effProfile.targetFps
+        perfProfiler.activeQualityMode = effProfile.activeMode.storageKey
+        perfProfiler.thermalStatusCode = deviceTelemetry.thermalStatusCode
+        perfProfiler.thermalStatusLabel = deviceTelemetry.thermalStatusLabel
+        perfProfiler.usedMemMb = deviceTelemetry.usedMemMb
+        perfProfiler.gcPerMin = deviceTelemetry.gcPerMin
+        perfProfiler.soakActive = soakTestLogger.active
+        perfProfiler.soakElapsedSec = soakTestLogger.elapsedSec
 
+        val hudIntervalMs = if (dbgFlags.perfHudThrottle) Level1Config.HUD_EMIT_INTERVAL_MS else 38L
         var pendingSnapshot: HudSnapshot? = null
 
         synchronized(simulation.lock) {
@@ -248,7 +341,12 @@ class IsometricGLRenderer(
                 lastAppliedFov = -1f
                 if (now - lastHudEmitMs >= 120L) {
                     lastHudEmitMs = now
-                    pendingSnapshot = simulation.buildHudSnapshot { _, _, _ -> null }.copy(fps = currentFps)
+                    pendingSnapshot = simulation.buildHudSnapshot(
+                        fps = currentFps,
+                        includePerfMetrics = false,
+                        projectOutXY = projOutXY,
+                        projectInto = { _, _, _, _ -> false }
+                    )
                 }
                 return@synchronized
             } else if (wasHeroPreview) {
@@ -427,10 +525,11 @@ class IsometricGLRenderer(
             val normalMapsFlag = if (!isLevel1 || dbg.perfNormalMapsEnabled) 1f else 0f
             perfProfiler.activeDynamicLights = activeLightCount
 
-            // Real-time directional shadow pass (Step B: selective radius + move threshold cache)
+            // Real-time directional shadow pass (Step B: selective radius + move threshold cache + Step C eco skip)
             perfProfiler.beginStage(PerfProfiler.STAGE_SHADOW)
             val shadowsActive = shadowMap.isAvailable && (!isLevel1 || dbg.perfShadowsEnabled)
-            if (shadowsActive) {
+            val ecoShadowSkip = effProfile.shadowEveryOtherFrame && dbg.perfEcoShadowSkip && !shadowDirty && (frameCounter and 1) == 1
+            if (shadowsActive && !ecoShadowSkip) {
                 val flagsHash =
                     (if (dbg.perfShadowOpt) 1 else 0) or
                     (if (dbg.perfTreesEnabled) 2 else 0) or
@@ -1041,7 +1140,10 @@ class IsometricGLRenderer(
 
                 val fh = dbg.fogGroundHeight
                 val layerCount: Int
-                if (dbg.perfFogOptimized) {
+                if (effProfile.fogSingleLayer && dbg.perfEcoFogSingleLayer) {
+                    layerCount = 1
+                    fogOffsetsScratch[0] = fh * 0.35f; fogWeightsScratch[0] = 1.00f
+                } else if (dbg.perfFogOptimized) {
                     layerCount = 2
                     fogOffsetsScratch[0] = fh * 0.18f; fogWeightsScratch[0] = 1.00f
                     fogOffsetsScratch[1] = fh * 0.72f; fogWeightsScratch[1] = 0.50f
@@ -1304,44 +1406,82 @@ class IsometricGLRenderer(
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
 
+            frameCounter++
             perfProfiler.visibleObjects = visibleCount
+            val wantPerf = dbg.perfDebugHudEnabled || debugLevel1Enabled || soakTestLogger.active
             perfProfiler.endFrame(now, logcatEnabled = dbg.perfDebugHudEnabled || debugLevel1Enabled)
             lastFrameDrawCalls = perfProfiler.totalDrawCalls()
 
-            // Emit throttled HUD snapshot (~25 Hz)
-            if (now - lastHudEmitMs >= 38L) {
+            // Throttled HUD snapshot (15 Hz & dirty-checked when PERF_HUD_THROTTLE is ON)
+            if (now - lastHudEmitMs >= hudIntervalMs) {
                 lastHudEmitMs = now
-                val perfSnap = if (dbg.perfDebugHudEnabled || debugLevel1Enabled) perfProfiler.buildSnapshot() else null
-                pendingSnapshot = simulation.buildHudSnapshot(
-                    drawCalls = lastFrameDrawCalls,
-                    vramMiB = vramMiB,
-                    includeLevel1Debug = debugLevel1Enabled,
-                    insideBuilding = cutawayController.insideBuilding,
-                    cryptRoofHide = cutawayController.cryptRoofHide,
-                    storeRoofHide = cutawayController.storeRoofHide,
-                    activeCutRInner = cutawayController.activeRInner,
-                    activeCutROuter = cutawayController.activeROuter,
-                    perfMetrics = perfSnap,
-                    projectOutXY = projOutXY,
-                    projectInto = ::projectWorldToNormScreenInto
-                ).copy(fps = perfProfiler.currentFps)
+                val hudStartNs = System.nanoTime()
+                val perfSnap = if (wantPerf) perfProfiler.buildSnapshot() else null
+                pendingSnapshot = if (dbg.perfHudThrottle) {
+                    simulation.buildHudSnapshotIfChanged(
+                        fps = currentFps,
+                        drawCalls = lastFrameDrawCalls,
+                        vramMiB = vramMiB,
+                        includeLevel1Debug = debugLevel1Enabled,
+                        includePerfMetrics = wantPerf,
+                        insideBuilding = cutawayController.insideBuilding,
+                        cryptRoofHide = cutawayController.cryptRoofHide,
+                        storeRoofHide = cutawayController.storeRoofHide,
+                        activeCutRInner = cutawayController.activeRInner,
+                        activeCutROuter = cutawayController.activeROuter,
+                        perfMetrics = perfSnap,
+                        projectOutXY = projOutXY,
+                        projectInto = ::projectWorldToNormScreenInto
+                    )
+                } else {
+                    simulation.buildHudSnapshot(
+                        fps = currentFps,
+                        drawCalls = lastFrameDrawCalls,
+                        vramMiB = vramMiB,
+                        includeLevel1Debug = debugLevel1Enabled,
+                        includePerfMetrics = wantPerf,
+                        insideBuilding = cutawayController.insideBuilding,
+                        cryptRoofHide = cutawayController.cryptRoofHide,
+                        storeRoofHide = cutawayController.storeRoofHide,
+                        activeCutRInner = cutawayController.activeRInner,
+                        activeCutROuter = cutawayController.activeROuter,
+                        perfMetrics = perfSnap,
+                        projectOutXY = projOutXY,
+                        projectInto = ::projectWorldToNormScreenInto
+                    )
+                }
+                val hudMs = (System.nanoTime() - hudStartNs) / 1_000_000f
+                perfProfiler.hudBuildMs = perfProfiler.hudBuildMs * 0.85f + hudMs * 0.15f
+            }
+
+            if (soakTestLogger.active) {
+                soakTestLogger.tick(now) { perfProfiler.buildSnapshot() }
             }
         }
 
+        val actualWorkNs = (System.nanoTime() - frameStartNs).coerceAtLeast(1L)
+        adpfHelper.update(dbgFlags.perfAdpf, targetFrameNs, actualWorkNs)
+
         pendingSnapshot?.let(onHudSnapshot)
-        paceTo60Fps()
+        if (!dbgFlags.perfChoreographerPacing) {
+            paceToLegacyTargetFps()
+        }
     }
 
-    private fun paceTo60Fps() {
+    private fun paceToLegacyTargetFps() {
         val remainNs = nextFrameDeadlineNs - System.nanoTime()
         if (remainNs > 1_000_000L) {
             val sleepMs = remainNs / 1_000_000L
             val sleepNs = (remainNs % 1_000_000L).toInt()
+            val sleepStartNs = System.nanoTime()
             try {
                 Thread.sleep(sleepMs, sleepNs)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
+            recordWaitNs(System.nanoTime() - sleepStartNs)
+        } else {
+            recordWaitNs(0L)
         }
     }
 
@@ -2714,53 +2854,172 @@ fun IsometricGameView(
     greyboxMode: Boolean = false,
     heroPreview: HeroPreviewController = remember { HeroPreviewController() },
     debugLevel1Enabled: Boolean = false,
-    level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState()
+    level1DebugState: Level1RuntimeDebugState = Level1RuntimeDebugState(),
+    qualityMode: QualityMode = QualityMode.MAX,
+    soakTestLogger: SoakTestLogger = remember { SoakTestLogger() }
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val renderer = remember {
-        IsometricGLRenderer(
-            context.applicationContext,
-            simulation,
-            onHudSnapshot,
-            greyboxMode,
-            heroPreview,
-            debugLevel1Enabled,
-            level1DebugState
-        )
-    }
-    val glView = remember {
-        GLSurfaceView(context).apply {
-            setEGLContextClientVersion(2)
-            setEGLConfigChooser(MsaaEglConfigChooser())
-            preserveEGLContextOnPause = true
-            setRenderer(renderer)
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+    // Recreate EGL surface only when initial MSAA sample preset changes (MAX/AUTO = 4x, ECO = off)
+    val initialMsaaSamples = if (qualityMode == QualityMode.ECO) 0 else 4
+    key(initialMsaaSamples) {
+        val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
+        val renderer = remember {
+            IsometricGLRenderer(
+                context = context.applicationContext,
+                simulation = simulation,
+                onHudSnapshot = onHudSnapshot,
+                greyboxMode = greyboxMode,
+                heroPreview = heroPreview,
+                debugLevel1Enabled = debugLevel1Enabled,
+                level1DebugState = level1DebugState,
+                qualityMode = qualityMode,
+                soakTestLogger = soakTestLogger
+            )
         }
-    }
-
-    DisposableEffect(lifecycleOwner, glView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> glView.onResume()
-                Lifecycle.Event.ON_PAUSE -> glView.onPause()
-                else -> Unit
+        val glView = remember {
+            GLSurfaceView(context).apply {
+                setEGLContextClientVersion(2)
+                setEGLConfigChooser(MsaaEglConfigChooser(preferredSamples = initialMsaaSamples))
+                preserveEGLContextOnPause = true
+                setRenderer(renderer)
+                renderMode = if (level1DebugState.perfChoreographerPacing) {
+                    GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                } else {
+                    GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                }
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            glView.onPause()
-        }
-    }
 
-    AndroidView(
-        factory = { glView },
-        update = {
-            renderer.greyboxMode = greyboxMode
-            renderer.debugLevel1Enabled = debugLevel1Enabled
-            renderer.level1DebugState = level1DebugState
-        },
-        modifier = modifier
-    )
+        // Track full layout size so renderScale can switch between 1.0f and 0.75f safely
+        DisposableEffect(glView, renderer) {
+            var displayW = 0
+            var displayH = 0
+            var lastAppliedScale = 1.0f
+            var lastAppliedRate = -1
+            var lastChoreoMode = level1DebugState.perfChoreographerPacing
+            var lastRenderNs = 0L
+            var active = true
+
+            fun applySurfaceScalingAndRate() {
+                val scale = renderer.currentRenderScale
+                if (displayW > 0 && displayH > 0 && kotlin.math.abs(scale - lastAppliedScale) > 0.01f) {
+                    lastAppliedScale = scale
+                    try {
+                        if (scale >= 0.99f) {
+                            glView.holder.setSizeFromLayout()
+                        } else {
+                            val rw = (displayW * scale).toInt().coerceAtLeast(1)
+                            val rh = (displayH * scale).toInt().coerceAtLeast(1)
+                            glView.holder.setFixedSize(rw, rh)
+                        }
+                    } catch (_: Throwable) {
+                        // Ignore surface resize failures during teardown
+                    }
+                }
+                val dbg = renderer.level1DebugState
+                val desiredRate = renderer.currentTargetFps
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && dbg.perfSurfaceFrameRate) {
+                    if (desiredRate != lastAppliedRate && glView.holder.surface?.isValid == true) {
+                        lastAppliedRate = desiredRate
+                        try {
+                            glView.holder.surface.setFrameRate(
+                                desiredRate.toFloat(),
+                                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                            )
+                        } catch (_: Throwable) {
+                            // Ignore on emulators/devices lacking frame-rate control
+                        }
+                    }
+                } else if (!dbg.perfSurfaceFrameRate && lastAppliedRate != 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    lastAppliedRate = 0
+                    try {
+                        if (glView.holder.surface?.isValid == true) {
+                            glView.holder.surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                        }
+                    } catch (_: Throwable) {
+                        // Ignore
+                    }
+                }
+            }
+
+            val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.width > 0 && v.height > 0) {
+                    displayW = v.width
+                    displayH = v.height
+                    applySurfaceScalingAndRate()
+                }
+            }
+            glView.addOnLayoutChangeListener(layoutListener)
+
+            val choreographer = Choreographer.getInstance()
+            val frameCallback = object : Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (!active) return
+                    val useChoreo = renderer.level1DebugState.perfChoreographerPacing
+                    if (useChoreo != lastChoreoMode) {
+                        lastChoreoMode = useChoreo
+                        glView.renderMode = if (useChoreo) {
+                            GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                        } else {
+                            GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                        }
+                    }
+                    applySurfaceScalingAndRate()
+                    if (useChoreo) {
+                        val targetFps = renderer.currentTargetFps.coerceAtLeast(1)
+                        val minIntervalNs = (1_000_000_000L / targetFps) - 2_000_000L
+                        if (lastRenderNs == 0L || frameTimeNanos - lastRenderNs >= minIntervalNs) {
+                            lastRenderNs = frameTimeNanos
+                            renderer.notifyRenderScheduled(frameTimeNanos)
+                            glView.requestRender()
+                        }
+                    }
+                    choreographer.postFrameCallback(this)
+                }
+            }
+
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        active = true
+                        glView.onResume()
+                        lastRenderNs = 0L
+                        choreographer.removeFrameCallback(frameCallback)
+                        choreographer.postFrameCallback(frameCallback)
+                    }
+                    Lifecycle.Event.ON_PAUSE -> {
+                        active = false
+                        choreographer.removeFrameCallback(frameCallback)
+                        renderer.onHostPaused()
+                        glView.onPause()
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                choreographer.postFrameCallback(frameCallback)
+            }
+
+            onDispose {
+                active = false
+                choreographer.removeFrameCallback(frameCallback)
+                glView.removeOnLayoutChangeListener(layoutListener)
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                renderer.onHostPaused()
+                glView.onPause()
+            }
+        }
+
+        AndroidView(
+            factory = { glView },
+            update = {
+                renderer.greyboxMode = greyboxMode
+                renderer.debugLevel1Enabled = debugLevel1Enabled
+                renderer.level1DebugState = level1DebugState
+                renderer.qualityMode = qualityMode
+            },
+            modifier = modifier
+        )
+    }
 }
