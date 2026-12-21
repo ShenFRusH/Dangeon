@@ -10,6 +10,8 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.opengl.GLES20
 import com.example.R
+import com.example.game.CutawayController
+import java.nio.ByteBuffer
 import kotlin.random.Random
 
 class TextureAtlas(context: Context, private val lit: LitProgram) {
@@ -59,6 +61,7 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
     val woodFenceAtlasTex: Int
     val ironFenceAtlasTex: Int
     val groundNoiseTex: Int
+    val bayerTex: Int
 
     // Enemy textures & gravedigger shovel .obj
     val houndTex: Int
@@ -235,6 +238,7 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         )
         groundNoiseTex = track(GlTextureHelper.upload2D(createTileableNoiseBitmap(128), repeat = true, mipmap = false))
         estimatedVramBytes += AssetLoader.estimateTextureVramBytes(128, 128, rgb565 = false, mipmaps = false)
+        bayerTex = track(uploadBayer4x4Texture())
 
         houndTex = AssetLoader.loadPbrPair(
             context, lit, ::track,
@@ -536,6 +540,37 @@ class TextureAtlas(context: Context, private val lit: LitProgram) {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         bmp.setPixels(pixels, 0, size, 0, 0, size, size)
         return bmp
+    }
+
+    private fun uploadBayer4x4Texture(): Int {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        val buf = ByteBuffer.allocateDirect(16)
+        for (i in 0 until 16) {
+            val v = ((CutawayController.BAYER_4X4[i] + 0.5f) / 16f * 255f).toInt().coerceIn(0, 255)
+            buf.put(v.toByte())
+        }
+        buf.position(0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D,
+            0,
+            GLES20.GL_LUMINANCE,
+            4,
+            4,
+            0,
+            GLES20.GL_LUMINANCE,
+            GLES20.GL_UNSIGNED_BYTE,
+            buf
+        )
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+        return id
     }
 
     companion object {

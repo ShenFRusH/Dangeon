@@ -2122,14 +2122,17 @@ class DungeonAndRpgTest {
     }
 
     @Test
-    fun level1CutawayOcclusionAndHysteresis() {
+    fun level1LineOfSightCutawayAndRoofFade() {
         val cfg = com.example.game.LEVEL1_CONFIG
-        assertEquals(4, com.example.game.Level1Config.CUT_HALF_SIZE_CELLS)
-        assertEquals(1, com.example.game.Level1Config.CUT_HEIGHT_CELLS)
-        assertEquals(0.5f, com.example.game.Level1Config.CUT_TRIGGER_FRACTION, 0.0001f)
-        assertEquals(0.2f, com.example.game.Level1Config.CUT_RELEASE_FRACTION, 0.0001f)
-        assertEquals(0.3f, com.example.game.Level1Config.CUT_MIN_ON_TIME_SEC, 0.0001f)
-        assertEquals(4, cfg.cutHalfSizeCells)
+        assertEquals(1.2f, com.example.game.Level1Config.CUT_RADIUS_INNER_M, 0.0001f)
+        assertEquals(2.4f, com.example.game.Level1Config.CUT_RADIUS_OUTER_M, 0.0001f)
+        assertEquals(2.0f, com.example.game.Level1Config.CUT_RADIUS_INSIDE_INNER_M, 0.0001f)
+        assertEquals(3.2f, com.example.game.Level1Config.CUT_RADIUS_INSIDE_OUTER_M, 0.0001f)
+        assertEquals(1.0f, com.example.game.Level1Config.CUT_FLOOR_BAND_M, 0.0001f)
+        assertEquals(0.3f, com.example.game.Level1Config.CUT_BEHIND_MARGIN_M, 0.0001f)
+        assertEquals(0.25f, com.example.game.Level1Config.ROOF_FADE_SEC, 0.0001f)
+        assertEquals(1.2f, cfg.cutRadiusInnerM, 0.0001f)
+        assertEquals(2.4f, cfg.cutRadiusOuterM, 0.0001f)
 
         val floor = com.example.game.Level1CemeteryGenerator.generate(1234L, DevTuningConfig.DEFAULT, cfg)
         val baseL1 = floor.level1!!
@@ -2145,78 +2148,119 @@ class DungeonAndRpgTest {
         val camEyeY = 9.4f
         val camEyeZ = heroZ + 7.4f
 
-        // 1. Open space: 0/9 occluded, cutaway remains OFF, 9 points match H=1.73 & camera-right lateral offsets
-        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
-        assertEquals(0, controller.occludedCount)
-        assertTrue(!controller.cutActive)
-        assertEquals(4.0f, controller.cutHalfSizeMeters, 0.001f)
-        assertEquals(1.0f, controller.cutY, 0.001f)
-        assertEquals(1.73f * 0.15f, controller.pointY[0], 0.001f)
-        assertEquals(1.73f * 0.50f, controller.pointY[3], 0.001f)
-        assertEquals(1.73f * 0.90f, controller.pointY[6], 0.001f)
+        // 1. Outside buildings: target T = (heroX, floorY + 0.9*H, heroZ), D = normalize(T - camEye), outside radii active
+        controller.update(flatL1, camEyeX, camEyeY, camEyeZ, heroX, heroZ, dt = 0.016f)
+        assertEquals(heroX, controller.targetX, 0.001f)
+        assertEquals(0.9f * com.example.game.CutawayController.HERO_MODEL_HEIGHT, controller.targetY, 0.001f)
+        assertEquals(heroZ, controller.targetZ, 0.001f)
+        val dLen = kotlin.math.sqrt(
+            controller.dirX * controller.dirX + controller.dirY * controller.dirY + controller.dirZ * controller.dirZ
+        )
+        assertEquals(1.0f, dLen, 0.0001f)
+        assertTrue(!controller.insideBuilding)
+        assertEquals(0f, controller.cryptRoofHide, 0.0001f)
+        assertEquals(0f, controller.storeRoofHide, 0.0001f)
+        assertEquals(1.2f, controller.activeRInner, 0.001f)
+        assertEquals(2.4f, controller.activeROuter, 0.001f)
 
-        // 2. Low fence (WOOD_FENCE height 1.15 < 1.73) & block IRON_FENCE (gridX >= 0) are never cuttable
+        // 2. Cuttable obstacle predicate matches spec
         val lowFence = com.example.game.ObstacleSim(1, ObstacleKind.WOOD_FENCE, heroX + 2f, heroZ + 2f, 0.5f, 0.5f, height = 1.15f, gridX = 5, gridY = 5)
         val blockIron = com.example.game.ObstacleSim(2, ObstacleKind.IRON_FENCE, heroX + 2.5f, heroZ + 2.5f, 0.5f, 0.5f, height = 1.15f, gridX = 5, gridY = 6)
-        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(lowFence))
-        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(blockIron))
-        controller.update(flatL1, listOf(lowFence, blockIron), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
-        assertEquals(0, controller.occludedCount)
-        assertTrue(!controller.cutActive)
-
-        // 3. Tall perimeter fence (gridX < 0, height 2.1m), BRICK_PILLAR, intact CRYPT_GATE / STOREHOUSE_DOOR are cuttable
         val perimFence = com.example.game.ObstacleSim(3, ObstacleKind.IRON_FENCE, heroX + 2f, heroZ + 2f, 1.5f, 0.25f, height = 2.1f, gridX = -1)
         val pillar = com.example.game.ObstacleSim(4, ObstacleKind.BRICK_PILLAR, heroX + 2f, heroZ + 2f, 0.35f, 0.35f, height = 2.5f)
-        val cryptGate = com.example.game.ObstacleSim(5, ObstacleKind.CRYPT_GATE, heroX, heroZ, 1f, 0.1f, height = 2.5f, alive = true)
+        val entranceGate = com.example.game.ObstacleSim(5, ObstacleKind.ENTRANCE_IRON_GATE, heroX, heroZ, 1.5f, 0.2f, height = 2.5f)
+        val cryptGate = com.example.game.ObstacleSim(6, ObstacleKind.CRYPT_GATE, heroX, heroZ, 1f, 0.1f, height = 2.5f, alive = true)
+        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(lowFence))
+        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(blockIron))
         assertTrue(com.example.game.CutawayController.isCuttableObstacle(perimFence))
         assertTrue(com.example.game.CutawayController.isCuttableObstacle(pillar))
+        assertTrue(com.example.game.CutawayController.isCuttableObstacle(entranceGate))
         assertTrue(com.example.game.CutawayController.isCuttableObstacle(cryptGate))
         cryptGate.alive = false
         assertTrue(!com.example.game.CutawayController.isCuttableObstacle(cryptGate))
 
-        // 4. Oak tree placed along camera->hero ray occludes >= 5/9 points -> cutaway activates immediately
-        val tree = com.example.game.TreeData(x = heroX + 2.5f, y = heroZ + 2.5f, z = 0f, species = com.example.game.TreeSpecies.OAK, scale = 1.15f, yawDeg = 0f, trunkRadius = 0.32f)
-        val treeL1 = flatL1.copy(trees = listOf(tree))
-        controller.update(treeL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
-        assertTrue("Expected tree occlusion fraction >= 0.5, got ${controller.occlusionFraction}", controller.occlusionFraction >= 0.5f)
-        assertTrue("Expected cutaway to activate on tree occlusion", controller.cutActive)
-
-        // 5. Hysteresis: clearing occlusion before 0.3s must NOT turn cutaway off
-        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
-        assertEquals(0, controller.occludedCount)
-        assertTrue("Cutaway must stay active before CUT_MIN_ON_TIME_SEC", controller.cutActive)
-
-        // Still < 0.3s (elapsed = 0.25s): still ON
-        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.15f)
-        assertTrue(controller.cutActive)
-
-        // Partial occlusion (say 2/9 = 0.222 >= 0.2) past 0.3s must stay ON
-        val partialBlocker = com.example.game.ObstacleSim(6, ObstacleKind.BRICK_PILLAR, heroX + 3.0f, heroZ + 3.0f, 0.22f, 0.22f, height = 3.2f)
-        controller.update(flatL1, listOf(partialBlocker), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
-        if (controller.occlusionFraction in 0.2f..0.49f) {
-            assertTrue("Cutaway must stay active while fraction >= 0.2", controller.cutActive)
-        }
-
-        // Now clear occlusion (0/9 < 0.2) with elapsed >= 0.3s -> turns OFF
-        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
-        assertTrue("Cutaway must turn OFF once elapsed >= 0.3s and fraction < 0.2", !controller.cutActive)
-
-        // 6. Crypt interior uses crypt.floorZ for cutY and detects occlusion from crypt roof/walls
+        // 3. Inside crypt (expanded by +0.5m): switches to inside radii and smoothly ramps cryptRoofHide over 0.25s
         val c = flatL1.crypt
         val cryptHeroX = (c.minX + c.maxX) * 0.5f
         val cryptHeroZ = (c.minY + c.maxY) * 0.5f
-        controller.reset()
-        controller.update(
-            flatL1, emptyList(),
-            cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f,
-            cryptHeroX, cryptHeroZ,
-            cryptHeroX, cryptHeroZ,
-            dt = 0.016f
+        controller.update(flatL1, cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f, cryptHeroX, cryptHeroZ, dt = 0.10f)
+        assertTrue(controller.insideCrypt)
+        assertTrue(!controller.insideStorehouse)
+        assertEquals(2.0f, controller.activeRInner, 0.001f)
+        assertEquals(3.2f, controller.activeROuter, 0.001f)
+        assertEquals(0.4f, controller.cryptRoofHide, 0.001f)
+        assertEquals(0f, controller.storeRoofHide, 0.001f)
+        controller.update(flatL1, cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f, cryptHeroX, cryptHeroZ, dt = 0.20f)
+        assertEquals(1.0f, controller.cryptRoofHide, 0.001f)
+
+        // Margin +0.5m check: hero 0.45m outside crypt wall is still considered inside
+        controller.update(flatL1, cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f, c.maxX + 0.45f, cryptHeroZ, dt = 0.05f)
+        assertTrue(controller.insideCrypt)
+        // Leaving past +0.5m fades roof back to 0 smoothly
+        controller.update(flatL1, cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f, c.maxX + 0.80f, cryptHeroZ, dt = 0.125f)
+        assertTrue(!controller.insideCrypt)
+        assertEquals(0.5f, controller.cryptRoofHide, 0.001f)
+        controller.update(flatL1, cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f, c.maxX + 0.80f, cryptHeroZ, dt = 0.20f)
+        assertEquals(0f, controller.cryptRoofHide, 0.001f)
+
+        // 4. LOS shader math mirror: in front on ray above floorBand -> cut; behind hero / below floorBand / far off ray -> untouched
+        val tx = heroX
+        val ty = 0.9f * com.example.game.CutawayController.HERO_MODEL_HEIGHT
+        val tz = heroZ
+        val fx = -0.57735026f
+        val fy = -0.57735026f
+        val fz = -0.57735026f
+
+        val kFront = com.example.game.CutawayController.computeLosCutFactor(
+            tx - fx * 3.0f, ty - fy * 3.0f, tz - fz * 3.0f,
+            tx, ty, tz, fx, fy, fz,
+            0.3f, 1.2f, 2.4f
         )
-        assertEquals(c.floorZ, controller.heroFloorY, 0.001f)
-        assertEquals(c.floorZ + 1.0f, controller.cutY, 0.001f)
-        assertTrue("Hero inside crypt must be occluded by crypt walls/roof", controller.occludedCount >= 5)
-        assertTrue("Cutaway must turn on inside crypt", controller.cutActive)
+        assertEquals(1.0f, kFront, 0.001f)
+        assertTrue(
+            com.example.game.CutawayController.isFragmentInLosZone(
+                tx - fx * 3.0f, ty - fy * 3.0f, tz - fz * 3.0f,
+                tx, ty, tz, fx, fy, fz,
+                floorY = 0f, floorBandM = 1.0f, behindMarginM = 0.3f,
+                rInnerM = 1.2f, rOuterM = 2.4f,
+                bayerThreshold = com.example.game.CutawayController.bayerThreshold4x4(3, 3)
+            )
+        )
+        // Behind hero (along > 0) -> never cut
+        val kBehind = com.example.game.CutawayController.computeLosCutFactor(
+            tx + fx * 2.0f, ty + fy * 2.0f, tz + fz * 2.0f,
+            tx, ty, tz, fx, fy, fz,
+            0.3f, 1.2f, 2.4f
+        )
+        assertEquals(0.0f, kBehind, 0.001f)
+        // Below floor band (y <= 1.0) -> never cut
+        assertTrue(
+            !com.example.game.CutawayController.isFragmentInLosZone(
+                tx - fx * 2.0f, 0.9f, tz - fz * 2.0f,
+                tx, ty, tz, fx, fy, fz,
+                floorY = 0f, floorBandM = 1.0f, behindMarginM = 0.3f,
+                rInnerM = 1.2f, rOuterM = 2.4f,
+                bayerThreshold = 0.01f
+            )
+        )
+        // Far outside outer radius -> never cut
+        val kFar = com.example.game.CutawayController.computeLosCutFactor(
+            tx + 4.0f, ty + 2.0f, tz - 4.0f,
+            tx, ty, tz, fx, fy, fz,
+            0.3f, 1.2f, 2.4f
+        )
+        assertEquals(0.0f, kFar, 0.001f)
+
+        // 5. Bayer 4x4 values stay strictly inside (0, 1) and rOuter <= rInner is clamped safely
+        val bVals = (0 until 4).flatMap { y -> (0 until 4).map { x -> com.example.game.CutawayController.bayerThreshold4x4(x, y) } }
+        assertTrue(bVals.all { it in 0.03f..0.97f })
+        assertEquals(16, bVals.toSet().size)
+        val safeK = com.example.game.CutawayController.computeLosCutFactor(
+            tx - fx * 2.0f, ty - fy * 2.0f, tz - fz * 2.0f,
+            tx, ty, tz, fx, fy, fz,
+            0.3f, 2.0f, 1.0f
+        )
+        assertTrue(safeK.isFinite())
     }
 
     @Test

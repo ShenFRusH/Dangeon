@@ -4217,9 +4217,11 @@ class DungeonSimulation(
         drawCalls: Int = 0,
         vramMiB: Float = 0f,
         includeLevel1Debug: Boolean = false,
-        cutFraction: Float = 0f,
-        cutOccludedCount: Int = 0,
-        cutActive: Boolean = false,
+        insideBuilding: Boolean = false,
+        cryptRoofHide: Float = 0f,
+        storeRoofHide: Float = 0f,
+        activeCutRInner: Float = 0f,
+        activeCutROuter: Float = 0f,
         perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
         projectToScreen: (wx: Float, wy: Float, wz: Float) -> Pair<Float, Float>?
     ): HudSnapshot {
@@ -4228,9 +4230,11 @@ class DungeonSimulation(
             drawCalls = drawCalls,
             vramMiB = vramMiB,
             includeLevel1Debug = includeLevel1Debug,
-            cutFraction = cutFraction,
-            cutOccludedCount = cutOccludedCount,
-            cutActive = cutActive,
+            insideBuilding = insideBuilding,
+            cryptRoofHide = cryptRoofHide,
+            storeRoofHide = storeRoofHide,
+            activeCutRInner = activeCutRInner,
+            activeCutROuter = activeCutROuter,
             perfMetrics = perfMetrics,
             projectOutXY = outXY,
             projectInto = { wx, wy, wz, dst ->
@@ -4250,9 +4254,11 @@ class DungeonSimulation(
         drawCalls: Int = 0,
         vramMiB: Float = 0f,
         includeLevel1Debug: Boolean = false,
-        cutFraction: Float = 0f,
-        cutOccludedCount: Int = 0,
-        cutActive: Boolean = false,
+        insideBuilding: Boolean = false,
+        cryptRoofHide: Float = 0f,
+        storeRoofHide: Float = 0f,
+        activeCutRInner: Float = 0f,
+        activeCutROuter: Float = 0f,
         perfMetrics: com.example.model.PerfMetricsSnapshot? = null,
         projectOutXY: FloatArray,
         projectInto: (wx: Float, wy: Float, wz: Float, outXY: FloatArray) -> Boolean
@@ -4338,9 +4344,11 @@ class DungeonSimulation(
                 levelTimerSec = hero.level1ElapsedSec,
                 drawCalls = drawCalls,
                 vramMiB = vramMiB,
-                cutFraction = cutFraction,
-                cutOccludedCount = cutOccludedCount,
-                cutActive = cutActive
+                insideBuilding = insideBuilding,
+                cryptRoofHide = cryptRoofHide,
+                storeRoofHide = storeRoofHide,
+                activeCutRInner = activeCutRInner,
+                activeCutROuter = activeCutROuter
             )
         } else null
 

@@ -339,26 +339,111 @@ fun Level1DebugPanel(
                         tag = "debug_toggle_auto_aim",
                         onCheckedChange = { onUpdateDebugState(debugState.copy(showAutoAimRadius = it)) }
                     )
-                    DebugToggleRow(
-                        label = stringResource(R.string.debug_show_cut_toggle),
-                        checked = debugState.showCutDebug,
-                        tag = "debug_toggle_cut_debug",
-                        onCheckedChange = { onUpdateDebugState(debugState.copy(showCutDebug = it)) }
-                    )
-                    if (debugState.showCutDebug) {
-                        val cutStateLabel = stringResource(
-                            if (snapshot.cutActive) R.string.debug_cut_state_on else R.string.debug_cut_state_off
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.debug_cut_readout,
-                                snapshot.cutFraction,
-                                snapshot.cutOccludedCount,
-                                cutStateLabel
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (snapshot.cutActive) TorchEmber else PositiveGreen
-                        )
+                    // Line-of-sight cutaway & roof hide section (v1.2.9)
+                    Surface(
+                        color = CharcoalIron.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(1.dp, BrassDim.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("debug_cutaway_section")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.debug_cut_section).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                            DebugToggleRow(
+                                label = stringResource(R.string.debug_show_cut_toggle),
+                                checked = debugState.showCutDebug,
+                                tag = "debug_toggle_cut_debug",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(showCutDebug = it)) }
+                            )
+                            if (debugState.showCutDebug) {
+                                val placeLabel = stringResource(
+                                    if (snapshot.insideBuilding) R.string.debug_cut_state_inside else R.string.debug_cut_state_outside
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.debug_cut_readout,
+                                        snapshot.activeCutRInner,
+                                        snapshot.activeCutROuter,
+                                        placeLabel,
+                                        snapshot.cryptRoofHide,
+                                        snapshot.storeRoofHide
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (snapshot.insideBuilding) TorchEmber else PositiveGreen
+                                )
+                            }
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_radius_inner, debugState.cutRadiusInnerM),
+                                value = debugState.cutRadiusInnerM,
+                                valueRange = 0.2f..3.5f,
+                                tag = "debug_slider_cut_r_inner",
+                                onChange = {
+                                    val nextOuter = maxOf(debugState.cutRadiusOuterM, it + 0.05f)
+                                    onUpdateDebugState(debugState.copy(cutRadiusInnerM = it, cutRadiusOuterM = nextOuter))
+                                }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_radius_outer, debugState.cutRadiusOuterM),
+                                value = debugState.cutRadiusOuterM,
+                                valueRange = 0.4f..5.0f,
+                                tag = "debug_slider_cut_r_outer",
+                                onChange = {
+                                    val safeOuter = maxOf(it, debugState.cutRadiusInnerM + 0.05f)
+                                    onUpdateDebugState(debugState.copy(cutRadiusOuterM = safeOuter))
+                                }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_radius_inside_inner, debugState.cutRadiusInsideInnerM),
+                                value = debugState.cutRadiusInsideInnerM,
+                                valueRange = 0.4f..4.5f,
+                                tag = "debug_slider_cut_in_r_inner",
+                                onChange = {
+                                    val nextOuter = maxOf(debugState.cutRadiusInsideOuterM, it + 0.05f)
+                                    onUpdateDebugState(debugState.copy(cutRadiusInsideInnerM = it, cutRadiusInsideOuterM = nextOuter))
+                                }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_radius_inside_outer, debugState.cutRadiusInsideOuterM),
+                                value = debugState.cutRadiusInsideOuterM,
+                                valueRange = 0.6f..6.0f,
+                                tag = "debug_slider_cut_in_r_outer",
+                                onChange = {
+                                    val safeOuter = maxOf(it, debugState.cutRadiusInsideInnerM + 0.05f)
+                                    onUpdateDebugState(debugState.copy(cutRadiusInsideOuterM = safeOuter))
+                                }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_floor_band, debugState.cutFloorBandM),
+                                value = debugState.cutFloorBandM,
+                                valueRange = 0.0f..2.5f,
+                                tag = "debug_slider_cut_floor_band",
+                                onChange = { onUpdateDebugState(debugState.copy(cutFloorBandM = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_cut_behind_margin, debugState.cutBehindMarginM),
+                                value = debugState.cutBehindMarginM,
+                                valueRange = 0.0f..1.5f,
+                                tag = "debug_slider_cut_behind_margin",
+                                onChange = { onUpdateDebugState(debugState.copy(cutBehindMarginM = it)) }
+                            )
+                            DebugSliderRow(
+                                label = stringResource(R.string.debug_roof_fade_sec, debugState.roofFadeSec),
+                                value = debugState.roofFadeSec,
+                                valueRange = 0.05f..1.0f,
+                                tag = "debug_slider_roof_fade_sec",
+                                onChange = { onUpdateDebugState(debugState.copy(roofFadeSec = it)) }
+                            )
+                        }
                     }
 
                     // ES 2.0 Performance & Profiling Switches (v1.2.7)

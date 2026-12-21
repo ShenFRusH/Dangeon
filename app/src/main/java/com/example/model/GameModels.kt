@@ -644,9 +644,11 @@ data class Level1DebugSnapshot(
     val levelTimerSec: Float = 0f,
     val drawCalls: Int = 0,
     val vramMiB: Float = 0f,
-    val cutFraction: Float = 0f,
-    val cutOccludedCount: Int = 0,
-    val cutActive: Boolean = false
+    val insideBuilding: Boolean = false,
+    val cryptRoofHide: Float = 0f,
+    val storeRoofHide: Float = 0f,
+    val activeCutRInner: Float = 0f,
+    val activeCutROuter: Float = 0f
 )
 
 data class StatBreakdown(

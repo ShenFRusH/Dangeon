@@ -127,12 +127,14 @@ data class Level1Config(
     val fogStartDim: Float = 21.0f,
     val fogEndDim: Float = 40.0f,
 
-    // Cutaway slice parameters (v1.2.6)
-    val cutHalfSizeCells: Int = CUT_HALF_SIZE_CELLS,
-    val cutHeightCells: Int = CUT_HEIGHT_CELLS,
-    val cutTriggerFraction: Float = CUT_TRIGGER_FRACTION,
-    val cutReleaseFraction: Float = CUT_RELEASE_FRACTION,
-    val cutMinOnTimeSec: Float = CUT_MIN_ON_TIME_SEC,
+    // Line-of-sight cutaway & roof hide parameters (v1.2.9)
+    val cutRadiusInnerM: Float = CUT_RADIUS_INNER_M,
+    val cutRadiusOuterM: Float = CUT_RADIUS_OUTER_M,
+    val cutRadiusInsideInnerM: Float = CUT_RADIUS_INSIDE_INNER_M,
+    val cutRadiusInsideOuterM: Float = CUT_RADIUS_INSIDE_OUTER_M,
+    val cutFloorBandM: Float = CUT_FLOOR_BAND_M,
+    val cutBehindMarginM: Float = CUT_BEHIND_MARGIN_M,
+    val roofFadeSec: Float = ROOF_FADE_SEC,
 
     // Melee Auto-Aim (v1.2.1)
     val autoAimExtraRangeCells: Float = 1.0f,
@@ -166,11 +168,13 @@ data class Level1Config(
         const val SECTOR_GAP_CELLS = 2
         const val PERIMETER_MARGIN_CELLS = 2
         const val SPAWN_DAMPER_ZONE_CELLS = 8
-        const val CUT_HALF_SIZE_CELLS = 4
-        const val CUT_HEIGHT_CELLS = 1
-        const val CUT_TRIGGER_FRACTION = 0.5f
-        const val CUT_RELEASE_FRACTION = 0.2f
-        const val CUT_MIN_ON_TIME_SEC = 0.3f
+        const val CUT_RADIUS_INNER_M = 1.2f
+        const val CUT_RADIUS_OUTER_M = 2.4f
+        const val CUT_RADIUS_INSIDE_INNER_M = 2.0f
+        const val CUT_RADIUS_INSIDE_OUTER_M = 3.2f
+        const val CUT_FLOOR_BAND_M = 1.0f
+        const val CUT_BEHIND_MARGIN_M = 0.3f
+        const val ROOF_FADE_SEC = 0.25f
     }
 }
 
@@ -194,6 +198,15 @@ data class Level1RuntimeDebugState(
     val showSectorGrid: Boolean = false,
     val showAutoAimRadius: Boolean = false,
     val showCutDebug: Boolean = false,
+
+    // LOS Cutaway & Roof Fade sliders (v1.2.9)
+    val cutRadiusInnerM: Float = LEVEL1_CONFIG.cutRadiusInnerM,
+    val cutRadiusOuterM: Float = LEVEL1_CONFIG.cutRadiusOuterM,
+    val cutRadiusInsideInnerM: Float = LEVEL1_CONFIG.cutRadiusInsideInnerM,
+    val cutRadiusInsideOuterM: Float = LEVEL1_CONFIG.cutRadiusInsideOuterM,
+    val cutFloorBandM: Float = LEVEL1_CONFIG.cutFloorBandM,
+    val cutBehindMarginM: Float = LEVEL1_CONFIG.cutBehindMarginM,
+    val roofFadeSec: Float = LEVEL1_CONFIG.roofFadeSec,
 
     // Profiling Debug-HUD (OFF by default) & Scene A/B Toggles
     val perfDebugHudEnabled: Boolean = false,
@@ -228,7 +241,14 @@ data class Level1RuntimeDebugState(
         appendLine("torchLitLightRadiusCells = ${"%.1f".format(playerTorchRadiusCells)}f,")
         appendLine("envTorchLightRadiusCells = ${"%.1f".format(envTorchRadiusCells)}f,")
         appendLine("maxDynamicLights = $maxDynamicLights,")
-        append("groundDetail = $groundDetail")
+        appendLine("groundDetail = $groundDetail,")
+        appendLine("cutRadiusInnerM = ${"%.2f".format(cutRadiusInnerM)}f,")
+        appendLine("cutRadiusOuterM = ${"%.2f".format(cutRadiusOuterM)}f,")
+        appendLine("cutRadiusInsideInnerM = ${"%.2f".format(cutRadiusInsideInnerM)}f,")
+        appendLine("cutRadiusInsideOuterM = ${"%.2f".format(cutRadiusInsideOuterM)}f,")
+        appendLine("cutFloorBandM = ${"%.2f".format(cutFloorBandM)}f,")
+        appendLine("cutBehindMarginM = ${"%.2f".format(cutBehindMarginM)}f,")
+        append("roofFadeSec = ${"%.2f".format(roofFadeSec)}f")
     }
 }
 
