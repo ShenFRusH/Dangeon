@@ -16,7 +16,8 @@ class StaticBatchDraw(
     val spec: Float,
     val isCuttable: Boolean,
     val isFence: Boolean,
-    val alphaCutoff: Float
+    val alphaCutoff: Float,
+    val isTree: Boolean = false
 ) {
     fun dispose() {
         mesh.dispose()
@@ -64,10 +65,9 @@ private data class BatchBucketKey(
     val specTenths: Int,
     val isCuttable: Boolean,
     val isFence: Boolean,
-    val alphaCutHundredths: Int
+    val alphaCutHundredths: Int,
+    val isTree: Boolean
 )
-
-private val BUSH_ANGLES = floatArrayOf(0f, 60f, 120f)
 
 internal fun buildStaticBatchChunks(
     l1: Level1Data,
@@ -88,14 +88,16 @@ internal fun buildStaticBatchChunks(
                 spec: Float,
                 isCuttable: Boolean,
                 isFence: Boolean,
-                alphaCutoff: Float = 0f
+                alphaCutoff: Float = 0f,
+                isTree: Boolean = false
             ): ColorVertexAcc {
                 val key = BatchBucketKey(
                     texId = texId,
                     specTenths = (spec * 10f).roundToInt(),
                     isCuttable = isCuttable,
                     isFence = isFence,
-                    alphaCutHundredths = (alphaCutoff * 100f).roundToInt()
+                    alphaCutHundredths = (alphaCutoff * 100f).roundToInt(),
+                    isTree = isTree
                 )
                 return buckets.getOrPut(key) { ColorVertexAcc(1024) }
             }
@@ -248,25 +250,30 @@ internal fun buildStaticBatchChunks(
                 }
             }
 
-            // Dry bushes (indestructible, alpha-tested foliage)
+            // Bare autumn trees (opaque bark, cuttable, zero discard)
+            val tIndices = grid.treeChunks[cIdx]
+            for (ti in tIndices) {
+                val tree = l1.trees[ti]
+                val accTree = accFor(textures.oakBark, 0.04f, isCuttable = true, isFence = false, alphaCutoff = 0f, isTree = true)
+                val sc = tree.scale.coerceAtLeast(0.1f)
+                val baseDLocal = kotlin.math.max(tree.trunkRadius * 2.15f, 0.46f) / sc
+                t.identity()
+                t.translate(tree.x, tree.z, tree.y)
+                if (tree.yawDeg != 0f) t.rotateY(tree.yawDeg)
+                t.scale(sc, sc, sc)
+                appendBareTreeGeometry(accTree, t, tree.species, baseDLocal)
+            }
+
+            // Bare twig bushes (indestructible, non-cuttable, opaque bark, zero discard)
             val npIndices = grid.naturePropChunks[cIdx]
             for (ni in npIndices) {
                 val np = l1.natureProps[ni]
                 if (np.kind != NaturePropKind.DRY_BUSH) continue
-                val accBush = accFor(textures.oakFoliage, 0.03f, isCuttable = false, isFence = false, alphaCutoff = 0.45f)
-                val sc = np.scale
-                val w = 1.08f * sc
-                val h = 0.92f * sc
+                val accBush = accFor(textures.oakBark, 0.04f, isCuttable = false, isFence = false, alphaCutoff = 0f, isTree = false)
                 t.identity()
-                t.translate(np.x, np.z + h * 0.42f, np.y)
-                for (ang in BUSH_ANGLES) {
-                    t.push()
-                    t.rotateY(np.yawDeg + ang)
-                    t.rotateX(12f)
-                    t.scale(w, h, 1f)
-                    accBush.addVerticalQuad(t, 0.72f, 0.56f, 0.36f)
-                    t.pop()
-                }
+                t.translate(np.x, np.z, np.y)
+                if (np.yawDeg != 0f) t.rotateY(np.yawDeg)
+                appendBareBushGeometry(accBush, t, np.scale, np.variant)
             }
 
             val draws = ArrayList<StaticBatchDraw>(buckets.size)
@@ -279,7 +286,8 @@ internal fun buildStaticBatchChunks(
                         spec = key.specTenths / 10f,
                         isCuttable = key.isCuttable,
                         isFence = key.isFence,
-                        alphaCutoff = key.alphaCutHundredths / 100f
+                        alphaCutoff = key.alphaCutHundredths / 100f,
+                        isTree = key.isTree
                     )
                 )
             }

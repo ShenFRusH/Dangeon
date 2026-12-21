@@ -530,153 +530,103 @@ internal class EnvironmentPropRenderer(
      */
     fun drawTree(lit: LitProgram, vpMatrix: FloatArray, t: TreeData) {
         val sc = t.scale
-        val trunkH = (if (t.species == TreeSpecies.OAK) 3.55f else 4.55f) * sc
-        val baseD = (t.trunkRadius * 2.15f).coerceAtLeast(0.46f)
+        val trunkH = (if (t.species == TreeSpecies.OAK) 3.55f else 4.85f) * sc
+        val baseD = (t.trunkRadius * 2.15f).coerceAtLeast(0.42f)
         val gx = t.x
         val gy = t.z // X/Y/+Z -> GL Y = Z
         val gz = t.y
         val yaw = t.yawDeg
 
-        // 4 flared root buttresses gripping the uneven ground
-        for (ri in 0..3) {
-            val ang = yaw + ri * 90f + 18f
-            val rad = ang * (PI.toFloat() / 180f)
+        // 3 short flared root buttresses
+        for (ri in 0..2) {
+            val ang = yaw + ri * 120f + 16f
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, ang,
-                lx = baseD * 0.36f, ly = 0.24f * sc, lz = 0f,
-                diam = baseD * 0.40f, height = 0.88f * sc,
-                texId = textures.oakBark, r = 0.64f, g = 0.56f, b = 0.48f, spec = 0.05f,
-                rollDeg = 32f
-            )
-            // Tiny lateral ground root toe
-            drawLitCylLocal(
-                lit, vpMatrix, gx, gy, gz, ang,
-                lx = baseD * 0.58f + cos(rad) * 0.02f, ly = 0.08f * sc, lz = 0f,
-                diam = baseD * 0.24f, height = 0.56f * sc,
-                texId = textures.oakBark, r = 0.58f, g = 0.51f, b = 0.44f, spec = 0.04f,
-                rollDeg = 68f
+                lx = baseD * 0.28f, ly = 0.20f * sc, lz = 0f,
+                diam = baseD * 0.24f, height = 0.72f * sc,
+                texId = textures.oakBark, r = 0.48f, g = 0.41f, b = 0.35f, spec = 0.04f,
+                rollDeg = 42f
             )
         }
 
         if (t.species == TreeSpecies.OAK) {
-            // Tapered 2-segment trunk with subtle organic curve
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
                 lx = 0f, ly = trunkH * 0.28f - 0.10f, lz = 0f,
-                diam = baseD * 0.96f, height = trunkH * 0.60f,
-                texId = textures.oakBark, r = 0.74f, g = 0.66f, b = 0.56f, spec = 0.06f,
-                rollDeg = 3f
+                diam = baseD * 0.90f, height = trunkH * 0.60f,
+                texId = textures.oakBark, r = 0.54f, g = 0.47f, b = 0.40f, spec = 0.04f,
+                rollDeg = 4f
             )
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
-                lx = -0.06f * sc, ly = trunkH * 0.62f, lz = 0.02f * sc,
-                diam = baseD * 0.68f, height = trunkH * 0.42f,
-                texId = textures.oakBark, r = 0.72f, g = 0.64f, b = 0.54f, spec = 0.06f,
-                rollDeg = -4f
+                lx = -0.08f * sc, ly = trunkH * 0.64f, lz = 0.02f * sc,
+                diam = baseD * 0.56f, height = trunkH * 0.46f,
+                texId = textures.oakBark, r = 0.60f, g = 0.52f, b = 0.44f, spec = 0.04f,
+                rollDeg = -6f
             )
-            // 4 thick angled main boughs spreading into the canopy
-            val boughAngles = floatArrayOf(12f, 108f, 198f, 286f)
+            val boughAngles = floatArrayOf(12f, 106f, 196f, 288f)
             for (bi in boughAngles.indices) {
                 val bAng = yaw + boughAngles[bi]
-                val bPitch = if (bi % 2 == 0) 36f else 44f
-                val bLen = (1.35f + (bi % 2) * 0.25f) * sc
+                val bPitch = if (bi % 2 == 0) 40f else 48f
+                val bLen = (1.65f + (bi % 2) * 0.25f) * sc
                 drawLitCylLocal(
                     lit, vpMatrix, gx, gy, gz, bAng,
-                    lx = 0.42f * sc, ly = trunkH * 0.72f + (bi % 2) * 0.18f * sc, lz = 0f,
-                    diam = baseD * 0.34f, height = bLen,
-                    texId = textures.oakBark, r = 0.68f, g = 0.60f, b = 0.50f, spec = 0.05f,
+                    lx = 0.55f * sc, ly = trunkH * 0.78f + (bi % 2) * 0.18f * sc, lz = 0f,
+                    diam = baseD * 0.22f, height = bLen,
+                    texId = textures.oakBark, r = 0.66f, g = 0.58f, b = 0.50f, spec = 0.04f,
                     rollDeg = -bPitch
                 )
             }
-            // Dense layered volumetric autumn foliage crown (radial + tilted canopy domes)
-            val baseY = gy + trunkH * 0.70f
-            val crownW = 3.35f * sc
-            val crownH = 2.75f * sc
-            val shades = arrayOf(
-                Triple(0.94f, 0.76f, 0.58f),
-                Triple(0.86f, 0.68f, 0.50f),
-                Triple(0.98f, 0.84f, 0.64f),
-                Triple(0.82f, 0.64f, 0.48f)
-            )
-            // Lower wide outer ring
-            for (i in 0..3) {
-                val ang = yaw + i * 45f
-                val col = shades[i]
-                Matrix.setIdentityM(model, 0)
-                Matrix.translateM(model, 0, gx, baseY - 0.12f * sc, gz)
-                Matrix.rotateM(model, 0, ang, 0f, 1f, 0f)
-                Matrix.rotateM(model, 0, if (i % 2 == 0) 14f else -14f, 1f, 0f, 0f)
-                Matrix.scaleM(model, 0, crownW, crownH, 1f)
-                lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f)
-            }
-            // Upper crown cluster cards shifted slightly outward for silhouette fullness
-            val clusterOffsets = arrayOf(
-                Triple(0.45f, 0.62f, 0.30f),
-                Triple(-0.48f, 0.52f, -0.26f),
-                Triple(0.06f, 0.92f, -0.05f)
-            )
-            for (ci in clusterOffsets.indices) {
-                val off = clusterOffsets[ci]
-                val cScale = if (ci == 2) 0.76f else 0.70f
-                val col = shades[(ci + 1) % shades.size]
-                for (a in floatArrayOf(15f, 105f)) {
-                    Matrix.setIdentityM(model, 0)
-                    Matrix.translateM(model, 0, gx + off.first * sc, baseY + off.second * sc, gz + off.third * sc)
-                    Matrix.rotateM(model, 0, yaw + a + ci * 33f, 0f, 1f, 0f)
-                    Matrix.rotateM(model, 0, 20f, 1f, 0f, 0f)
-                    Matrix.scaleM(model, 0, crownW * cScale, crownH * cScale, 1f)
-                    lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f)
-                }
-            }
         } else {
-            // Spruce: taller tapered trunk + 5 dense overlapping drooping needle tiers
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
-                lx = 0f, ly = trunkH * 0.30f - 0.10f, lz = 0f,
-                diam = baseD * 0.88f, height = trunkH * 0.64f,
-                texId = textures.oakBark, r = 0.68f, g = 0.60f, b = 0.52f, spec = 0.05f
+                lx = 0f, ly = trunkH * 0.28f - 0.10f, lz = 0f,
+                diam = baseD * 0.80f, height = trunkH * 0.56f,
+                texId = textures.oakBark, r = 0.52f, g = 0.45f, b = 0.39f, spec = 0.04f
             )
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
-                lx = 0f, ly = trunkH * 0.74f, lz = 0f,
-                diam = baseD * 0.42f, height = trunkH * 0.44f,
-                texId = textures.oakBark, r = 0.64f, g = 0.56f, b = 0.48f, spec = 0.04f
+                lx = 0f, ly = trunkH * 0.76f, lz = 0f,
+                diam = baseD * 0.36f, height = trunkH * 0.52f,
+                texId = textures.oakBark, r = 0.62f, g = 0.54f, b = 0.47f, spec = 0.04f
             )
-            val tiers = 5
-            for (i in 0 until tiers) {
-                val frac = i.toFloat() / (tiers - 1)
-                val tierW = (3.10f - frac * 1.65f) * sc
-                val tierH = (2.15f - frac * 0.55f) * sc
-                val tierY = gy + (1.28f + i * 0.82f) * sc
-                val tint = 0.82f + frac * 0.14f
-                for (a in floatArrayOf(0f, 45f, 90f, 135f)) {
-                    Matrix.setIdentityM(model, 0)
-                    Matrix.translateM(model, 0, gx, tierY, gz)
-                    Matrix.rotateM(model, 0, yaw + a + i * 21f, 0f, 1f, 0f)
-                    Matrix.rotateM(model, 0, -12f - frac * 6f, 1f, 0f, 0f)
-                    Matrix.scaleM(model, 0, tierW, tierH, 1f)
-                    lit.draw(verticalQuad, model, vpMatrix, textures.spruceNeedles, tint * 0.90f, tint * 0.98f, tint * 0.88f, 0.04f, 0f, alphaCutoff = 0.45f)
+            for (tier in 0..3) {
+                val ty = gy + (1.38f + tier * 0.82f) * sc
+                val bLen = (1.40f - tier * 0.24f) * sc
+                val bDiam = (0.12f - tier * 0.018f) * sc
+                val pitch = 74f - tier * 5f
+                for (bi in 0..3) {
+                    val ang = yaw + tier * 42f + bi * 90f
+                    drawLitCylLocal(
+                        lit, vpMatrix, gx, ty, gz, ang,
+                        lx = bLen * 0.42f, ly = 0f, lz = 0f,
+                        diam = bDiam, height = bLen,
+                        texId = textures.oakBark, r = 0.60f, g = 0.53f, b = 0.46f, spec = 0.04f,
+                        rollDeg = -pitch
+                    )
                 }
             }
         }
     }
 
-    /** Renders non-blocking passable autumn dry bushes between cemetery sectors and blocks. */
+    /** Renders non-blocking passable opaque bare twig bushes (zero alpha discard). */
     fun drawDryBush(lit: LitProgram, vpMatrix: FloatArray, p: NaturePropData) {
         if (p.kind != NaturePropKind.DRY_BUSH) return
         val sc = p.scale
         val gx = p.x
         val gy = p.z
         val gz = p.y
-        val w = 1.08f * sc
-        val h = 0.92f * sc
-        for (ang in floatArrayOf(0f, 60f, 120f)) {
-            Matrix.setIdentityM(model, 0)
-            Matrix.translateM(model, 0, gx, gy + h * 0.42f, gz)
-            Matrix.rotateM(model, 0, p.yawDeg + ang, 0f, 1f, 0f)
-            Matrix.rotateM(model, 0, 12f, 1f, 0f, 0f)
-            Matrix.scaleM(model, 0, w, h, 1f)
-            lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, 0.72f, 0.56f, 0.36f, 0.03f, 0f, alphaCutoff = 0.45f, opacity = 1f)
+        for (i in 0..4) {
+            val ang = p.yawDeg + i * 72f + p.variant * 23f
+            val h = (0.72f + (i % 3) * 0.12f) * sc
+            val pitch = 30f + (i % 3) * 9f
+            drawLitCylLocal(
+                lit, vpMatrix, gx, gy, gz, ang,
+                lx = 0.16f * sc, ly = h * 0.38f, lz = 0f,
+                diam = 0.065f * sc, height = h,
+                texId = textures.oakBark, r = 0.54f, g = 0.44f, b = 0.34f, spec = 0.04f,
+                rollDeg = -pitch
+            )
         }
     }
 

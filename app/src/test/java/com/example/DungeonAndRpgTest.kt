@@ -2481,7 +2481,91 @@ class DungeonAndRpgTest {
         assertNotNull("Changed HUD snapshot must be emitted", changedHud)
         assertEquals(30, changedHud!!.fps)
     }
+
+    @Test
+    fun level1BareVegetationAndConfigDefaults() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        val dbg = com.example.game.Level1RuntimeDebugState()
+
+        // 1. All 20 user-specified lighting, fog, dynamic light, and cutaway defaults match config & debug state
+        assertEquals(0.68f, cfg.moonIntensity, 0.0001f)
+        assertEquals(0.24f, cfg.ambientIntensity, 0.0001f)
+        assertEquals(1.18f, cfg.exposure, 0.0001f)
+        assertEquals(1.20f, cfg.fogGroundHeight, 0.0001f)
+        assertEquals(1.57f, cfg.fogGroundDensity, 0.0001f)
+        assertEquals(3.30f, cfg.heroClearRadiusCells, 0.0001f)
+        assertEquals(0.07f, cfg.groundMistStrength, 0.0001f)
+        assertEquals(0.26f, cfg.fogDriftSpeed, 0.0001f)
+        assertEquals(2.20f, cfg.distFogDensity, 0.0001f)
+        assertEquals(5.0f, cfg.torchLitLightRadiusCells, 0.0001f)
+        assertEquals(5.0f, cfg.envTorchLightRadiusCells, 0.0001f)
+        assertEquals(2, cfg.maxDynamicLights)
+        assertTrue(cfg.groundDetail)
+        assertEquals(1.20f, cfg.cutRadiusInnerM, 0.0001f)
+        assertEquals(2.40f, cfg.cutRadiusOuterM, 0.0001f)
+        assertEquals(2.00f, cfg.cutRadiusInsideInnerM, 0.0001f)
+        assertEquals(3.20f, cfg.cutRadiusInsideOuterM, 0.0001f)
+        assertEquals(1.00f, cfg.cutFloorBandM, 0.0001f)
+        assertEquals(0.30f, cfg.cutBehindMarginM, 0.0001f)
+        assertEquals(0.25f, cfg.roofFadeSec, 0.0001f)
+        assertEquals(0.28f, cfg.treeFillProb, 0.0001f)
+
+        assertEquals(cfg.fogGroundHeight, dbg.fogGroundHeight, 0.0001f)
+        assertEquals(cfg.fogGroundDensity, dbg.fogGroundDensity, 0.0001f)
+        assertEquals(cfg.heroClearRadiusCells, dbg.heroClearRadiusCells, 0.0001f)
+        assertEquals(cfg.groundMistStrength, dbg.groundMistStrength, 0.0001f)
+        assertEquals(cfg.fogDriftSpeed, dbg.fogDriftSpeed, 0.0001f)
+        assertEquals(cfg.distFogDensity, dbg.distFogDensity, 0.0001f)
+        assertEquals(cfg.torchLitLightRadiusCells, dbg.playerTorchRadiusCells, 0.0001f)
+        assertEquals(cfg.envTorchLightRadiusCells, dbg.envTorchRadiusCells, 0.0001f)
+        assertEquals(cfg.maxDynamicLights, dbg.maxDynamicLights)
+        assertEquals(cfg.groundDetail, dbg.groundDetail)
+
+        // 2. Zero outer-perimeter trees, thinned interior density (25-30%), bushes populated inside tree sectors
+        var totalPlots = 0
+        var totalTrees = 0
+        var totalBushesInTreeSectors = 0
+        for (seed in 100L until 140L) {
+            val floor = com.example.game.Level1CemeteryGenerator.generate(seed, DevTuningConfig.DEFAULT, cfg)
+            val l1 = floor.level1!!
+            assertEquals("Seed $seed must have 0 outer forest trees", 0, l1.trees.count { it.isOuterForest })
+            totalTrees += l1.trees.size
+            for (tb in l1.treeBlocks) {
+                totalPlots += 42 // 7x7 minus 1 empty non-edge corridor row/column
+                val minX = tb.cellX * l1.cellSize
+                val maxX = (tb.cellX + tb.widthCells) * l1.cellSize
+                val minY = tb.cellY * l1.cellSize
+                val maxY = (tb.cellY + tb.heightCells) * l1.cellSize
+                totalBushesInTreeSectors += l1.natureProps.count {
+                    it.kind == com.example.game.NaturePropKind.DRY_BUSH &&
+                        it.x in minX..maxX && it.y in minY..maxY
+                }
+            }
+        }
+        val observedFill = totalTrees.toFloat() / totalPlots.toFloat()
+        assertTrue("Expected thinned tree fill in [0.22, 0.34], got $observedFill", observedFill in 0.22f..0.34f)
+        assertTrue("Expected bare bushes populated inside tree sectors, got $totalBushesInTreeSectors", totalBushesInTreeSectors > 200)
+
+        // 3. Low-poly bare tree & bush triangle budgets (opaque, zero foliage cards)
+        val floatsPerTri = 11 * 3 // 3 vertices * 11 interleaved floats
+        val oakAcc = com.example.gl.ColorVertexAcc(2048)
+        val t = com.example.gl.BatchTransform()
+        com.example.gl.appendBareTreeGeometry(oakAcc, t, com.example.game.TreeSpecies.OAK, 0.65f)
+        val oakTris = oakAcc.floatCount / floatsPerTri
+        assertTrue("Bare oak tris ($oakTris) must be in 70..110", oakTris in 70..110)
+
+        val spruceAcc = com.example.gl.ColorVertexAcc(2048)
+        t.identity()
+        com.example.gl.appendBareTreeGeometry(spruceAcc, t, com.example.game.TreeSpecies.SPRUCE, 0.65f)
+        val spruceTris = spruceAcc.floatCount / floatsPerTri
+        assertTrue("Bare spruce tris ($spruceTris) must be in 70..110", spruceTris in 70..110)
+
+        for (variant in 0..2) {
+            val bushAcc = com.example.gl.ColorVertexAcc(1024)
+            t.identity()
+            com.example.gl.appendBareBushGeometry(bushAcc, t, scale = 1f, variant = variant)
+            val bushTris = bushAcc.floatCount / floatsPerTri
+            assertTrue("Bare bush variant $variant tris ($bushTris) must be in 24..40", bushTris in 24..40)
+        }
+    }
 }
-
-
-

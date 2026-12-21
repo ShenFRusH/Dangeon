@@ -2,8 +2,10 @@ package com.example.gl
 
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.ObstacleSim
+import com.example.game.TreeSpecies
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -235,6 +237,53 @@ internal class ColorVertexAcc(initialFloats: Int = 2048) {
         emitTransformedQuad(m, -0.5f, 0f, 0f, uStart, 1f, 0.5f, 0f, 0f, uEnd, 1f, 0.5f, 1f, 0f, uEnd, 0f, -0.5f, 1f, 0f, uStart, 0f, 0f, 0f, 1f, r, g, b)
     }
 
+    /**
+     * Emits an opaque tapered prism spanning local Y = [0..height].
+     * When [rTop] <= 0.0001f the prism converges to a sharp pointed tip (1 triangle per segment
+     * instead of 2), keeping bare autumn branches and twigs lightweight with zero alpha discard.
+     */
+    fun addTaperedPrism(
+        t: BatchTransform,
+        segments: Int,
+        rBottom: Float,
+        rTop: Float,
+        height: Float,
+        r0: Float, g0: Float, b0: Float,
+        r1: Float, g1: Float, b1: Float,
+        uStart: Float = 0f,
+        uEnd: Float = 1f
+    ) {
+        val m = t.m
+        t.computeNormalMatrix3x3(normMat)
+        val uSpan = uEnd - uStart
+        val safeH = if (height > 0.001f) height else 0.001f
+        val slope = (rBottom - rTop) / safeH
+        val pointed = rTop <= 0.0001f
+        val invSegs = 1f / segments
+        val twoPi = 2f * PI.toFloat()
+        for (i in 0 until segments) {
+            val a0 = i * invSegs * twoPi
+            val a1 = (i + 1) * invSegs * twoPi
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val u0 = uStart + i * invSegs * uSpan
+            val u1 = uStart + (i + 1) * invSegs * uSpan
+            val um = (u0 + u1) * 0.5f
+            if (pointed) {
+                emitTransformedVert(m, c0 * rBottom, 0f, s0 * rBottom, c0, slope, s0, u0, 1f, r0, g0, b0)
+                emitTransformedVert(m, c1 * rBottom, 0f, s1 * rBottom, c1, slope, s1, u1, 1f, r0, g0, b0)
+                emitTransformedVert(m, 0f, height, 0f, (c0 + c1) * 0.5f, 0.85f, (s0 + s1) * 0.5f, um, 0f, r1, g1, b1)
+            } else {
+                emitTransformedVert(m, c0 * rBottom, 0f, s0 * rBottom, c0, slope, s0, u0, 1f, r0, g0, b0)
+                emitTransformedVert(m, c1 * rBottom, 0f, s1 * rBottom, c1, slope, s1, u1, 1f, r0, g0, b0)
+                emitTransformedVert(m, c1 * rTop, height, s1 * rTop, c1, slope, s1, u1, 0f, r1, g1, b1)
+                emitTransformedVert(m, c0 * rBottom, 0f, s0 * rBottom, c0, slope, s0, u0, 1f, r0, g0, b0)
+                emitTransformedVert(m, c1 * rTop, height, s1 * rTop, c1, slope, s1, u1, 0f, r1, g1, b1)
+                emitTransformedVert(m, c0 * rTop, height, s0 * rTop, c0, slope, s0, u0, 0f, r1, g1, b1)
+            }
+        }
+    }
+
     fun addRawObj(raw8: FloatArray, wx: Float, wy: Float, wz: Float, yawRad: Float, r: Float, g: Float, b: Float) {
         val cy = cos(yawRad)
         val sy = sin(yawRad)
@@ -452,4 +501,188 @@ private fun appendWoodPalisadeArm(
             t.pop()
         }
     }
+}
+
+private val BARE_OAK_BOUGH_ANGLES = floatArrayOf(12f, 106f, 196f, 288f)
+private val BARE_OAK_BOUGH_PITCH = floatArrayOf(38f, 48f, 42f, 52f)
+private val BARE_OAK_BOUGH_LEN = floatArrayOf(1.90f, 1.72f, 2.02f, 1.65f)
+private val BARE_OAK_BOUGH_Y = floatArrayOf(2.85f, 3.08f, 2.74f, 3.18f)
+private val BARE_SPRUCE_TIER_Y = floatArrayOf(1.38f, 2.22f, 3.05f, 3.85f)
+private val BARE_SPRUCE_TIER_LEN = floatArrayOf(1.48f, 1.22f, 0.96f, 0.68f)
+private val BARE_SPRUCE_TIER_RAD = floatArrayOf(0.088f, 0.075f, 0.062f, 0.048f)
+private val BARE_BUSH_ANGLES = floatArrayOf(0f, 70f, 146f, 218f, 290f)
+private val BARE_BUSH_PITCH = floatArrayOf(34f, 44f, 30f, 48f, 38f)
+private val BARE_BUSH_LEN = floatArrayOf(0.88f, 0.76f, 0.96f, 0.72f, 0.84f)
+
+/**
+ * Emits a low-poly opaque bare autumn tree (~88–92 triangles, zero foliage cards, zero discard)
+ * into [acc] using the caller's current [t] transform as the tree base `(x, groundY, z)` with
+ * local yaw and uniform scale already applied.
+ */
+internal fun appendBareTreeGeometry(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    species: TreeSpecies,
+    baseDLocal: Float
+) {
+    val baseD = max(baseDLocal, 0.42f)
+    // Bark vertical shade gradient: damp dark roots -> weathered mid-trunk -> pale moonlit twigs
+    val rRoot = 0.42f; val gRoot = 0.36f; val bRoot = 0.31f
+    val rMid = 0.60f; val gMid = 0.52f; val bMid = 0.44f
+    val rTop = 0.73f; val gTop = 0.66f; val bTop = 0.58f
+
+    if (species == TreeSpecies.OAK) {
+        // 3 short flared root buttresses (3 * 4 = 12 tris)
+        for (ri in 0..2) {
+            t.push()
+            t.rotateY(ri * 120f + 16f)
+            t.translate(baseD * 0.24f, -0.06f, 0f)
+            t.rotateZ(-46f)
+            acc.addTaperedPrism(t, 4, baseD * 0.22f, 0f, 0.76f, rRoot, gRoot, bRoot, rMid * 0.90f, gMid * 0.90f, bMid * 0.90f)
+            t.pop()
+        }
+
+        // Gnarled lower trunk (5 segs = 10 tris)
+        t.push()
+        t.translate(0f, -0.10f, 0f)
+        t.rotateZ(4f)
+        acc.addTaperedPrism(t, 5, baseD * 0.62f, baseD * 0.40f, 2.15f, rRoot, gRoot, bRoot, rMid, gMid, bMid)
+        t.pop()
+
+        // Slight bend upper trunk (5 segs = 10 tris)
+        t.push()
+        t.translate(-0.12f, 1.92f, 0.03f)
+        t.rotateZ(-7f)
+        t.rotateX(3f)
+        acc.addTaperedPrism(t, 5, baseD * 0.41f, baseD * 0.22f, 1.65f, rMid * 0.98f, gMid * 0.98f, bMid * 0.98f, rTop * 0.95f, gTop * 0.95f, bTop * 0.95f)
+        t.pop()
+
+        // Central crown spire fork (4 segs pointed = 4 tris)
+        t.push()
+        t.translate(0.06f, 3.40f, -0.04f)
+        t.rotateZ(9f)
+        t.rotateX(-6f)
+        acc.addTaperedPrism(t, 4, baseD * 0.19f, 0f, 1.40f, rMid, gMid, bMid, rTop, gTop, bTop)
+        t.pop()
+
+        // 4 spreading primary boughs (4 * 8 = 32 tris) + 6 pointed secondary forks (6 * 4 = 24 tris)
+        for (bi in BARE_OAK_BOUGH_ANGLES.indices) {
+            val ang = BARE_OAK_BOUGH_ANGLES[bi]
+            val pitch = BARE_OAK_BOUGH_PITCH[bi]
+            val len = BARE_OAK_BOUGH_LEN[bi]
+            val startY = BARE_OAK_BOUGH_Y[bi]
+            t.push()
+            t.rotateY(ang)
+            t.translate(0.02f, startY, 0f)
+            t.rotateZ(-pitch)
+            acc.addTaperedPrism(t, 4, baseD * 0.17f, 0.042f, len, rMid * 0.95f, gMid * 0.95f, bMid * 0.95f, rTop, gTop, bTop)
+
+            // Main upward tip fork on every bough
+            t.push()
+            t.translate(0f, len * 0.68f, 0f)
+            t.rotateZ(24f)
+            t.rotateX(if (bi % 2 == 0) 18f else -18f)
+            acc.addTaperedPrism(t, 4, 0.056f, 0f, 0.95f, rMid, gMid, bMid, rTop, gTop, bTop)
+            t.pop()
+
+            // Extra lateral fork on first 2 primary boughs for asymmetric gnarled silhouette
+            if (bi < 2) {
+                t.push()
+                t.translate(0f, len * 0.45f, 0f)
+                t.rotateZ(-18f)
+                t.rotateX(if (bi == 0) -28f else 28f)
+                acc.addTaperedPrism(t, 4, 0.052f, 0f, 0.85f, rMid * 0.96f, gMid * 0.96f, bMid * 0.96f, rTop, gTop, bTop)
+                t.pop()
+            }
+            t.pop()
+        }
+    } else {
+        // Dead / bare autumn spruce: 3 roots (12 tris) + lower trunk (10 tris) + upper spire (5 tris)
+        for (ri in 0..2) {
+            t.push()
+            t.rotateY(ri * 120f + 24f)
+            t.translate(baseD * 0.22f, -0.06f, 0f)
+            t.rotateZ(-42f)
+            acc.addTaperedPrism(t, 4, baseD * 0.19f, 0f, 0.68f, rRoot, gRoot, bRoot, rMid * 0.88f, gMid * 0.88f, bMid * 0.88f)
+            t.pop()
+        }
+
+        t.push()
+        t.translate(0f, -0.10f, 0f)
+        acc.addTaperedPrism(t, 5, baseD * 0.56f, baseD * 0.30f, 2.70f, rRoot, gRoot, bRoot, rMid * 0.96f, gMid * 0.96f, bMid * 0.96f)
+        t.pop()
+
+        t.push()
+        t.translate(0f, 2.50f, 0f)
+        acc.addTaperedPrism(t, 5, baseD * 0.31f, 0f, 2.85f, rMid * 0.95f, gMid * 0.95f, bMid * 0.95f, rTop, gTop, bTop)
+        t.pop()
+
+        // 4 tiers * 4 bare angled branch stubs (16 * 4 = 64 tris)
+        for (tier in BARE_SPRUCE_TIER_Y.indices) {
+            val ty = BARE_SPRUCE_TIER_Y[tier]
+            val bLenBase = BARE_SPRUCE_TIER_LEN[tier]
+            val bRad = BARE_SPRUCE_TIER_RAD[tier]
+            val droopPitch = 74f - tier * 5f
+            val twist = tier * 42f
+            for (bi in 0..3) {
+                val len = bLenBase * (if (bi % 2 == 0) 1.04f else 0.86f)
+                t.push()
+                t.rotateY(twist + bi * 90f + (tier % 2) * 11f)
+                t.translate(0f, ty + (bi % 2) * 0.08f, 0f)
+                t.rotateZ(-(droopPitch + (bi % 2) * 5f))
+                acc.addTaperedPrism(t, 4, bRad, 0f, len, rMid * 0.90f, gMid * 0.90f, bMid * 0.90f, rTop * 0.94f, gTop * 0.94f, bTop * 0.94f)
+                t.pop()
+            }
+        }
+    }
+}
+
+/**
+ * Emits a low-poly opaque bare autumn twig shrub (~31 triangles, zero foliage cards, zero discard)
+ * into [acc] using [t] positioned at the shrub ground center `(x, groundY, z)` with yaw applied.
+ */
+internal fun appendBareBushGeometry(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    scale: Float,
+    variant: Int
+) {
+    val v = variant.mod(3)
+    val rBase = 0.38f; val gBase = 0.31f; val bBase = 0.24f
+    val rTip = 0.62f; val gTip = 0.51f; val bTip = 0.39f
+    val heightBias = 0.92f + v * 0.08f
+
+    t.push()
+    t.scale(scale, scale, scale)
+
+    // Small dark root mound (5 segs pointed = 5 tris)
+    t.push()
+    t.translate(0f, -0.02f, 0f)
+    acc.addTaperedPrism(t, 5, 0.26f, 0f, 0.16f, rBase * 0.85f, gBase * 0.85f, bBase * 0.85f, rBase, gBase, bBase)
+    t.pop()
+
+    // 5 radiating dead twigs (5 * 4 = 20 tris)
+    for (i in BARE_BUSH_ANGLES.indices) {
+        val ang = BARE_BUSH_ANGLES[i] + v * 23f
+        val pitch = BARE_BUSH_PITCH[(i + v) % BARE_BUSH_PITCH.size]
+        val len = BARE_BUSH_LEN[(i + v) % BARE_BUSH_LEN.size] * heightBias
+        t.push()
+        t.rotateY(ang)
+        t.translate(0.05f, 0.02f, 0f)
+        t.rotateZ(-pitch)
+        acc.addTaperedPrism(t, 4, 0.048f, 0f, len, rBase, gBase, bBase, rTip, gTip, bTip)
+        t.pop()
+    }
+
+    // 2 inner upright crossed bramble twigs (2 * 3 = 6 tris)
+    for (i in 0..1) {
+        t.push()
+        t.rotateY(35f + i * 165f + v * 41f)
+        t.translate(0.02f, 0.03f, 0f)
+        t.rotateZ(-(14f + i * 8f))
+        acc.addTaperedPrism(t, 3, 0.040f, 0f, (0.76f + i * 0.14f) * heightBias, rBase * 0.94f, gBase * 0.94f, bBase * 0.94f, rTip * 1.04f, gTip * 1.04f, bTip * 1.04f)
+        t.pop()
+    }
+
+    t.pop()
 }

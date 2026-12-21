@@ -31,6 +31,7 @@ import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1Config
 import com.example.game.Level1RuntimeDebugState
 import com.example.game.LootKind
+import com.example.game.NaturePropData
 import com.example.game.NaturePropKind
 import com.example.game.ObstacleKind
 import com.example.game.ObstacleSim
@@ -723,6 +724,7 @@ class IsometricGLRenderer(
                         for (di in draws.indices) {
                             val dr = draws[di]
                             if (dr.isFence && !dbg.perfFencesEnabled) continue
+                            if (dr.isTree && !dbg.perfTreesEnabled) continue
                             if (dr.isCuttable) {
                                 GLES20.glDisable(GLES20.GL_CULL_FACE)
                                 lit.setCutMode(1)
@@ -778,10 +780,10 @@ class IsometricGLRenderer(
                     }
                 }
 
-                // Trees (autumn oaks & dark spruces) — Step B2 merged 1-DC trees or legacy multi-DC trees
+                // Trees (opaque bare autumn oaks & spruces) — batched in static chunks when perfStaticBatching is ON
                 val treeCull = LEVEL1_CONFIG.treeCullRadiusMeters
                 val treeCullSq = treeCull * treeCull
-                if (dbg.perfTreesEnabled) {
+                if (dbg.perfTreesEnabled && !dbg.perfStaticBatching) {
                     GLES20.glDisable(GLES20.GL_CULL_FACE)
                     lit.setCutMode(1)
                     if (dbg.perfChunkCulling) {
@@ -830,7 +832,7 @@ class IsometricGLRenderer(
                                     val dx = np.x - hero.x
                                     val dz = np.y - hero.z
                                     if (dx * dx + dz * dz > treeCullSq) continue
-                                    envRenderer.drawDryBush(lit, vpMatrix, np)
+                                    drawLevel1Bush(cm, np)
                                     visibleCount++
                                 }
                             }
@@ -843,7 +845,7 @@ class IsometricGLRenderer(
                             val dx = np.x - hero.x
                             val dz = np.y - hero.z
                             if (dx * dx + dz * dz > treeCullSq) continue
-                            envRenderer.drawDryBush(lit, vpMatrix, np)
+                            drawLevel1Bush(cm, np)
                             visibleCount++
                         }
                     }
@@ -1494,8 +1496,15 @@ class IsometricGLRenderer(
         Matrix.translateM(modelMatrix, 0, t.x, t.z, t.y)
         if (t.yawDeg != 0f) Matrix.rotateM(modelMatrix, 0, t.yawDeg, 0f, 1f, 0f)
         Matrix.scaleM(modelMatrix, 0, t.scale, t.scale, t.scale)
-        val atlas = if (t.species == TreeSpecies.OAK) textures.oakTreeAtlasTex else textures.spruceTreeAtlasTex
-        lit.drawBatched(cm.treeCache.getOrBuild(t), modelMatrix, activeVp, atlas, 1f, 1f, 1f, 0.04f, 0f, alphaCutoff = 0.45f)
+        lit.drawBatched(cm.treeCache.getOrBuild(t), modelMatrix, activeVp, textures.oakBark, 1f, 1f, 1f, 0.04f, 0f, alphaCutoff = 0f)
+    }
+
+    private fun drawLevel1Bush(cm: CemeteryMeshSet, np: NaturePropData) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, np.x, np.z, np.y)
+        if (np.yawDeg != 0f) Matrix.rotateM(modelMatrix, 0, np.yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, np.scale, np.scale, np.scale)
+        lit.drawBatched(cm.treeCache.getOrBuildBush(np.variant), modelMatrix, activeVp, textures.oakBark, 1f, 1f, 1f, 0.04f, 0f, alphaCutoff = 0f)
     }
 
     private fun drawLevel1SingleObstacle(

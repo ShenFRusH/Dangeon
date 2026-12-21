@@ -71,7 +71,8 @@ data class Level1Config(
 
     val treeBlockPlotsMin: Int = 7, // 7*2 = 14 cells (full 14x14 sector)
     val treeBlockPlotsMax: Int = 7,
-    val treeFillProb: Float = 0.60f,
+    val treeFillProb: Float = 0.28f,
+    val treeSectorBushProb: Float = 0.50f,
     val treeTrunkRadiusMeters: Float = 0.30f,
 
     // Crates & yard chests (no barrels on Level 1)
@@ -97,18 +98,18 @@ data class Level1Config(
     // Offhand Torch mechanic (light from any map torch)
     val torchPickupRadiusCells: Float = 1.5f,
     val torchSwapDurationSec: Float = 0.35f,
-    val torchLitLightRadiusCells: Float = 8.0f,
+    val torchLitLightRadiusCells: Float = 5.0f,
     val torchDimLightRadiusCells: Float = 1.8f,
-    val envTorchLightRadiusCells: Float = 6.0f,
-    val maxDynamicLights: Int = 8,
+    val envTorchLightRadiusCells: Float = 5.0f,
+    val maxDynamicLights: Int = 2,
     val lightFadeDurationSec: Float = 0.30f,
 
-    // Ground fog & terrain micro-detail (v1.2.3 dense low-lying fog + hero clear zone)
-    val fogGroundHeight: Float = 0.40f,
-    val fogGroundDensity: Float = 0.80f,
-    val heroClearRadiusCells: Float = 1.50f,
-    val groundMistStrength: Float = 0.90f,
-    val fogDriftSpeed: Float = 1.00f,
+    // Ground fog & terrain micro-detail
+    val fogGroundHeight: Float = 1.20f,
+    val fogGroundDensity: Float = 1.57f,
+    val heroClearRadiusCells: Float = 3.30f,
+    val groundMistStrength: Float = 0.07f,
+    val fogDriftSpeed: Float = 0.26f,
     val fogColorR: Float = 0.55f,
     val fogColorG: Float = 0.62f,
     val fogColorB: Float = 0.72f,
@@ -121,7 +122,7 @@ data class Level1Config(
     val minBrightnessFloor: Float = 0.045f,
 
     // Distance fog (silhouettes clearly readable at 15 cells = 30 m without torch)
-    val distFogDensity: Float = 1.0f,
+    val distFogDensity: Float = 2.20f,
     val fogStartTorch: Float = 26.0f,
     val fogEndTorch: Float = 48.0f,
     val fogStartDim: Float = 21.0f,

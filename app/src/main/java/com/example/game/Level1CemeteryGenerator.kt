@@ -658,8 +658,9 @@ object Level1CemeteryGenerator {
             }
         }
 
-        // 8. Build Tree blocks: full 14x14 sector = 7x7 plots of 2x2, centered tree, 60% fill,
-        // 1 species per block, 1 non-edge row or column (random axis) always empty.
+        // 8. Build Tree blocks: full 14x14 sector = 7x7 plots of 2x2, thinned bare trees (28% fill),
+        // passable bare bushes in empty non-corridor plots, 1 species per block, 1 non-edge corridor always empty.
+        val natureProps = mutableListOf<NaturePropData>()
         for (sy in 0 until sectorRows) {
             for (sx in 0 until sectorCols) {
                 if (sectorKinds[sectorIndex(sx, sy)] != SectorKind.TREES) continue
@@ -679,41 +680,62 @@ object Level1CemeteryGenerator {
                     for (px in 0 until plotsW) {
                         if (corridorIsRow && py == corridorIdx) continue
                         if (!corridorIsRow && px == corridorIdx) continue
-                        if (rng.nextFloat() >= cfg.treeFillProb) continue
                         val gx = bx + px * 2
                         val gy = by + py * 2
-                        val wx = (gx + 1.0f) * cellSize
-                        val wy = (gy + 1.0f) * cellSize
-                        val sc = 0.88f + rng.nextFloat() * 0.34f
-                        val trunkR = max(cfg.treeTrunkRadiusMeters * sc.coerceIn(0.85f, 1.18f), 0.21f)
-                        placedTrees.add(
-                            TreeData(
-                                x = wx,
-                                y = wy,
-                                z = sampleHeight(wx, wy),
-                                species = species,
-                                scale = sc,
-                                yawDeg = rng.nextFloat() * 360f,
-                                trunkRadius = trunkR,
-                                isOuterForest = false
+                        if (rng.nextFloat() < cfg.treeFillProb) {
+                            val wx = (gx + 1.0f) * cellSize
+                            val wy = (gy + 1.0f) * cellSize
+                            val sc = 0.88f + rng.nextFloat() * 0.34f
+                            val trunkR = max(cfg.treeTrunkRadiusMeters * sc.coerceIn(0.85f, 1.18f), 0.21f)
+                            placedTrees.add(
+                                TreeData(
+                                    x = wx,
+                                    y = wy,
+                                    z = sampleHeight(wx, wy),
+                                    species = species,
+                                    scale = sc,
+                                    yawDeg = rng.nextFloat() * 360f,
+                                    trunkRadius = trunkR,
+                                    isOuterForest = false
+                                )
                             )
-                        )
-                        setCell(gx, gy, CELL_TREE_TRUNK)
-                        setCell(gx + 1, gy, CELL_TREE_TRUNK)
-                        setCell(gx, gy + 1, CELL_TREE_TRUNK)
-                        setCell(gx + 1, gy + 1, CELL_TREE_TRUNK)
-                        obstacles.add(
-                            ObstacleSim(
-                                id = nextObjId++,
-                                kind = ObstacleKind.TREE_TRUNK,
-                                x = wx,
-                                z = wy,
-                                halfW = trunkR,
-                                halfD = trunkR,
-                                height = 3.6f,
-                                rotY = 0f
+                            setCell(gx, gy, CELL_TREE_TRUNK)
+                            setCell(gx + 1, gy, CELL_TREE_TRUNK)
+                            setCell(gx, gy + 1, CELL_TREE_TRUNK)
+                            setCell(gx + 1, gy + 1, CELL_TREE_TRUNK)
+                            obstacles.add(
+                                ObstacleSim(
+                                    id = nextObjId++,
+                                    kind = ObstacleKind.TREE_TRUNK,
+                                    x = wx,
+                                    z = wy,
+                                    halfW = trunkR,
+                                    halfD = trunkR,
+                                    height = 3.6f,
+                                    rotY = 0f
+                                )
                             )
-                        )
+                        } else if (rng.nextFloat() < cfg.treeSectorBushProb) {
+                            val jx = (rng.nextFloat() - 0.5f) * 0.70f * cellSize
+                            val jy = (rng.nextFloat() - 0.5f) * 0.70f * cellSize
+                            val wx = (gx + 1.0f) * cellSize + jx
+                            val wy = (gy + 1.0f) * cellSize + jy
+                            val sc = 0.82f + rng.nextFloat() * 0.48f
+                            val yawDeg = rng.nextFloat() * 360f
+                            natureProps.add(
+                                NaturePropData(
+                                    x = wx,
+                                    y = wy,
+                                    z = sampleHeight(wx, wy),
+                                    kind = NaturePropKind.DRY_BUSH,
+                                    scale = sc,
+                                    yawDeg = yawDeg,
+                                    halfW = 0.45f * sc,
+                                    halfD = 0.45f * sc,
+                                    variant = rng.nextInt(0, 3)
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -794,33 +816,7 @@ object Level1CemeteryGenerator {
             obstacles.add(ObstacleSim(nextObjId++, ObstacleKind.IRON_FENCE, mapW - perimeterInset, midY, railHalf, spanHalf, 2.1f))
         }
 
-        // Visual-only outer forest beyond cemetery perimeter
-        for (side in 0 until 4) {
-            val count = gridW / 2
-            for (i in 0 until count) {
-                val frac = (i + 0.5f) / count
-                val d = 2.4f + rng.nextFloat() * 7.5f
-                val (tx, ty) = when (side) {
-                    0 -> (frac * mapW) to (-d)
-                    1 -> (frac * mapW) to (mapH + d)
-                    2 -> (-d) to (frac * mapH)
-                    else -> (mapW + d) to (frac * mapH)
-                }
-                val species = if (rng.nextBoolean()) TreeSpecies.OAK else TreeSpecies.SPRUCE
-                placedTrees.add(
-                    TreeData(
-                        x = tx,
-                        y = ty,
-                        z = sampleHeight(tx, ty),
-                        species = species,
-                        scale = 1.0f + rng.nextFloat() * 0.45f,
-                        yawDeg = rng.nextFloat() * 360f,
-                        trunkRadius = 0.32f,
-                        isOuterForest = true
-                    )
-                )
-            }
-        }
+        // Outer-perimeter decorative forest intentionally removed (hidden in dense distance fog).
 
         // 10. Crypt & Storehouse physical wall colliders, doors, and guaranteed 2 storehouse chests
         val wt = 0.26f
@@ -1048,7 +1044,7 @@ object Level1CemeteryGenerator {
 
         // 12. Nature props:
         // a) Damper zone (gy in 96..103): strictly decorative elements, zero enemies/chests/crates/blocks/torches
-        val natureProps = mutableListOf<NaturePropData>()
+        // Additional yard & damper nature props append to natureProps declared in section 8.
         val damperPropTarget = rng.nextInt(20, 32)
         var placedDamper = 0
         for (attempt in 0 until damperPropTarget * 12) {
