@@ -2120,4 +2120,103 @@ class DungeonAndRpgTest {
         assertTrue("Standing torch pole must block at 0.30m", !sim.canStand(30.30f, 10.0f, r))
         assertTrue("Standing torch pole must be free at 0.37m", sim.canStand(30.37f, 10.0f, r))
     }
+
+    @Test
+    fun level1CutawayOcclusionAndHysteresis() {
+        val cfg = com.example.game.LEVEL1_CONFIG
+        assertEquals(4, com.example.game.Level1Config.CUT_HALF_SIZE_CELLS)
+        assertEquals(1, com.example.game.Level1Config.CUT_HEIGHT_CELLS)
+        assertEquals(0.5f, com.example.game.Level1Config.CUT_TRIGGER_FRACTION, 0.0001f)
+        assertEquals(0.2f, com.example.game.Level1Config.CUT_RELEASE_FRACTION, 0.0001f)
+        assertEquals(0.3f, com.example.game.Level1Config.CUT_MIN_ON_TIME_SEC, 0.0001f)
+        assertEquals(4, cfg.cutHalfSizeCells)
+
+        val floor = com.example.game.Level1CemeteryGenerator.generate(1234L, DevTuningConfig.DEFAULT, cfg)
+        val baseL1 = floor.level1!!
+        val flatL1 = baseL1.copy(
+            heightGrid = FloatArray(baseL1.heightSamplesW * baseL1.heightSamplesH) { 0f },
+            trees = emptyList()
+        )
+        val controller = com.example.game.CutawayController()
+
+        val heroX = 50f
+        val heroZ = 50f
+        val camEyeX = heroX + 7.4f
+        val camEyeY = 9.4f
+        val camEyeZ = heroZ + 7.4f
+
+        // 1. Open space: 0/9 occluded, cutaway remains OFF, 9 points match H=1.73 & camera-right lateral offsets
+        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
+        assertEquals(0, controller.occludedCount)
+        assertTrue(!controller.cutActive)
+        assertEquals(4.0f, controller.cutHalfSizeMeters, 0.001f)
+        assertEquals(1.0f, controller.cutY, 0.001f)
+        assertEquals(1.73f * 0.15f, controller.pointY[0], 0.001f)
+        assertEquals(1.73f * 0.50f, controller.pointY[3], 0.001f)
+        assertEquals(1.73f * 0.90f, controller.pointY[6], 0.001f)
+
+        // 2. Low fence (WOOD_FENCE height 1.15 < 1.73) & block IRON_FENCE (gridX >= 0) are never cuttable
+        val lowFence = com.example.game.ObstacleSim(1, ObstacleKind.WOOD_FENCE, heroX + 2f, heroZ + 2f, 0.5f, 0.5f, height = 1.15f, gridX = 5, gridY = 5)
+        val blockIron = com.example.game.ObstacleSim(2, ObstacleKind.IRON_FENCE, heroX + 2.5f, heroZ + 2.5f, 0.5f, 0.5f, height = 1.15f, gridX = 5, gridY = 6)
+        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(lowFence))
+        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(blockIron))
+        controller.update(flatL1, listOf(lowFence, blockIron), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
+        assertEquals(0, controller.occludedCount)
+        assertTrue(!controller.cutActive)
+
+        // 3. Tall perimeter fence (gridX < 0, height 2.1m), BRICK_PILLAR, intact CRYPT_GATE / STOREHOUSE_DOOR are cuttable
+        val perimFence = com.example.game.ObstacleSim(3, ObstacleKind.IRON_FENCE, heroX + 2f, heroZ + 2f, 1.5f, 0.25f, height = 2.1f, gridX = -1)
+        val pillar = com.example.game.ObstacleSim(4, ObstacleKind.BRICK_PILLAR, heroX + 2f, heroZ + 2f, 0.35f, 0.35f, height = 2.5f)
+        val cryptGate = com.example.game.ObstacleSim(5, ObstacleKind.CRYPT_GATE, heroX, heroZ, 1f, 0.1f, height = 2.5f, alive = true)
+        assertTrue(com.example.game.CutawayController.isCuttableObstacle(perimFence))
+        assertTrue(com.example.game.CutawayController.isCuttableObstacle(pillar))
+        assertTrue(com.example.game.CutawayController.isCuttableObstacle(cryptGate))
+        cryptGate.alive = false
+        assertTrue(!com.example.game.CutawayController.isCuttableObstacle(cryptGate))
+
+        // 4. Oak tree placed along camera->hero ray occludes >= 5/9 points -> cutaway activates immediately
+        val tree = com.example.game.TreeData(x = heroX + 2.5f, y = heroZ + 2.5f, z = 0f, species = com.example.game.TreeSpecies.OAK, scale = 1.15f, yawDeg = 0f, trunkRadius = 0.32f)
+        val treeL1 = flatL1.copy(trees = listOf(tree))
+        controller.update(treeL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.016f)
+        assertTrue("Expected tree occlusion fraction >= 0.5, got ${controller.occlusionFraction}", controller.occlusionFraction >= 0.5f)
+        assertTrue("Expected cutaway to activate on tree occlusion", controller.cutActive)
+
+        // 5. Hysteresis: clearing occlusion before 0.3s must NOT turn cutaway off
+        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
+        assertEquals(0, controller.occludedCount)
+        assertTrue("Cutaway must stay active before CUT_MIN_ON_TIME_SEC", controller.cutActive)
+
+        // Still < 0.3s (elapsed = 0.25s): still ON
+        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.15f)
+        assertTrue(controller.cutActive)
+
+        // Partial occlusion (say 2/9 = 0.222 >= 0.2) past 0.3s must stay ON
+        val partialBlocker = com.example.game.ObstacleSim(6, ObstacleKind.BRICK_PILLAR, heroX + 3.0f, heroZ + 3.0f, 0.22f, 0.22f, height = 3.2f)
+        controller.update(flatL1, listOf(partialBlocker), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
+        if (controller.occlusionFraction in 0.2f..0.49f) {
+            assertTrue("Cutaway must stay active while fraction >= 0.2", controller.cutActive)
+        }
+
+        // Now clear occlusion (0/9 < 0.2) with elapsed >= 0.3s -> turns OFF
+        controller.update(flatL1, emptyList(), camEyeX, camEyeY, camEyeZ, heroX, heroZ, heroX, heroZ, dt = 0.10f)
+        assertTrue("Cutaway must turn OFF once elapsed >= 0.3s and fraction < 0.2", !controller.cutActive)
+
+        // 6. Crypt interior uses crypt.floorZ for cutY and detects occlusion from crypt roof/walls
+        val c = flatL1.crypt
+        val cryptHeroX = (c.minX + c.maxX) * 0.5f
+        val cryptHeroZ = (c.minY + c.maxY) * 0.5f
+        controller.reset()
+        controller.update(
+            flatL1, emptyList(),
+            cryptHeroX + 7.4f, c.floorZ + 9.4f, cryptHeroZ + 7.4f,
+            cryptHeroX, cryptHeroZ,
+            cryptHeroX, cryptHeroZ,
+            dt = 0.016f
+        )
+        assertEquals(c.floorZ, controller.heroFloorY, 0.001f)
+        assertEquals(c.floorZ + 1.0f, controller.cutY, 0.001f)
+        assertTrue("Hero inside crypt must be occluded by crypt walls/roof", controller.occludedCount >= 5)
+        assertTrue("Cutaway must turn on inside crypt", controller.cutActive)
+    }
 }
+

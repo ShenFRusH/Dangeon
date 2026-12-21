@@ -62,8 +62,7 @@ internal class EnvironmentPropRenderer(
         lx: Float, ly: Float, lz: Float,
         diam: Float, height: Float,
         texId: Int, r: Float, g: Float, b: Float, spec: Float,
-        pitchDeg: Float = 0f, rollDeg: Float = 0f,
-        opacity: Float = 1f
+        pitchDeg: Float = 0f, rollDeg: Float = 0f
     ) {
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, baseX, baseY, baseZ)
@@ -72,7 +71,7 @@ internal class EnvironmentPropRenderer(
         if (pitchDeg != 0f) Matrix.rotateM(model, 0, pitchDeg, 1f, 0f, 0f)
         if (rollDeg != 0f) Matrix.rotateM(model, 0, rollDeg, 0f, 0f, 1f)
         Matrix.scaleM(model, 0, diam, height, diam)
-        lit.draw(cylinder, model, vpMatrix, texId, r, g, b, spec, 0f, opacity = opacity)
+        lit.draw(cylinder, model, vpMatrix, texId, r, g, b, spec, 0f)
     }
 
     private fun drawUnlitQuad(
@@ -529,7 +528,7 @@ internal class EnvironmentPropRenderer(
      * Renders richer procedural autumn oaks & dark spruces (v1.2.3):
      * flared root buttresses, tapered branching trunks, and dense multi-tiered foliage crowns.
      */
-    fun drawTree(lit: LitProgram, vpMatrix: FloatArray, t: TreeData, opacity: Float = 1f) {
+    fun drawTree(lit: LitProgram, vpMatrix: FloatArray, t: TreeData) {
         val sc = t.scale
         val trunkH = (if (t.species == TreeSpecies.OAK) 3.55f else 4.55f) * sc
         val baseD = (t.trunkRadius * 2.15f).coerceAtLeast(0.46f)
@@ -547,8 +546,7 @@ internal class EnvironmentPropRenderer(
                 lx = baseD * 0.36f, ly = 0.24f * sc, lz = 0f,
                 diam = baseD * 0.40f, height = 0.88f * sc,
                 texId = textures.oakBark, r = 0.64f, g = 0.56f, b = 0.48f, spec = 0.05f,
-                rollDeg = 32f,
-                opacity = opacity
+                rollDeg = 32f
             )
             // Tiny lateral ground root toe
             drawLitCylLocal(
@@ -556,8 +554,7 @@ internal class EnvironmentPropRenderer(
                 lx = baseD * 0.58f + cos(rad) * 0.02f, ly = 0.08f * sc, lz = 0f,
                 diam = baseD * 0.24f, height = 0.56f * sc,
                 texId = textures.oakBark, r = 0.58f, g = 0.51f, b = 0.44f, spec = 0.04f,
-                rollDeg = 68f,
-                opacity = opacity
+                rollDeg = 68f
             )
         }
 
@@ -568,16 +565,14 @@ internal class EnvironmentPropRenderer(
                 lx = 0f, ly = trunkH * 0.28f - 0.10f, lz = 0f,
                 diam = baseD * 0.96f, height = trunkH * 0.60f,
                 texId = textures.oakBark, r = 0.74f, g = 0.66f, b = 0.56f, spec = 0.06f,
-                rollDeg = 3f,
-                opacity = opacity
+                rollDeg = 3f
             )
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
                 lx = -0.06f * sc, ly = trunkH * 0.62f, lz = 0.02f * sc,
                 diam = baseD * 0.68f, height = trunkH * 0.42f,
                 texId = textures.oakBark, r = 0.72f, g = 0.64f, b = 0.54f, spec = 0.06f,
-                rollDeg = -4f,
-                opacity = opacity
+                rollDeg = -4f
             )
             // 4 thick angled main boughs spreading into the canopy
             val boughAngles = floatArrayOf(12f, 108f, 198f, 286f)
@@ -590,8 +585,7 @@ internal class EnvironmentPropRenderer(
                     lx = 0.42f * sc, ly = trunkH * 0.72f + (bi % 2) * 0.18f * sc, lz = 0f,
                     diam = baseD * 0.34f, height = bLen,
                     texId = textures.oakBark, r = 0.68f, g = 0.60f, b = 0.50f, spec = 0.05f,
-                    rollDeg = -bPitch,
-                    opacity = opacity
+                    rollDeg = -bPitch
                 )
             }
             // Dense layered volumetric autumn foliage crown (radial + tilted canopy domes)
@@ -613,7 +607,7 @@ internal class EnvironmentPropRenderer(
                 Matrix.rotateM(model, 0, ang, 0f, 1f, 0f)
                 Matrix.rotateM(model, 0, if (i % 2 == 0) 14f else -14f, 1f, 0f, 0f)
                 Matrix.scaleM(model, 0, crownW, crownH, 1f)
-                lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f, opacity = opacity)
+                lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f)
             }
             // Upper crown cluster cards shifted slightly outward for silhouette fullness
             val clusterOffsets = arrayOf(
@@ -631,7 +625,7 @@ internal class EnvironmentPropRenderer(
                     Matrix.rotateM(model, 0, yaw + a + ci * 33f, 0f, 1f, 0f)
                     Matrix.rotateM(model, 0, 20f, 1f, 0f, 0f)
                     Matrix.scaleM(model, 0, crownW * cScale, crownH * cScale, 1f)
-                    lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f, opacity = opacity)
+                    lit.draw(verticalQuad, model, vpMatrix, textures.oakFoliage, col.first, col.second, col.third, 0.04f, 0f, alphaCutoff = 0.45f)
                 }
             }
         } else {
@@ -640,15 +634,13 @@ internal class EnvironmentPropRenderer(
                 lit, vpMatrix, gx, gy, gz, yaw,
                 lx = 0f, ly = trunkH * 0.30f - 0.10f, lz = 0f,
                 diam = baseD * 0.88f, height = trunkH * 0.64f,
-                texId = textures.oakBark, r = 0.68f, g = 0.60f, b = 0.52f, spec = 0.05f,
-                opacity = opacity
+                texId = textures.oakBark, r = 0.68f, g = 0.60f, b = 0.52f, spec = 0.05f
             )
             drawLitCylLocal(
                 lit, vpMatrix, gx, gy, gz, yaw,
                 lx = 0f, ly = trunkH * 0.74f, lz = 0f,
                 diam = baseD * 0.42f, height = trunkH * 0.44f,
-                texId = textures.oakBark, r = 0.64f, g = 0.56f, b = 0.48f, spec = 0.04f,
-                opacity = opacity
+                texId = textures.oakBark, r = 0.64f, g = 0.56f, b = 0.48f, spec = 0.04f
             )
             val tiers = 5
             for (i in 0 until tiers) {
@@ -663,7 +655,7 @@ internal class EnvironmentPropRenderer(
                     Matrix.rotateM(model, 0, yaw + a + i * 21f, 0f, 1f, 0f)
                     Matrix.rotateM(model, 0, -12f - frac * 6f, 1f, 0f, 0f)
                     Matrix.scaleM(model, 0, tierW, tierH, 1f)
-                    lit.draw(verticalQuad, model, vpMatrix, textures.spruceNeedles, tint * 0.90f, tint * 0.98f, tint * 0.88f, 0.04f, 0f, alphaCutoff = 0.45f, opacity = opacity)
+                    lit.draw(verticalQuad, model, vpMatrix, textures.spruceNeedles, tint * 0.90f, tint * 0.98f, tint * 0.88f, 0.04f, 0f, alphaCutoff = 0.45f)
                 }
             }
         }

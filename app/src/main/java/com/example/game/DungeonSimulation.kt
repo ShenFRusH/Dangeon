@@ -4217,6 +4217,9 @@ class DungeonSimulation(
         drawCalls: Int = 0,
         vramMiB: Float = 0f,
         includeLevel1Debug: Boolean = false,
+        cutFraction: Float = 0f,
+        cutOccludedCount: Int = 0,
+        cutActive: Boolean = false,
         projectToScreen: (wx: Float, wy: Float, wz: Float) -> Pair<Float, Float>?
     ): HudSnapshot = synchronized(lock) {
         val boss = floor.enemies.firstOrNull { it.kind.isBoss && it.aggroed }
@@ -4290,7 +4293,10 @@ class DungeonSimulation(
                 enemyDensityPer1000m2 = density,
                 levelTimerSec = hero.level1ElapsedSec,
                 drawCalls = drawCalls,
-                vramMiB = vramMiB
+                vramMiB = vramMiB,
+                cutFraction = cutFraction,
+                cutOccludedCount = cutOccludedCount,
+                cutActive = cutActive
             )
         } else null
 

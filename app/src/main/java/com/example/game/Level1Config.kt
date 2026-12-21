@@ -127,11 +127,12 @@ data class Level1Config(
     val fogStartDim: Float = 21.0f,
     val fogEndDim: Float = 40.0f,
 
-    // Building & occluder smooth transparency (v1.2.1)
-    val occluderFadeDurationSec: Float = 0.30f,
-    val roofFadeRadiusCells: Float = 2.0f,
-    val wallRayMarginCells: Float = 1.0f,
-    val occluderFallbackAlpha: Float = 0.20f,
+    // Cutaway slice parameters (v1.2.6)
+    val cutHalfSizeCells: Int = CUT_HALF_SIZE_CELLS,
+    val cutHeightCells: Int = CUT_HEIGHT_CELLS,
+    val cutTriggerFraction: Float = CUT_TRIGGER_FRACTION,
+    val cutReleaseFraction: Float = CUT_RELEASE_FRACTION,
+    val cutMinOnTimeSec: Float = CUT_MIN_ON_TIME_SEC,
 
     // Melee Auto-Aim (v1.2.1)
     val autoAimExtraRangeCells: Float = 1.0f,
@@ -153,6 +154,11 @@ data class Level1Config(
         const val SECTOR_GAP_CELLS = 2
         const val PERIMETER_MARGIN_CELLS = 2
         const val SPAWN_DAMPER_ZONE_CELLS = 8
+        const val CUT_HALF_SIZE_CELLS = 4
+        const val CUT_HEIGHT_CELLS = 1
+        const val CUT_TRIGGER_FRACTION = 0.5f
+        const val CUT_RELEASE_FRACTION = 0.2f
+        const val CUT_MIN_ON_TIME_SEC = 0.3f
     }
 }
 
@@ -174,7 +180,8 @@ data class Level1RuntimeDebugState(
     val groundDetail: Boolean = LEVEL1_CONFIG.groundDetail,
     val showCollisions: Boolean = false,
     val showSectorGrid: Boolean = false,
-    val showAutoAimRadius: Boolean = false
+    val showAutoAimRadius: Boolean = false,
+    val showCutDebug: Boolean = false
 ) {
     fun effectiveGroundFogDensity(): Float = if (fogGroundEnabled) fogGroundDensity else 0f
 

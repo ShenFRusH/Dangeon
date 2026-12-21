@@ -612,7 +612,10 @@ data class Level1DebugSnapshot(
     val enemyDensityPer1000m2: Float = 0f,
     val levelTimerSec: Float = 0f,
     val drawCalls: Int = 0,
-    val vramMiB: Float = 0f
+    val vramMiB: Float = 0f,
+    val cutFraction: Float = 0f,
+    val cutOccludedCount: Int = 0,
+    val cutActive: Boolean = false
 )
 
 data class StatBreakdown(

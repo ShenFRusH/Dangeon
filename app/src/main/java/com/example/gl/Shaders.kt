@@ -52,6 +52,19 @@ class LitProgram {
     val uExposure: Int
     val uMinBrightness: Int
     val uOpacity: Int
+    val uCutOn: Int
+    val uCutCenter: Int
+    val uCutHalf: Int
+    val uCutY: Int
+    val uCutBackfaceSolid: Int
+
+    private var cutEnabled = false
+    private var cutBackfaceAllowed = false
+    private var lastSentBackfaceSolid = -1f
+    private var lastCutCenterX = Float.NaN
+    private var lastCutCenterZ = Float.NaN
+    private var lastCutHalf = Float.NaN
+    private var lastCutY = Float.NaN
 
     private val defaultFlatNormalId: Int
     private val defaultOrmId: Int
@@ -113,6 +126,11 @@ class LitProgram {
         uExposure = GLES20.glGetUniformLocation(programId, "uExposure")
         uMinBrightness = GLES20.glGetUniformLocation(programId, "uMinBrightness")
         uOpacity = GLES20.glGetUniformLocation(programId, "uOpacity")
+        uCutOn = GLES20.glGetUniformLocation(programId, "uCutOn")
+        uCutCenter = GLES20.glGetUniformLocation(programId, "uCutCenter")
+        uCutHalf = GLES20.glGetUniformLocation(programId, "uCutHalf")
+        uCutY = GLES20.glGetUniformLocation(programId, "uCutY")
+        uCutBackfaceSolid = GLES20.glGetUniformLocation(programId, "uCutBackfaceSolid")
 
         defaultFlatNormalId = GlTextureHelper.upload2D(
             GlTextureHelper.createSolidBitmap(1, Color.rgb(128, 128, 255)),
@@ -157,6 +175,60 @@ class LitProgram {
 
     fun resetFrameState() {
         lastBoundAlbedo = -1
+        cutEnabled = false
+        cutBackfaceAllowed = false
+        lastCutCenterX = Float.NaN
+        lastCutCenterZ = Float.NaN
+        lastCutHalf = Float.NaN
+        lastCutY = Float.NaN
+        GLES20.glUniform1f(uCutOn, 0f)
+        GLES20.glUniform1f(uCutBackfaceSolid, 0f)
+        lastSentBackfaceSolid = 0f
+    }
+
+    fun setCutaway(
+        active: Boolean,
+        centerX: Float = 0f,
+        centerZ: Float = 0f,
+        halfSize: Float = 0f,
+        cutY: Float = 0f,
+        backfaceSolid: Boolean = false
+    ) {
+        if (!active) {
+            if (cutEnabled) {
+                GLES20.glUniform1f(uCutOn, 0f)
+                cutEnabled = false
+            }
+            cutBackfaceAllowed = false
+            if (lastSentBackfaceSolid != 0f) {
+                GLES20.glUniform1f(uCutBackfaceSolid, 0f)
+                lastSentBackfaceSolid = 0f
+            }
+            return
+        }
+        if (!cutEnabled) {
+            GLES20.glUniform1f(uCutOn, 1f)
+            cutEnabled = true
+        }
+        if (centerX != lastCutCenterX || centerZ != lastCutCenterZ) {
+            GLES20.glUniform2f(uCutCenter, centerX, centerZ)
+            lastCutCenterX = centerX
+            lastCutCenterZ = centerZ
+        }
+        if (halfSize != lastCutHalf) {
+            GLES20.glUniform1f(uCutHalf, halfSize)
+            lastCutHalf = halfSize
+        }
+        if (cutY != lastCutY) {
+            GLES20.glUniform1f(uCutY, cutY)
+            lastCutY = cutY
+        }
+        cutBackfaceAllowed = backfaceSolid
+        val bfVal = if (backfaceSolid) 1f else 0f
+        if (lastSentBackfaceSolid != bfVal) {
+            GLES20.glUniform1f(uCutBackfaceSolid, bfVal)
+            lastSentBackfaceSolid = bfVal
+        }
     }
 
     fun draw(
@@ -178,6 +250,13 @@ class LitProgram {
             GLES20.glUniformMatrix4fv(sp.uMvp, 1, false, scratchMvp, 0)
             mesh.drawShadow(sp)
             return
+        }
+
+        // Alpha-tested foliage cards never use dark flat backface fill even when cutaway is enabled.
+        val wantBackfaceSolid = if (cutEnabled && cutBackfaceAllowed && alphaCutoff <= 0.001f) 1f else 0f
+        if (wantBackfaceSolid != lastSentBackfaceSolid) {
+            GLES20.glUniform1f(uCutBackfaceSolid, wantBackfaceSolid)
+            lastSentBackfaceSolid = wantBackfaceSolid
         }
 
         if (texId != lastBoundAlbedo) {
@@ -284,6 +363,11 @@ uniform float uMoonIntensity;
 uniform float uExposure;
 uniform float uMinBrightness;
 uniform float uOpacity;
+uniform float uCutOn;
+uniform vec2 uCutCenter;
+uniform float uCutHalf;
+uniform float uCutY;
+uniform float uCutBackfaceSolid;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -401,6 +485,22 @@ vec3 acesFilm(vec3 x) {
 }
 
 void main() {
+    if (uCutOn > 0.5) {
+        if (abs(vWorldPos.x - uCutCenter.x) <= uCutHalf &&
+            abs(vWorldPos.z - uCutCenter.y) <= uCutHalf &&
+            vWorldPos.y > uCutY) {
+            discard;
+        }
+        if (uCutBackfaceSolid > 0.5 && !gl_FrontFacing) {
+            vec3 cutFill = clamp(uTint * vec3(0.08, 0.075, 0.072), vec3(0.02), vec3(0.18));
+            float heroDistCut = length(vWorldPos.xz - uHeroPos.xz);
+            float fogFactorCut = clamp((heroDistCut - uFogStart) / max(uFogEnd - uFogStart, 0.1), 0.0, 1.0);
+            fogFactorCut = fogFactorCut * fogFactorCut * (3.0 - 2.0 * fogFactorCut);
+            cutFill = mix(cutFill, uFogColor, fogFactorCut);
+            gl_FragColor = vec4(cutFill, 1.0);
+            return;
+        }
+    }
     vec4 texel = texture2D(uTex, vUv);
     if (uAlphaCutoff > 0.001 && texel.a < uAlphaCutoff) discard;
     vec3 albedoSrgb = clamp(texel.rgb * uTint, 0.0, 1.0);

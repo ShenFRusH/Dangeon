@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.game.BrazierLight
+import com.example.game.CutawayController
 import com.example.game.DungeonSimulation
 import com.example.game.EnemyAiState
 import com.example.game.EnemySim
@@ -131,18 +132,7 @@ class IsometricGLRenderer(
     private val desiredTorchIdx = IntArray(7)
     private val desiredTorchDist = FloatArray(7)
 
-    // Smoothed building roof & wall occlusion alphas (v1.2.1)
-    private var cryptRoofAlpha = 1f
-    private var cryptNAlpha = 1f
-    private var cryptSAlpha = 1f
-    private var cryptWAlpha = 1f
-    private var cryptEAlpha = 1f
-    private var storeRoofAlpha = 1f
-    private var storeNAlpha = 1f
-    private var storeSAlpha = 1f
-    private var storeWAlpha = 1f
-    private var storeEAlpha = 1f
-    private val fadedTrees = ArrayList<TreeData>(24)
+    private val cutawayController = CutawayController()
 
     private var viewWidth = 1
     private var viewHeight = 1
@@ -314,14 +304,32 @@ class IsometricGLRenderer(
             val camEyeY = camY + cfg.cameraHeight * zoom + shakeY
             val camEyeZ = camZ + cfg.cameraDistOffset * zoom
 
+            val lookX = camX + shakeX * 0.5f
             Matrix.setLookAtM(
                 viewMatrix, 0,
                 camEyeX, camEyeY, camEyeZ,
-                camX + shakeX * 0.5f, camY + 0.55f, camZ,
+                lookX, camY + 0.55f, camZ,
                 0f, 1f, 0f
             )
             Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
             activeVp = vpMatrix
+
+            if (l1 != null && !greyboxMode) {
+                cutawayController.update(
+                    l1 = l1,
+                    obstacles = floor.obstacles,
+                    camEyeX = camEyeX,
+                    camEyeY = camEyeY,
+                    camEyeZ = camEyeZ,
+                    lookX = lookX,
+                    lookZ = camZ,
+                    heroX = hero.x,
+                    heroZ = hero.z,
+                    dt = dt
+                )
+            } else {
+                cutawayController.reset()
+            }
 
             val heroPose = heroAnimator.update(simulation, dt)
             lit.resetDrawCalls()
@@ -442,28 +450,37 @@ class IsometricGLRenderer(
                 minBrightness = minBrightness
             )
 
-            // Update smooth building roof/wall occlusion alphas (0.3s fade)
-            var heroOccluded = false
+            val cutOn = l1 != null && cutawayController.cutActive
             if (l1 != null && cm != null) {
-                updateBuildingOcclusionAlphas(l1, floor.obstacles, camEyeX, camEyeZ, hero.x, hero.z, dt)
-                drawStaticLitIfOpaque(cm.cryptWallNorth, cryptNAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                drawStaticLitIfOpaque(cm.cryptWallSouth, cryptSAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                drawStaticLitIfOpaque(cm.cryptWallWest, cryptWAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                drawStaticLitIfOpaque(cm.cryptWallEast, cryptEAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                // Floors, stairs and pit walls never cut
                 drawStaticLit(cm.cryptPitWalls, textures.mossyStone, 0.72f, 0.72f, 0.70f, 0.06f)
                 drawStaticLit(cm.stepsMesh, textures.cryptSteps, 0.82f, 0.82f, 0.84f, 0.12f)
-                drawStaticLitIfOpaque(cm.storeWallNorth, storeNAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                drawStaticLitIfOpaque(cm.storeWallSouth, storeSAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                drawStaticLitIfOpaque(cm.storeWallWest, storeWAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                drawStaticLitIfOpaque(cm.storeWallEast, storeEAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
                 drawStaticLit(cm.storeFloorMesh, textures.weatheredWood, 0.70f, 0.64f, 0.56f, 0.05f)
-                drawStaticLitIfOpaque(cm.cryptRoofMesh, cryptRoofAlpha, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
-                drawStaticLitIfOpaque(cm.storeRoofMesh, storeRoofAlpha, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
-                if (cryptNAlpha < 0.85f || cryptSAlpha < 0.85f || cryptWAlpha < 0.85f || cryptEAlpha < 0.85f ||
-                    storeNAlpha < 0.85f || storeSAlpha < 0.85f || storeWAlpha < 0.85f || storeEAlpha < 0.85f ||
-                    cryptRoofAlpha < 0.85f || storeRoofAlpha < 0.85f
-                ) {
-                    heroOccluded = true
+
+                // Building walls & roofs: opaque, sliced cleanly when cutaway is active
+                if (cutOn) {
+                    GLES20.glDisable(GLES20.GL_CULL_FACE)
+                    lit.setCutaway(
+                        active = true,
+                        centerX = cutawayController.cutCenterX,
+                        centerZ = cutawayController.cutCenterZ,
+                        halfSize = cutawayController.cutHalfSizeMeters,
+                        cutY = cutawayController.cutY,
+                        backfaceSolid = true
+                    )
+                }
+                drawStaticLit(cm.cryptWallNorth, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.cryptWallSouth, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.cryptWallWest, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.cryptWallEast, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
+                drawStaticLit(cm.storeWallNorth, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLit(cm.storeWallSouth, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLit(cm.storeWallWest, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLit(cm.storeWallEast, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
+                drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
+                drawStaticLit(cm.storeRoofMesh, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
+                if (cutOn) {
+                    lit.setCutaway(active = false)
                 }
             } else {
                 dungeonMeshes?.let { dm ->
@@ -479,7 +496,7 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Torches (wall sconces or free-standing cemetery corner poles)
+            // Torches (wall sconces or free-standing cemetery corner poles) — never cut
             val torchCull = if (isLevel1) 56f else 16.5f
             for (b in floor.braziers) {
                 if (hypot(b.x - hero.x, b.z - hero.z) > torchCull) continue
@@ -490,21 +507,26 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Trees (autumn oaks & dark spruces) — collect trees blocking camera->hero ray for fallback transparency
-            fadedTrees.clear()
+            // Trees (autumn oaks & dark spruces) — opaque, trunks & crowns sliced cleanly when cutaway is active
             if (l1 != null) {
                 val treeCull = 34f
+                if (cutOn) {
+                    GLES20.glDisable(GLES20.GL_CULL_FACE)
+                    lit.setCutaway(
+                        active = true,
+                        centerX = cutawayController.cutCenterX,
+                        centerZ = cutawayController.cutCenterZ,
+                        halfSize = cutawayController.cutHalfSizeMeters,
+                        cutY = cutawayController.cutY,
+                        backfaceSolid = true
+                    )
+                }
                 for (t in l1.trees) {
                     if (hypot(t.x - hero.x, t.y - hero.z) > treeCull) continue
-                    val occludeR = maxOf(1.65f, t.scale * 1.35f)
-                    if (pointToSegDist2D(t.x, t.y, camEyeX, camEyeZ, hero.x, hero.z) < occludeR &&
-                        hypot(t.x - hero.x, t.y - hero.z) < hypot(camEyeX - hero.x, camEyeZ - hero.z) - 0.6f
-                    ) {
-                        fadedTrees.add(t)
-                        heroOccluded = true
-                    } else {
-                        envRenderer.drawTree(lit, vpMatrix, t, opacity = 1f)
-                    }
+                    envRenderer.drawTree(lit, vpMatrix, t)
+                }
+                if (cutOn) {
+                    lit.setCutaway(active = false)
                 }
                 for (np in l1.natureProps) {
                     if (np.kind != com.example.game.NaturePropKind.DRY_BUSH) continue
@@ -513,16 +535,36 @@ class IsometricGLRenderer(
                 }
             }
 
-            // Level obstacles
+            // Level obstacles (only tall obstacles above hero height are sliced; graves & low fences are untouched)
             val obsCull = if (isLevel1) 34f else 17.5f
             for (o in floor.obstacles) {
                 if (hypot(o.x - hero.x, o.z - hero.z) > obsCull) continue
                 if (isLevel1) {
+                    if (cutOn && CutawayController.isCuttableObstacle(o)) {
+                        GLES20.glDisable(GLES20.GL_CULL_FACE)
+                        lit.setCutaway(
+                            active = true,
+                            centerX = cutawayController.cutCenterX,
+                            centerZ = cutawayController.cutCenterZ,
+                            halfSize = cutawayController.cutHalfSizeMeters,
+                            cutY = cutawayController.cutY,
+                            backfaceSolid = true
+                        )
+                    } else {
+                        lit.setCutaway(active = false)
+                    }
                     envRenderer.drawLevel1Obstacle(lit, vpMatrix, o, floor.terrainHeightAtSim(o.x, o.z), time)
                 } else {
                     drawObstacle(o, time)
                 }
             }
+
+            // Explicitly reset cutaway and GL state so nothing leaks onto props, chests, hero, or enemies
+            lit.setCutaway(active = false)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glDepthMask(true)
+            GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+            GLES20.glUniform1f(lit.uOpacity, 1.0f)
 
             // Breakable props (crates on Level 1; crates & barrels elsewhere)
             for (p in floor.props) {
@@ -575,59 +617,14 @@ class IsometricGLRenderer(
                 drawBox(p.x, py + 0.78f, p.z, yaw, 0.09f, 0.08f, 0.62f, textures.white, r, g, b, 0.6f)
             }
 
-            // Articulated Hero
+            // Articulated Hero (strictly untouched by cutaway and always uOpacity = 1.0)
             drawHero(heroPose, dt, heroGroundY)
 
-            // Articulated Enemies & Bosses (visible clearly at 15+ cells = 30m+)
+            // Articulated Enemies & Bosses (strictly untouched by cutaway and always uOpacity = 1.0)
             val enemyCull = if (isLevel1) 38f else 16.5f
             for (e in floor.enemies) {
                 if (hypot(e.x - hero.x, e.z - hero.z) > enemyCull) continue
                 enemyRenderer.draw(lit, vpMatrix, textures, e, time, floor.terrainHeightAtSim(e.x, e.z))
-            }
-
-            // Transparent faded building walls/roofs and occluding trees (0.3s fade / 20% tree fallback)
-            val hasFadedBuildings = l1 != null && cm != null && (
-                cryptNAlpha in 0.005f..0.995f || cryptSAlpha in 0.005f..0.995f ||
-                cryptWAlpha in 0.005f..0.995f || cryptEAlpha in 0.005f..0.995f ||
-                storeNAlpha in 0.005f..0.995f || storeSAlpha in 0.005f..0.995f ||
-                storeWAlpha in 0.005f..0.995f || storeEAlpha in 0.005f..0.995f ||
-                cryptRoofAlpha in 0.005f..0.995f || storeRoofAlpha in 0.005f..0.995f
-            )
-            if (hasFadedBuildings || fadedTrees.isNotEmpty()) {
-                GLES20.glEnable(GLES20.GL_BLEND)
-                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-                GLES20.glDepthMask(false)
-                if (l1 != null && cm != null) {
-                    drawStaticLitIfFaded(cm.cryptWallNorth, cryptNAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                    drawStaticLitIfFaded(cm.cryptWallSouth, cryptSAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                    drawStaticLitIfFaded(cm.cryptWallWest, cryptWAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                    drawStaticLitIfFaded(cm.cryptWallEast, cryptEAlpha, textures.mossyStone, 0.84f, 0.84f, 0.80f, 0.08f)
-                    drawStaticLitIfFaded(cm.storeWallNorth, storeNAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                    drawStaticLitIfFaded(cm.storeWallSouth, storeSAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                    drawStaticLitIfFaded(cm.storeWallWest, storeWAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                    drawStaticLitIfFaded(cm.storeWallEast, storeEAlpha, textures.brickPillar, 0.86f, 0.82f, 0.78f, 0.08f)
-                    drawStaticLitIfFaded(cm.cryptRoofMesh, cryptRoofAlpha, textures.mossyStone, 0.62f, 0.64f, 0.66f, 0.06f)
-                    drawStaticLitIfFaded(cm.storeRoofMesh, storeRoofAlpha, textures.weatheredWood, 0.62f, 0.56f, 0.50f, 0.05f)
-                }
-                for (t in fadedTrees) {
-                    envRenderer.drawTree(lit, vpMatrix, t, opacity = LEVEL1_CONFIG.occluderFallbackAlpha)
-                }
-                GLES20.glDepthMask(true)
-                GLES20.glDisable(GLES20.GL_BLEND)
-            }
-
-            // Hero silhouette overlay if any building or tree occluded camera->hero line
-            if (isLevel1 && heroOccluded) {
-                GLES20.glEnable(GLES20.GL_BLEND)
-                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-                GLES20.glDepthMask(false)
-                GLES20.glDepthFunc(GLES20.GL_GREATER)
-                GLES20.glUniform1f(lit.uOpacity, 0.34f)
-                heroRenderer.draw(lit, vpMatrix, textures, simulation, heroPose, heroGroundY)
-                GLES20.glUniform1f(lit.uOpacity, 1.0f)
-                GLES20.glDepthFunc(GLES20.GL_LEQUAL)
-                GLES20.glDepthMask(true)
-                GLES20.glDisable(GLES20.GL_BLEND)
             }
 
             // Solid physical debris particles (lit pass, NO glow/hitFlash)
@@ -889,6 +886,9 @@ class IsometricGLRenderer(
                     drawCalls = lastFrameDrawCalls,
                     vramMiB = vramMiB,
                     includeLevel1Debug = debugLevel1Enabled,
+                    cutFraction = cutawayController.occlusionFraction,
+                    cutOccludedCount = cutawayController.occludedCount,
+                    cutActive = cutawayController.cutActive,
                     projectToScreen = ::projectWorldToNormScreen
                 ).copy(fps = currentFps)
             }
@@ -1268,16 +1268,16 @@ class IsometricGLRenderer(
             val l1 = floor.level1
             val cm = cemeteryMeshes
             if (l1 != null && cm != null) {
-                if (cryptNAlpha > 0.2f) drawStaticLit(cm.cryptWallNorth, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (cryptSAlpha > 0.2f) drawStaticLit(cm.cryptWallSouth, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (cryptWAlpha > 0.2f) drawStaticLit(cm.cryptWallWest, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (cryptEAlpha > 0.2f) drawStaticLit(cm.cryptWallEast, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (storeNAlpha > 0.2f) drawStaticLit(cm.storeWallNorth, textures.brickPillar, 1f, 1f, 1f, 0f)
-                if (storeSAlpha > 0.2f) drawStaticLit(cm.storeWallSouth, textures.brickPillar, 1f, 1f, 1f, 0f)
-                if (storeWAlpha > 0.2f) drawStaticLit(cm.storeWallWest, textures.brickPillar, 1f, 1f, 1f, 0f)
-                if (storeEAlpha > 0.2f) drawStaticLit(cm.storeWallEast, textures.brickPillar, 1f, 1f, 1f, 0f)
-                if (cryptRoofAlpha > 0.2f) drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
-                if (storeRoofAlpha > 0.2f) drawStaticLit(cm.storeRoofMesh, textures.weatheredWood, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.cryptWallNorth, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.cryptWallSouth, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.cryptWallWest, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.cryptWallEast, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storeWallNorth, textures.brickPillar, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storeWallSouth, textures.brickPillar, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storeWallWest, textures.brickPillar, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storeWallEast, textures.brickPillar, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.cryptRoofMesh, textures.mossyStone, 1f, 1f, 1f, 0f)
+                drawStaticLit(cm.storeRoofMesh, textures.weatheredWood, 1f, 1f, 1f, 0f)
             } else {
                 dungeonMeshes?.let { dm ->
                     drawStaticLit(dm.wallMesh, textures.white, 1f, 1f, 1f, 0f)
@@ -1380,9 +1380,7 @@ class IsometricGLRenderer(
             envSlotTorchIdx[i] = -1
             envSlotWeight[i] = 0f
         }
-        cryptRoofAlpha = 1f; cryptNAlpha = 1f; cryptSAlpha = 1f; cryptWAlpha = 1f; cryptEAlpha = 1f
-        storeRoofAlpha = 1f; storeNAlpha = 1f; storeSAlpha = 1f; storeWAlpha = 1f; storeEAlpha = 1f
-        fadedTrees.clear()
+        cutawayController.reset()
     }
 
     private fun updateEnvTorchLightSlots(
@@ -1497,119 +1495,6 @@ class IsometricGLRenderer(
             } else {
                 lightRad[s + 1] = 0f
             }
-        }
-    }
-
-    private fun updateBuildingOcclusionAlphas(
-        l1: com.example.game.Level1Data,
-        obstacles: List<ObstacleSim>,
-        camX: Float,
-        camZ: Float,
-        heroX: Float,
-        heroZ: Float,
-        dt: Float
-    ) {
-        val fadeRate = dt / LEVEL1_CONFIG.occluderFadeDurationSec.coerceAtLeast(0.05f)
-        val roofMargin = LEVEL1_CONFIG.roofFadeRadiusCells * LEVEL1_CONFIG.cellSizeMeters
-        val wallMargin = LEVEL1_CONFIG.wallRayMarginCells * LEVEL1_CONFIG.cellSizeMeters
-        val wallHalfT = 0.22f
-
-        val cryptGateIntact = obstacles.any { it.kind == ObstacleKind.CRYPT_GATE && it.alive }
-        val storeDoorIntact = obstacles.any { it.kind == ObstacleKind.STOREHOUSE_DOOR && it.alive }
-
-        fun approach(cur: Float, target: Float): Float = when {
-            cur < target -> (cur + fadeRate).coerceAtMost(target)
-            cur > target -> (cur - fadeRate).coerceAtLeast(target)
-            else -> cur
-        }
-
-        // Roofs fade when hero is inside or within 2 cells (4m) of walls
-        val c = l1.crypt
-        val nearCrypt = heroX in (c.minX - roofMargin)..(c.maxX + roofMargin) &&
-            heroZ in (c.minY - roofMargin)..(c.maxY + roofMargin)
-        cryptRoofAlpha = approach(cryptRoofAlpha, if (nearCrypt) 0f else 1f)
-
-        val s = l1.storehouse
-        val nearStore = heroX in (s.minX - roofMargin)..(s.maxX + roofMargin) &&
-            heroZ in (s.minY - roofMargin)..(s.maxY + roofMargin)
-        storeRoofAlpha = approach(storeRoofAlpha, if (nearStore) 0f else 1f)
-
-        // Walls fade when camera->hero ray intersects them (1 cell margin);
-        // keep door-side wall solid if its door/gate is intact and hero is outside on door side.
-        val cHideN = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallMargin, c.minY - wallHalfT - wallMargin, c.maxX + wallMargin, c.minY + wallHalfT + wallMargin) &&
-            !(cryptGateIntact && c.doorFacingDirY < 0 && heroZ < c.minY)
-        val cHideS = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallMargin, c.maxY - wallHalfT - wallMargin, c.maxX + wallMargin, c.maxY + wallHalfT + wallMargin) &&
-            !(cryptGateIntact && c.doorFacingDirY > 0 && heroZ > c.maxY)
-        val cHideW = segHitsAabb(camX, camZ, heroX, heroZ, c.minX - wallHalfT - wallMargin, c.minY - wallMargin, c.minX + wallHalfT + wallMargin, c.maxY + wallMargin)
-        val cHideE = segHitsAabb(camX, camZ, heroX, heroZ, c.maxX - wallHalfT - wallMargin, c.minY - wallMargin, c.maxX + wallHalfT + wallMargin, c.maxY + wallMargin)
-
-        cryptNAlpha = approach(cryptNAlpha, if (cHideN) 0f else 1f)
-        cryptSAlpha = approach(cryptSAlpha, if (cHideS) 0f else 1f)
-        cryptWAlpha = approach(cryptWAlpha, if (cHideW) 0f else 1f)
-        cryptEAlpha = approach(cryptEAlpha, if (cHideE) 0f else 1f)
-
-        val sHideN = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallMargin, s.minY - wallHalfT - wallMargin, s.maxX + wallMargin, s.minY + wallHalfT + wallMargin) &&
-            !(storeDoorIntact && s.doorFacingDirY < 0 && heroZ < s.minY)
-        val sHideS = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallMargin, s.maxY - wallHalfT - wallMargin, s.maxX + wallMargin, s.maxY + wallHalfT + wallMargin) &&
-            !(storeDoorIntact && s.doorFacingDirY > 0 && heroZ > s.maxY)
-        val sHideW = segHitsAabb(camX, camZ, heroX, heroZ, s.minX - wallHalfT - wallMargin, s.minY - wallMargin, s.minX + wallHalfT + wallMargin, s.maxY + wallMargin)
-        val sHideE = segHitsAabb(camX, camZ, heroX, heroZ, s.maxX - wallHalfT - wallMargin, s.minY - wallMargin, s.maxX + wallHalfT + wallMargin, s.maxY + wallMargin)
-
-        storeNAlpha = approach(storeNAlpha, if (sHideN) 0f else 1f)
-        storeSAlpha = approach(storeSAlpha, if (sHideS) 0f else 1f)
-        storeWAlpha = approach(storeWAlpha, if (sHideW) 0f else 1f)
-        storeEAlpha = approach(storeEAlpha, if (sHideE) 0f else 1f)
-    }
-
-    private fun segHitsAabb(
-        ax: Float, az: Float, bx: Float, bz: Float,
-        minX: Float, minZ: Float, maxX: Float, maxZ: Float
-    ): Boolean {
-        val dx = bx - ax
-        val dz = bz - az
-        var tMin = 0f
-        var tMax = 1f
-        if (kotlin.math.abs(dx) < 1e-6f) {
-            if (ax < minX || ax > maxX) return false
-        } else {
-            val inv = 1f / dx
-            var t1 = (minX - ax) * inv
-            var t2 = (maxX - ax) * inv
-            if (t1 > t2) { val tmp = t1; t1 = t2; t2 = tmp }
-            tMin = maxOf(tMin, t1)
-            tMax = minOf(tMax, t2)
-            if (tMin > tMax) return false
-        }
-        if (kotlin.math.abs(dz) < 1e-6f) {
-            if (az < minZ || az > maxZ) return false
-        } else {
-            val inv = 1f / dz
-            var t1 = (minZ - az) * inv
-            var t2 = (maxZ - az) * inv
-            if (t1 > t2) { val tmp = t1; t1 = t2; t2 = tmp }
-            tMin = maxOf(tMin, t1)
-            tMax = minOf(tMax, t2)
-            if (tMin > tMax) return false
-        }
-        return tMax >= 0f && tMin <= 1f
-    }
-
-    private fun pointToSegDist2D(px: Float, pz: Float, ax: Float, az: Float, bx: Float, bz: Float): Float {
-        val abx = bx - ax
-        val abz = bz - az
-        val lenSq = abx * abx + abz * abz
-        if (lenSq < 1e-6f) return hypot(px - ax, pz - az)
-        val t = (((px - ax) * abx + (pz - az) * abz) / lenSq).coerceIn(0f, 1f)
-        return hypot(px - (ax + abx * t), pz - (az + abz * t))
-    }
-
-    private fun drawStaticLitIfOpaque(mesh: GlMesh, alpha: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
-        if (alpha >= 0.995f) drawStaticLit(mesh, texId, r, g, b, spec)
-    }
-
-    private fun drawStaticLitIfFaded(mesh: GlMesh, alpha: Float, texId: Int, r: Float, g: Float, b: Float, spec: Float) {
-        if (alpha in 0.005f..0.995f) {
-            lit.draw(mesh, identityMatrix, activeVp, texId, r, g, b, spec, 0f, opacity = alpha)
         }
     }
 
@@ -1767,6 +1652,50 @@ class IsometricGLRenderer(
             val aimR = simulation.currentAutoAimRadiusMeters()
             drawRing(heroX, heroY + 0.08f, heroZ, aimR, 0.34f, 0.96f, 0.58f, 0.78f)
         }
+        if (dbg.showCutDebug) {
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            val cx = cutawayController.cutCenterX
+            val cz = cutawayController.cutCenterZ
+            val half = cutawayController.cutHalfSizeMeters
+            val cy = cutawayController.cutY
+            val cutOn = cutawayController.cutActive
+            val rr = if (cutOn) 1.00f else 0.30f
+            val rg = if (cutOn) 0.78f else 0.88f
+            val rb = if (cutOn) 0.20f else 0.98f
+            drawDebugRect(cx - half, cz - half, cx + half, cz + half, cy, 0.09f, rr, rg, rb, 0.90f)
+
+            // 9 hero control points (red = occluded, green = visible)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.white)
+            for (pi in 0 until CutawayController.POINT_COUNT) {
+                val hit = cutawayController.pointOccluded[pi]
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, cutawayController.pointX[pi], cutawayController.pointY[pi], cutawayController.pointZ[pi])
+                Matrix.scaleM(modelMatrix, 0, 0.11f, 0.11f, 0.11f)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(unlit.uMvp, 1, false, mvpMatrix, 0)
+                if (hit) {
+                    GLES20.glUniform4f(unlit.uColor, 0.98f, 0.20f, 0.18f, 0.96f)
+                } else {
+                    GLES20.glUniform4f(unlit.uColor, 0.20f, 0.96f, 0.36f, 0.94f)
+                }
+                cube.drawUnlit(unlit)
+            }
+
+            // Numeric occlusion fraction near corner of 8x8 cut box (zero allocation: ASCII chars from occludedCount 0..9)
+            val occ = cutawayController.occludedCount
+            val d1 = (occ * 100 + 4) / 9 / 10
+            val d2 = (occ * 100 + 4) / 9 % 10
+            val labelGx = cx - half + 0.55f
+            val labelGz = cz - half + 0.55f
+            val step = 0.68f
+            val rx = 0.70710677f
+            val rz = -0.70710677f
+            drawDebugGlyph('0', labelGx, cy + 0.03f, labelGz, size = 0.36f, lineW = 0.07f, rr, rg, rb, 0.95f)
+            drawDebugGlyph('.', labelGx + rx * step * 0.65f, cy + 0.03f, labelGz + rz * step * 0.65f, size = 0.36f, lineW = 0.07f, rr, rg, rb, 0.95f)
+            drawDebugGlyph(('0'.code + d1).toChar(), labelGx + rx * step * 1.25f, cy + 0.03f, labelGz + rz * step * 1.25f, size = 0.36f, lineW = 0.07f, rr, rg, rb, 0.95f)
+            drawDebugGlyph(('0'.code + d2).toChar(), labelGx + rx * step * 2.10f, cy + 0.03f, labelGz + rz * step * 2.10f, size = 0.36f, lineW = 0.07f, rr, rg, rb, 0.95f)
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        }
     }
 
     private fun drawDebugLine(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, width: Float, r: Float, g: Float, b: Float, a: Float) {
@@ -1831,6 +1760,46 @@ class IsometricGLRenderer(
                 seg(-0.80f, 1f, 0f, -0.15f)
                 seg(0f, -0.15f, 0.80f, 1f)
                 seg(0.80f, 1f, 0.80f, -1f)
+            }
+            '.' -> {
+                seg(-0.15f, -0.95f, 0.15f, -0.95f)
+            }
+            '0' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+                seg(0.55f, -1f, -0.55f, -1f); seg(-0.55f, -1f, -0.55f, 1f)
+            }
+            '1' -> {
+                seg(0f, 1f, 0f, -1f); seg(-0.30f, 0.55f, 0f, 1f)
+            }
+            '2' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, 0f)
+                seg(0.55f, 0f, -0.55f, 0f); seg(-0.55f, 0f, -0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+            }
+            '3' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+                seg(-0.35f, 0f, 0.55f, 0f); seg(-0.55f, -1f, 0.55f, -1f)
+            }
+            '4' -> {
+                seg(-0.55f, 1f, -0.55f, 0f); seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 1f, 0.55f, -1f)
+            }
+            '5' -> {
+                seg(0.55f, 1f, -0.55f, 1f); seg(-0.55f, 1f, -0.55f, 0f)
+                seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 0f, 0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+            }
+            '6' -> {
+                seg(0.55f, 1f, -0.55f, 1f); seg(-0.55f, 1f, -0.55f, -1f)
+                seg(-0.55f, 0f, 0.55f, 0f); seg(0.55f, 0f, 0.55f, -1f); seg(-0.55f, -1f, 0.55f, -1f)
+            }
+            '7' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+            }
+            '8' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+                seg(0.55f, -1f, -0.55f, -1f); seg(-0.55f, -1f, -0.55f, 1f); seg(-0.55f, 0f, 0.55f, 0f)
+            }
+            '9' -> {
+                seg(-0.55f, 1f, 0.55f, 1f); seg(0.55f, 1f, 0.55f, -1f)
+                seg(-0.55f, 1f, -0.55f, 0f); seg(-0.55f, 0f, 0.55f, 0f); seg(-0.55f, -1f, 0.55f, -1f)
             }
         }
     }

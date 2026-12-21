@@ -339,6 +339,27 @@ fun Level1DebugPanel(
                         tag = "debug_toggle_auto_aim",
                         onCheckedChange = { onUpdateDebugState(debugState.copy(showAutoAimRadius = it)) }
                     )
+                    DebugToggleRow(
+                        label = stringResource(R.string.debug_show_cut_toggle),
+                        checked = debugState.showCutDebug,
+                        tag = "debug_toggle_cut_debug",
+                        onCheckedChange = { onUpdateDebugState(debugState.copy(showCutDebug = it)) }
+                    )
+                    if (debugState.showCutDebug) {
+                        val cutStateLabel = stringResource(
+                            if (snapshot.cutActive) R.string.debug_cut_state_on else R.string.debug_cut_state_off
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.debug_cut_readout,
+                                snapshot.cutFraction,
+                                snapshot.cutOccludedCount,
+                                cutStateLabel
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (snapshot.cutActive) TorchEmber else PositiveGreen
+                        )
+                    }
 
                     // Copy config + reset defaults
                     Row(

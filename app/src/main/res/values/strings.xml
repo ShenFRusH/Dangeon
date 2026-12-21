@@ -243,6 +243,10 @@
     <string name="debug_show_collisions_toggle">Показать коллизии</string>
     <string name="debug_show_sector_grid_toggle">Показать сетку секторов</string>
     <string name="debug_show_auto_aim_toggle">Радиус автонаведения</string>
+    <string name="debug_show_cut_toggle">Показать срез</string>
+    <string name="debug_cut_readout">Перекрытие: %1$.2f (%2$d/9) · %3$s</string>
+    <string name="debug_cut_state_on">СРЕЗ ВКЛ</string>
+    <string name="debug_cut_state_off">ВЫКЛ</string>
     <string name="debug_copy_config">Скопировать конфиг</string>
     <string name="debug_config_copied">Конфиг скопирован</string>
     <string name="debug_reset_config">Сброс</string>
