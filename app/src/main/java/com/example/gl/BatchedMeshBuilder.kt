@@ -1,0 +1,455 @@
+package com.example.gl
+
+import com.example.game.LEVEL1_CONFIG
+import com.example.game.ObstacleSim
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Shared pure-Kotlin geometry-baking helpers used by `FenceMeshCache`, `TreeMeshCache`,
+ * and `StaticBatchChunk` (`buildStaticBatchChunks`).
+ */
+internal class BatchTransform {
+    private val stack = Array(8) { FloatArray(16) }
+    private var depth = 0
+    val m: FloatArray get() = stack[depth]
+
+    init {
+        identity()
+    }
+
+    fun identity() {
+        val dst = stack[depth]
+        for (i in 0 until 16) dst[i] = 0f
+        dst[0] = 1f; dst[5] = 1f; dst[10] = 1f; dst[15] = 1f
+    }
+
+    fun push() {
+        if (depth + 1 < stack.size) {
+            stack[depth].copyInto(stack[depth + 1])
+            depth++
+        }
+    }
+
+    fun pop() {
+        if (depth > 0) depth--
+    }
+
+    fun translate(x: Float, y: Float, z: Float) {
+        val a = stack[depth]
+        for (i in 0..3) {
+            a[12 + i] += a[i] * x + a[4 + i] * y + a[8 + i] * z
+        }
+    }
+
+    fun scale(sx: Float, sy: Float, sz: Float) {
+        val a = stack[depth]
+        for (i in 0..3) {
+            a[i] *= sx
+            a[4 + i] *= sy
+            a[8 + i] *= sz
+        }
+    }
+
+    fun rotateY(deg: Float) {
+        if (deg == 0f) return
+        val rad = deg * (PI.toFloat() / 180f)
+        val c = cos(rad)
+        val s = sin(rad)
+        val a = stack[depth]
+        for (i in 0..3) {
+            val a0 = a[i]
+            val a2 = a[8 + i]
+            a[i] = a0 * c - a2 * s
+            a[8 + i] = a0 * s + a2 * c
+        }
+    }
+
+    fun rotateX(deg: Float) {
+        if (deg == 0f) return
+        val rad = deg * (PI.toFloat() / 180f)
+        val c = cos(rad)
+        val s = sin(rad)
+        val a = stack[depth]
+        for (i in 0..3) {
+            val a1 = a[4 + i]
+            val a2 = a[8 + i]
+            a[4 + i] = a1 * c + a2 * s
+            a[8 + i] = -a1 * s + a2 * c
+        }
+    }
+
+    fun rotateZ(deg: Float) {
+        if (deg == 0f) return
+        val rad = deg * (PI.toFloat() / 180f)
+        val c = cos(rad)
+        val s = sin(rad)
+        val a = stack[depth]
+        for (i in 0..3) {
+            val a0 = a[i]
+            val a1 = a[4 + i]
+            a[i] = a0 * c + a1 * s
+            a[4 + i] = -a0 * s + a1 * c
+        }
+    }
+
+    /** Computes inverse-transpose of upper 3x3 for world-space normal transformation. */
+    fun computeNormalMatrix3x3(out9: FloatArray) {
+        val a = stack[depth]
+        val m00 = a[0]; val m01 = a[4]; val m02 = a[8]
+        val m10 = a[1]; val m11 = a[5]; val m12 = a[9]
+        val m20 = a[2]; val m21 = a[6]; val m22 = a[10]
+        // Cofactor matrix of M is adj(M)^T, which is proportional to (M^-1)^T with determinant sign
+        out9[0] = m11 * m22 - m12 * m21
+        out9[1] = m12 * m20 - m10 * m22
+        out9[2] = m10 * m21 - m11 * m20
+        out9[3] = m02 * m21 - m01 * m22
+        out9[4] = m00 * m22 - m02 * m20
+        out9[5] = m01 * m20 - m00 * m21
+        out9[6] = m01 * m12 - m02 * m11
+        out9[7] = m02 * m10 - m00 * m12
+        out9[8] = m00 * m11 - m01 * m10
+        val det = m00 * out9[0] + m01 * out9[1] + m02 * out9[2]
+        if (det < 0f) {
+            for (k in 0..8) out9[k] = -out9[k]
+        }
+    }
+}
+
+internal class ColorVertexAcc(initialFloats: Int = 2048) {
+    private var arr = FloatArray(initialFloats)
+    private var size = 0
+    private val normMat = FloatArray(9)
+
+    val floatCount: Int get() = size
+
+    private fun ensure(extra: Int) {
+        if (size + extra > arr.size) {
+            arr = arr.copyOf((arr.size * 2).coerceAtLeast(size + extra))
+        }
+    }
+
+    fun vert(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        u: Float, v: Float,
+        r: Float, g: Float, b: Float
+    ) {
+        ensure(11)
+        arr[size++] = x; arr[size++] = y; arr[size++] = z
+        arr[size++] = nx; arr[size++] = ny; arr[size++] = nz
+        arr[size++] = u; arr[size++] = v
+        arr[size++] = r; arr[size++] = g; arr[size++] = b
+    }
+
+    private fun emitTransformedVert(
+        m: FloatArray,
+        lx: Float, ly: Float, lz: Float,
+        lnx: Float, lny: Float, lnz: Float,
+        u: Float, v: Float,
+        r: Float, g: Float, b: Float
+    ) {
+        val wx = m[0] * lx + m[4] * ly + m[8] * lz + m[12]
+        val wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13]
+        val wz = m[2] * lx + m[6] * ly + m[10] * lz + m[14]
+        var wnx = normMat[0] * lnx + normMat[3] * lny + normMat[6] * lnz
+        var wny = normMat[1] * lnx + normMat[4] * lny + normMat[7] * lnz
+        var wnz = normMat[2] * lnx + normMat[5] * lny + normMat[8] * lnz
+        val nLen = sqrt(wnx * wnx + wny * wny + wnz * wnz)
+        if (nLen > 1e-6f) {
+            val inv = 1f / nLen
+            wnx *= inv; wny *= inv; wnz *= inv
+        } else {
+            wnx = 0f; wny = 1f; wnz = 0f
+        }
+        vert(wx, wy, wz, wnx, wny, wnz, u, v, r, g, b)
+    }
+
+    private fun emitTransformedQuad(
+        m: FloatArray,
+        x0: Float, y0: Float, z0: Float, u0: Float, v0: Float,
+        x1: Float, y1: Float, z1: Float, u1: Float, v1: Float,
+        x2: Float, y2: Float, z2: Float, u2: Float, v2: Float,
+        x3: Float, y3: Float, z3: Float, u3: Float, v3: Float,
+        nx: Float, ny: Float, nz: Float,
+        r: Float, g: Float, b: Float
+    ) {
+        emitTransformedVert(m, x0, y0, z0, nx, ny, nz, u0, v0, r, g, b)
+        emitTransformedVert(m, x1, y1, z1, nx, ny, nz, u1, v1, r, g, b)
+        emitTransformedVert(m, x2, y2, z2, nx, ny, nz, u2, v2, r, g, b)
+        emitTransformedVert(m, x0, y0, z0, nx, ny, nz, u0, v0, r, g, b)
+        emitTransformedVert(m, x2, y2, z2, nx, ny, nz, u2, v2, r, g, b)
+        emitTransformedVert(m, x3, y3, z3, nx, ny, nz, u3, v3, r, g, b)
+    }
+
+    fun addBox(t: BatchTransform, r: Float, g: Float, b: Float, uStart: Float = 0f, uEnd: Float = 1f) {
+        val m = t.m
+        t.computeNormalMatrix3x3(normMat)
+        val h = 0.5f
+        // +Z
+        emitTransformedQuad(m, -h, -h, h, uStart, 1f, h, -h, h, uEnd, 1f, h, h, h, uEnd, 0f, -h, h, h, uStart, 0f, 0f, 0f, 1f, r, g, b)
+        // -Z
+        emitTransformedQuad(m, h, -h, -h, uStart, 1f, -h, -h, -h, uEnd, 1f, -h, h, -h, uEnd, 0f, h, h, -h, uStart, 0f, 0f, 0f, -1f, r, g, b)
+        // +X
+        emitTransformedQuad(m, h, -h, h, uStart, 1f, h, -h, -h, uEnd, 1f, h, h, -h, uEnd, 0f, h, h, h, uStart, 0f, 1f, 0f, 0f, r, g, b)
+        // -X
+        emitTransformedQuad(m, -h, -h, -h, uStart, 1f, -h, -h, h, uEnd, 1f, -h, h, h, uEnd, 0f, -h, h, -h, uStart, 0f, -1f, 0f, 0f, r, g, b)
+        // +Y
+        emitTransformedQuad(m, -h, h, -h, uStart, 0f, -h, h, h, uStart, 1f, h, h, h, uEnd, 1f, h, h, -h, uEnd, 0f, 0f, 1f, 0f, r, g, b)
+        // -Y
+        emitTransformedQuad(m, -h, -h, h, uStart, 0f, -h, -h, -h, uStart, 1f, h, -h, -h, uEnd, 1f, h, -h, h, uEnd, 0f, 0f, -1f, 0f, r, g, b)
+    }
+
+    fun addCylinder(t: BatchTransform, segments: Int, r: Float, g: Float, b: Float, uStart: Float = 0f, uEnd: Float = 1f) {
+        val m = t.m
+        t.computeNormalMatrix3x3(normMat)
+        val rad = 0.5f
+        val hy = 0.5f
+        val uSpan = uEnd - uStart
+        for (i in 0 until segments) {
+            val a0 = (i.toFloat() / segments) * (2f * PI.toFloat())
+            val a1 = ((i + 1).toFloat() / segments) * (2f * PI.toFloat())
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val u0 = uStart + (i.toFloat() / segments) * uSpan
+            val u1 = uStart + ((i + 1).toFloat() / segments) * uSpan
+            // Side
+            emitTransformedVert(m, c0 * rad, -hy, s0 * rad, c0, 0f, s0, u0, 1f, r, g, b)
+            emitTransformedVert(m, c1 * rad, -hy, s1 * rad, c1, 0f, s1, u1, 1f, r, g, b)
+            emitTransformedVert(m, c1 * rad, hy, s1 * rad, c1, 0f, s1, u1, 0f, r, g, b)
+            emitTransformedVert(m, c0 * rad, -hy, s0 * rad, c0, 0f, s0, u0, 1f, r, g, b)
+            emitTransformedVert(m, c1 * rad, hy, s1 * rad, c1, 0f, s1, u1, 0f, r, g, b)
+            emitTransformedVert(m, c0 * rad, hy, s0 * rad, c0, 0f, s0, u0, 0f, r, g, b)
+            // Top
+            emitTransformedVert(m, 0f, hy, 0f, 0f, 1f, 0f, uStart + 0.5f * uSpan, 0.5f, r, g, b)
+            emitTransformedVert(m, c1 * rad, hy, s1 * rad, 0f, 1f, 0f, uStart + (0.5f + c1 * 0.5f) * uSpan, 0.5f + s1 * 0.5f, r, g, b)
+            emitTransformedVert(m, c0 * rad, hy, s0 * rad, 0f, 1f, 0f, uStart + (0.5f + c0 * 0.5f) * uSpan, 0.5f + s0 * 0.5f, r, g, b)
+        }
+    }
+
+    fun addVerticalQuad(t: BatchTransform, r: Float, g: Float, b: Float, uStart: Float = 0f, uEnd: Float = 1f) {
+        val m = t.m
+        t.computeNormalMatrix3x3(normMat)
+        emitTransformedQuad(m, -0.5f, 0f, 0f, uStart, 1f, 0.5f, 0f, 0f, uEnd, 1f, 0.5f, 1f, 0f, uEnd, 0f, -0.5f, 1f, 0f, uStart, 0f, 0f, 0f, 1f, r, g, b)
+    }
+
+    fun addRawObj(raw8: FloatArray, wx: Float, wy: Float, wz: Float, yawRad: Float, r: Float, g: Float, b: Float) {
+        val cy = cos(yawRad)
+        val sy = sin(yawRad)
+        var i = 0
+        while (i + 7 < raw8.size) {
+            val lx = raw8[i]; val ly = raw8[i + 1]; val lz = raw8[i + 2]
+            val lnx = raw8[i + 3]; val lny = raw8[i + 4]; val lnz = raw8[i + 5]
+            val u = raw8[i + 6]; val v = raw8[i + 7]
+            val px = wx + lx * cy + lz * sy
+            val py = wy + ly
+            val pz = wz - lx * sy + lz * cy
+            val nx = lnx * cy + lnz * sy
+            val ny = lny
+            val nz = -lnx * sy + lnz * cy
+            vert(px, py, pz, nx, ny, nz, u, v, r, g, b)
+            i += 8
+        }
+    }
+
+    fun toArray(): FloatArray = arr.copyOf(size)
+}
+
+internal fun appendIronFenceGeometry(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    o: ObstacleSim,
+    uRust0: Float, uRust1: Float,
+    uFence0: Float, uFence1: Float,
+    cylSegments: Int
+) {
+    val w = o.halfW * 2f
+    val d = o.halfD * 2f
+    val h = o.height
+    if (o.gridX >= 0) {
+        val fh = LEVEL1_CONFIG.fenceHeight
+        val m = o.fenceMask
+        val arm = o.cellHalfLen
+        val postSize = if (o.hasCornerTorch) 0.20f else 0.12f
+        t.push(); t.translate(0f, fh * 0.5f, 0f); t.scale(postSize, fh, postSize)
+        acc.addBox(t, 0.72f, 0.70f, 0.68f, uRust0, uRust1); t.pop()
+        if (o.hasCornerTorch) {
+            t.push(); t.translate(0f, fh + 0.04f, 0f); t.scale(0.24f, 0.08f, 0.24f)
+            acc.addBox(t, 0.64f, 0.58f, 0.54f, uRust0, uRust1); t.pop()
+            val standBottom = fh + 0.04f
+            val standTop = LEVEL1_CONFIG.fenceTorchMountOffset
+            val standH = (standTop - standBottom).coerceAtLeast(0.12f)
+            val standW = LEVEL1_CONFIG.fenceTorchStandSize
+            t.push(); t.translate(0f, standBottom + standH * 0.5f, 0f); t.scale(standW, standH, standW)
+            acc.addCylinder(t, cylSegments, 0.60f, 0.56f, 0.54f, uRust0, uRust1); t.pop()
+        }
+        if ((m and ObstacleSim.FENCE_N) != 0) appendIronArm(acc, t, 0f, -1f, arm, fh, uRust0, uRust1, uFence0, uFence1)
+        if ((m and ObstacleSim.FENCE_S) != 0) appendIronArm(acc, t, 0f, 1f, arm, fh, uRust0, uRust1, uFence0, uFence1)
+        if ((m and ObstacleSim.FENCE_W) != 0) appendIronArm(acc, t, -1f, 0f, arm, fh, uRust0, uRust1, uFence0, uFence1)
+        if ((m and ObstacleSim.FENCE_E) != 0) appendIronArm(acc, t, 1f, 0f, arm, fh, uRust0, uRust1, uFence0, uFence1)
+    } else {
+        val horiz = w >= d
+        val len = if (horiz) w else d
+        val railY1 = h * 0.24f
+        val railY2 = h * 0.82f
+        val bars = (len / 0.36f).toInt().coerceIn(3, 9)
+        if (horiz) {
+            t.push(); t.translate(0f, railY1, 0f); t.scale(len, 0.07f, 0.07f); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+            t.push(); t.translate(0f, railY2, 0f); t.scale(len, 0.07f, 0.07f); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+            for (i in 0 until bars) {
+                val tx = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
+                t.push(); t.translate(tx, h * 0.5f, 0f); t.scale(0.045f, h, 0.045f); acc.addBox(t, 0.68f, 0.66f, 0.64f, uRust0, uRust1); t.pop()
+            }
+        } else {
+            t.push(); t.translate(0f, railY1, 0f); t.scale(0.07f, 0.07f, len); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+            t.push(); t.translate(0f, railY2, 0f); t.scale(0.07f, 0.07f, len); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+            for (i in 0 until bars) {
+                val tz = if (bars == 1) 0f else -len * 0.45f + (len * 0.90f) * i / (bars - 1)
+                t.push(); t.translate(0f, h * 0.5f, tz); t.scale(0.045f, h, 0.045f); acc.addBox(t, 0.68f, 0.66f, 0.64f, uRust0, uRust1); t.pop()
+            }
+        }
+    }
+}
+
+private fun appendIronArm(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    dx: Float, dz: Float,
+    arm: Float, fh: Float,
+    uRust0: Float, uRust1: Float,
+    uFence0: Float, uFence1: Float
+) {
+    val cx = dx * arm * 0.5f
+    val cz = dz * arm * 0.5f
+    val sx = if (dx != 0f) arm else 0.07f
+    val sz = if (dz != 0f) arm else 0.07f
+    t.push(); t.translate(cx, fh * 0.24f, cz); t.scale(sx, 0.07f, sz); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+    t.push(); t.translate(cx, fh * 0.82f, cz); t.scale(sx, 0.07f, sz); acc.addBox(t, 0.74f, 0.72f, 0.70f, uFence0, uFence1); t.pop()
+    for (bi in 1..2) {
+        val frac = bi.toFloat() / 3f
+        t.push(); t.translate(dx * arm * frac, fh * 0.5f, dz * arm * frac); t.scale(0.045f, fh, 0.045f)
+        acc.addBox(t, 0.68f, 0.66f, 0.64f, uRust0, uRust1); t.pop()
+    }
+}
+
+internal fun appendWoodFenceGeometry(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    fenceMask: Int,
+    cellHalfLen: Float,
+    hasCornerTorch: Boolean,
+    seedHash: Int,
+    uBark0: Float, uBark1: Float,
+    uWood0: Float, uWood1: Float,
+    uIron0: Float, uIron1: Float,
+    cylSegments: Int
+) {
+    val fh = LEVEL1_CONFIG.fenceHeight
+    val postSize = if (hasCornerTorch) 0.20f else 0.15f
+    val postTilt = ((seedHash % 5) - 2) * 0.9f
+    t.push(); t.translate(0f, fh * 0.5f, 0f); t.rotateZ(postTilt); t.scale(postSize, fh, postSize)
+    acc.addCylinder(t, cylSegments, 0.78f, 0.69f, 0.58f, uBark0, uBark1); t.pop()
+    if (!hasCornerTorch) {
+        t.push(); t.translate(0f, fh + 0.05f, 0f); t.rotateZ(postTilt); t.scale(postSize * 0.66f, 0.11f, postSize * 0.66f)
+        acc.addCylinder(t, cylSegments, 0.92f, 0.80f, 0.63f, uWood0, uWood1); t.pop()
+        t.push(); t.translate(0f, fh + 0.12f, 0f); t.rotateZ(postTilt); t.scale(postSize * 0.30f, 0.09f, postSize * 0.30f)
+        acc.addCylinder(t, cylSegments, 0.96f, 0.84f, 0.66f, uWood0, uWood1); t.pop()
+    } else {
+        t.push(); t.translate(0f, fh + 0.04f, 0f); t.scale(0.24f, 0.08f, 0.24f)
+        acc.addBox(t, 0.58f, 0.54f, 0.50f, uIron0, uIron1); t.pop()
+        val standBottom = fh + 0.04f
+        val standTop = LEVEL1_CONFIG.fenceTorchMountOffset
+        val standH = (standTop - standBottom).coerceAtLeast(0.12f)
+        val standW = LEVEL1_CONFIG.fenceTorchStandSize
+        t.push(); t.translate(0f, standBottom + standH * 0.5f, 0f); t.scale(standW, standH, standW)
+        acc.addCylinder(t, cylSegments, 0.68f, 0.58f, 0.48f, uBark0, uBark1); t.pop()
+    }
+    if ((fenceMask and ObstacleSim.FENCE_N) != 0) appendWoodPalisadeArm(acc, t, 0f, -1f, cellHalfLen, fh, seedHash + 11, uBark0, uBark1, uWood0, uWood1, cylSegments)
+    if ((fenceMask and ObstacleSim.FENCE_S) != 0) appendWoodPalisadeArm(acc, t, 0f, 1f, cellHalfLen, fh, seedHash + 23, uBark0, uBark1, uWood0, uWood1, cylSegments)
+    if ((fenceMask and ObstacleSim.FENCE_W) != 0) appendWoodPalisadeArm(acc, t, -1f, 0f, cellHalfLen, fh, seedHash + 37, uBark0, uBark1, uWood0, uWood1, cylSegments)
+    if ((fenceMask and ObstacleSim.FENCE_E) != 0) appendWoodPalisadeArm(acc, t, 1f, 0f, cellHalfLen, fh, seedHash + 53, uBark0, uBark1, uWood0, uWood1, cylSegments)
+}
+
+private fun appendWoodPalisadeArm(
+    acc: ColorVertexAcc,
+    t: BatchTransform,
+    dx: Float, dz: Float,
+    arm: Float, fh: Float,
+    armSeed: Int,
+    uBark0: Float, uBark1: Float,
+    uWood0: Float, uWood1: Float,
+    cylSegments: Int
+) {
+    val cx = dx * arm * 0.5f
+    val cz = dz * arm * 0.5f
+    val isX = dx != 0f
+    val railTilt = (((armSeed * 31) % 7) - 3) * 0.7f
+    val railSx = if (isX) arm * 1.04f else 0.072f
+    val railSz = if (isX) 0.072f else arm * 1.04f
+    t.push()
+    t.translate(cx, fh * 0.58f, cz)
+    if (isX) t.rotateZ(railTilt) else t.rotateX(railTilt)
+    t.scale(railSx, 0.095f, railSz)
+    acc.addBox(t, 0.72f, 0.62f, 0.50f, uBark0, uBark1)
+    t.pop()
+
+    t.push()
+    t.translate(cx, fh * 0.14f, cz)
+    t.scale(railSx * 0.98f, 0.068f, railSz * 0.98f)
+    acc.addBox(t, 0.64f, 0.55f, 0.45f, uBark0, uBark1)
+    t.pop()
+
+    val stakeCount = 4
+    for (si in 0 until stakeCount) {
+        val sHash = ((armSeed * 131 + si * 977) xor (si * 4099)) and 0x7fffffff
+        val tFrac = (si + 0.5f) / stakeCount
+        val jitter = ((sHash % 11) - 5) * 0.014f
+        val sx = dx * arm * tFrac + (if (isX) jitter else ((sHash % 5) - 2) * 0.008f)
+        val sz = dz * arm * tFrac + (if (isX) ((sHash % 5) - 2) * 0.008f else jitter)
+        val isBroken = (sHash % 17) == 3 || (sHash % 17) == 11
+        val stakeH = if (isBroken) fh * (0.58f + ((sHash % 15) * 0.012f)) else fh * (0.88f + ((sHash % 19) * 0.009f))
+        val diam = if (isBroken) 0.095f else (0.095f + ((sHash % 7) * 0.006f))
+        val leanA = if (isBroken) (((sHash % 9) - 4) * 3.8f + 5.5f) else (((sHash % 9) - 4) * 1.15f)
+        val leanB = (((sHash / 7) % 5) - 2) * 1.0f
+        val shade = 0.72f + ((sHash % 13) * 0.018f)
+        val pitchL = if (isX) leanB else leanA
+        val rollL = if (isX) leanA else leanB
+
+        t.push()
+        t.translate(sx, stakeH * 0.5f - 0.03f, sz)
+        t.rotateX(pitchL); t.rotateZ(rollL)
+        t.scale(diam, stakeH + 0.06f, diam)
+        acc.addCylinder(t, cylSegments, shade, shade * 0.89f, shade * 0.76f, uBark0, uBark1)
+        t.pop()
+
+        val sinL = sin(leanA * (PI.toFloat() / 180f))
+        if (!isBroken) {
+            val tipOffX = if (isX) -sinL * stakeH * 0.5f else 0f
+            val tipOffZ = if (isX) 0f else sinL * stakeH * 0.5f
+            t.push()
+            t.translate(sx + tipOffX, stakeH + 0.035f, sz + tipOffZ)
+            t.rotateX(pitchL); t.rotateZ(rollL)
+            t.scale(diam * 0.72f, 0.095f, diam * 0.72f)
+            acc.addCylinder(t, cylSegments, 0.90f, 0.78f, 0.60f, uWood0, uWood1)
+            t.pop()
+
+            t.push()
+            t.translate(sx + tipOffX * 1.12f, stakeH + 0.105f, sz + tipOffZ * 1.12f)
+            t.rotateX(pitchL); t.rotateZ(rollL)
+            t.scale(diam * 0.34f, 0.085f, diam * 0.34f)
+            acc.addCylinder(t, cylSegments, 0.95f, 0.83f, 0.64f, uWood0, uWood1)
+            t.pop()
+        } else {
+            val tipOffX = if (isX) -sinL * stakeH * 0.48f else 0f
+            val tipOffZ = if (isX) 0f else sinL * stakeH * 0.48f
+            t.push()
+            t.translate(sx + tipOffX, stakeH + 0.01f, sz + tipOffZ)
+            t.rotateX(leanB + 12f); t.rotateZ(leanA)
+            t.scale(diam * 0.85f, 0.035f, diam * 0.65f)
+            acc.addCylinder(t, cylSegments, 0.88f, 0.74f, 0.54f, uWood0, uWood1)
+            t.pop()
+        }
+    }
+}
