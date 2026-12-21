@@ -27,6 +27,7 @@ import com.example.game.EnemyAiState
 import com.example.game.EnemySim
 import com.example.game.FenceMode
 import com.example.game.FixedTimestepAccumulator
+import com.example.game.FogDriftMath
 import com.example.game.LEVEL1_CONFIG
 import com.example.game.Level1Config
 import com.example.game.Level1RuntimeDebugState
@@ -165,6 +166,10 @@ class IsometricGLRenderer(
     private val chunkBoundsScratch = IntArray(4)
     private val fogOffsetsScratch = FloatArray(3)
     private val fogWeightsScratch = FloatArray(3)
+    private var fogDrift1X = 0.0
+    private var fogDrift1Z = 0.0
+    private var fogDrift2X = 0.0
+    private var fogDrift2Z = 0.0
 
     private var lastShadowHeroX = Float.NaN
     private var lastShadowHeroZ = Float.NaN
@@ -279,7 +284,8 @@ class IsometricGLRenderer(
             requestedMode = qualityMode,
             thermalStatusCode = deviceTelemetry.thermalStatusCode,
             isPowerSaveMode = deviceTelemetry.isPowerSaveMode,
-            nowMs = now
+            nowMs = now,
+            gcPerMin = deviceTelemetry.gcPerMin
         )
         effectiveProfile = effProfile
         currentTargetFps = effProfile.targetFps
@@ -389,6 +395,13 @@ class IsometricGLRenderer(
             if (!greyboxMode) {
                 perfProfiler.beginFrame(now)
                 perfProfiler.beginStage(PerfProfiler.STAGE_PREP)
+            }
+            if (isLevel1 && dbg.perfFogLight && dbg.fogGroundEnabled) {
+                val driftStep = dt.toDouble() * dbg.fogDriftSpeed.toDouble()
+                fogDrift1X = FogDriftMath.wrapMod1(fogDrift1X + driftStep * FogDriftMath.LAYER1_DRIFT_X)
+                fogDrift1Z = FogDriftMath.wrapMod1(fogDrift1Z + driftStep * FogDriftMath.LAYER1_DRIFT_Z)
+                fogDrift2X = FogDriftMath.wrapMod1(fogDrift2X + driftStep * FogDriftMath.LAYER2_DRIFT_X)
+                fogDrift2Z = FogDriftMath.wrapMod1(fogDrift2Z + driftStep * FogDriftMath.LAYER2_DRIFT_Z)
             }
 
             val heroGroundY = floor.terrainHeightAtSim(hero.x, hero.z)
@@ -638,7 +651,15 @@ class IsometricGLRenderer(
                     time = time,
                     shaderLightCount = shaderLightCount,
                     lightShaderOptFlag = lightShaderOptFlag,
-                    normalMapsFlag = normalMapsFlag
+                    normalMapsFlag = normalMapsFlag,
+                    perfFogLight = dbg.perfFogLight,
+                    fogDrift1X = fogDrift1X.toFloat(),
+                    fogDrift1Z = fogDrift1Z.toFloat(),
+                    fogDrift2X = fogDrift2X.toFloat(),
+                    fogDrift2Z = fogDrift2Z.toFloat(),
+                    fogTintR = LEVEL1_CONFIG.fogColorR,
+                    fogTintG = LEVEL1_CONFIG.fogColorG,
+                    fogTintB = LEVEL1_CONFIG.fogColorB
                 )
                 // Restore unit 3 (uShadowMap) immediately because TerrainProgram binds uMud2Tex on unit 3
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
@@ -681,6 +702,18 @@ class IsometricGLRenderer(
                     rInnerM = cutawayController.activeRInner,
                     rOuterM = cutawayController.activeROuter,
                     debugZone = dbg.showCutDebug
+                )
+                val objFogDensity = if (dbg.perfFogLight && effProfile.activeMode == QualityMode.MAX) {
+                    dbg.effectiveGroundFogDensity()
+                } else 0f
+                lit.setObjectFogParams(
+                    density = objFogDensity,
+                    factor = LEVEL1_CONFIG.objectFogFactor,
+                    groundHeight = dbg.fogGroundHeight,
+                    heroClearRadius = dbg.heroClearRadiusCells * LEVEL1_CONFIG.cellSizeMeters,
+                    tintR = LEVEL1_CONFIG.fogColorR,
+                    tintG = LEVEL1_CONFIG.fogColorG,
+                    tintB = LEVEL1_CONFIG.fogColorB
                 )
 
                 // Floors, stairs and pit walls never cut
@@ -1063,8 +1096,10 @@ class IsometricGLRenderer(
                 visibleCount++
             }
 
-            // Articulated Hero (strictly untouched by cutaway and always uOpacity = 1.0)
+            // Articulated Hero (strictly untouched by cutaway and object fog, always uOpacity = 1.0)
+            lit.setObjectFogEnabled(false)
             drawHero(heroPose, dt, heroGroundY)
+            lit.setObjectFogEnabled(true)
             visibleCount++
 
             // Articulated Enemies & Bosses (strictly untouched by cutaway and always uOpacity = 1.0)
@@ -1122,7 +1157,7 @@ class IsometricGLRenderer(
             // Stage: Low-lying ground fog pass (Step B: 2 layers + noise texture + culled chunks)
             perfProfiler.beginStage(PerfProfiler.STAGE_FOG)
             val effFogDensity = dbg.effectiveGroundFogDensity()
-            if (l1 != null && cm != null && effFogDensity > 0.005f) {
+            if (!dbg.perfFogLight && l1 != null && cm != null && effFogDensity > 0.005f) {
                 GLES20.glUseProgram(groundFogProgram.programId)
                 GLES20.glEnable(GLES20.GL_BLEND)
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -1868,7 +1903,15 @@ class IsometricGLRenderer(
         time: Float,
         shaderLightCount: Int,
         lightShaderOptFlag: Float,
-        normalMapsFlag: Float
+        normalMapsFlag: Float,
+        perfFogLight: Boolean,
+        fogDrift1X: Float,
+        fogDrift1Z: Float,
+        fogDrift2X: Float,
+        fogDrift2Z: Float,
+        fogTintR: Float,
+        fogTintG: Float,
+        fogTintB: Float
     ) {
         GLES20.glUseProgram(terrainProgram.programId)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -1900,6 +1943,10 @@ class IsometricGLRenderer(
         GLES20.glUniform1f(terrainProgram.uHeroClearRadius, heroClearRadiusMeters)
         GLES20.glUniform1f(terrainProgram.uFogDriftSpeed, fogDriftSpeed)
         GLES20.glUniform1f(terrainProgram.uTime, time)
+        GLES20.glUniform1f(terrainProgram.uPerfFogLight, if (perfFogLight) 1f else 0f)
+        GLES20.glUniform3f(terrainProgram.uFogTint, fogTintR, fogTintG, fogTintB)
+        GLES20.glUniform2f(terrainProgram.uFogDrift1, fogDrift1X, fogDrift1Z)
+        GLES20.glUniform2f(terrainProgram.uFogDrift2, fogDrift2X, fogDrift2Z)
 
         GLES20.glUniform1i(terrainProgram.uMudTex, 0)
         GLES20.glUniform1i(terrainProgram.uGrassTex, 1)
@@ -1926,6 +1973,11 @@ class IsometricGLRenderer(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.fallenLeaves01Normal)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE7)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowMap.depthTexId)
+        if (terrainProgram.supportsNoiseTex && perfFogLight) {
+            GLES20.glUniform1i(terrainProgram.uNoiseTex, 8)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE8)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.groundNoiseTex)
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
         if (useChunks) {

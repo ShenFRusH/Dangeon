@@ -287,6 +287,7 @@
     <string name="debug_perf_chunk_culling_toggle">PERF: Chunk Culling (14×14)</string>
     <string name="debug_perf_terrain_chunks_toggle">PERF: Terrain Chunks (16×16)</string>
     <string name="debug_perf_fog_opt_toggle">PERF: Туман (2 слоя + tex)</string>
+    <string name="debug_perf_fog_light_toggle">PERF_FOG_LIGHT (туман в шейдерах)</string>
     <string name="debug_perf_shadow_opt_toggle">PERF: Селект. тени (8 м)</string>
     <string name="debug_perf_light_opt_toggle">PERF: Свет (uLightCount)</string>
     <string name="debug_perf_static_batching_toggle">PERF: Static Batching (чанками)</string>

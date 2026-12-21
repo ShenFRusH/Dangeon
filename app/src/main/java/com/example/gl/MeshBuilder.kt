@@ -28,11 +28,7 @@ class GlMesh(data: FloatArray) {
         GLES20.glGenBuffers(1, ids, 0)
         vboId = ids[0]
         if (vertexCount > 0) {
-            val buf = ByteBuffer.allocateDirect(data.size * 4)
-                .order(ByteOrder.nativeOrder())
-                .asFloatBuffer()
-                .put(data)
-            buf.position(0)
+            val buf = GlByteBufferPool.borrowFloatBuffer(data)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
@@ -105,11 +101,7 @@ class TerrainGlMesh(data: FloatArray) {
         GLES20.glGenBuffers(1, ids, 0)
         vboId = ids[0]
         if (vertexCount > 0) {
-            val buf = ByteBuffer.allocateDirect(data.size * 4)
-                .order(ByteOrder.nativeOrder())
-                .asFloatBuffer()
-                .put(data)
-            buf.position(0)
+            val buf = GlByteBufferPool.borrowFloatBuffer(data)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)

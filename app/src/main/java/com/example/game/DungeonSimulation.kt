@@ -23,6 +23,8 @@ import com.example.model.PerkId
 import com.example.model.RunSummaryData
 import com.example.model.StatAttribute
 import com.example.model.WeaponKind
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -33,6 +35,32 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
+/**
+ * Thin orchestrator for gameplay simulation delegating specialized logic to:
+ * - [PhysicsSystem] (collision, swept movement, angle/segment math)
+ * - [AISystem] (allocation-free A* buffers & pathfinding)
+ * - [LootSystem] (repair & salvage calculations)
+ * - [ProgressionSystem] (stats, level-up offers, anvil pricing/sharpening)
+ * - [AudioDispatcher] (audio/ambience queues & swing timing)
+ *
+ * ## Thread-safety & Thread Messaging Contract
+ * - **Simulation/GL thread**: owns [step] and mutable world entities (`hero`, `floor`, `enemies`,
+ *   particles, decals, projectiles). Mutates state under [lock].
+ * - **UI / Main thread**: sends commands via volatile fields on [input], atomic flags
+ *   ([paused], [sandboxMode], [perfStaggeredAi], [perfAllocFreeAstar], [perfHudThrottle]),
+ *   and synchronized command methods ([equipItem], [unequipSlot], [repairItem], [salvageItem],
+ *   [dropItem], [applyLevelUp], [useAnvilRest], [useAnvilSharpen], [useAnvilForge], [abandonRun]).
+ * - **Rendering / HUD read path**: never blocks Main thread on [lock]; receives immutable
+ *   double-buffered [HudSnapshot] updates throttled at ~15 Hz, and reads counters/flags
+ *   ([paused], [sandboxMode], [runGold], [runIron], [kills], [totalDamageDealt],
+ *   [lastStepPathCalcs], [lastStepAiUpdates]) lock-free via `Atomic*`.
+ * - **Potential race/deadlock notes**:
+ *   1. Listener callbacks (`onAudio`, `onHaptic`, `onLevelUp`, `onOpenAnvil`, `onRunEnded`)
+ *      must never re-enter UI threads synchronously while holding [lock]; [applyLevelUp] already
+ *      dispatches `onLevelUp` outside [lock].
+ *   2. External readers inspecting counters without holding [lock] previously risked stale reads;
+ *      backed by `AtomicInteger`/`AtomicBoolean` below.
+ */
 class DungeonSimulation(
     val input: InputState
 ) {
@@ -72,34 +100,30 @@ class DungeonSimulation(
             delayFrac: Float,
             contactFrac: Float,
             swingAudio: AudioEvent
-        ): Float {
-            val peakOffset = when (swingAudio) {
-                AudioEvent.SWING_SWORD, AudioEvent.SLASH -> 0.082f
-                AudioEvent.SWING_SABER -> 0.071f
-                AudioEvent.SWING_THRUST -> 0.023f
-                AudioEvent.SWING_AXE -> 0.135f
-                AudioEvent.SWING_MACE -> 0.131f
-                AudioEvent.SWING_HALBERD -> 0.143f
-                else -> 0.06f
-            }
-            val minDelay = (dur * delayFrac * 0.58f).coerceAtLeast(0f)
-            val maxDelay = (dur * contactFrac).coerceAtLeast(minDelay)
-            return (maxDelay - peakOffset).coerceIn(minDelay, maxDelay)
-        }
+        ): Float = AudioDispatcher.computeSwingAudioDelay(dur, delayFrac, contactFrac, swingAudio)
     }
 
     val lock = Any()
+
+    // Dedicated subsystems (clean contracts, zero cross-field access)
+    val audioDispatcher = AudioDispatcher()
+    val aiSystem = AISystem()
 
     @Volatile
     var tuning: DevTuningConfig = DevTuningConfig.DEFAULT
         private set
 
-    @Volatile
-    var paused: Boolean = false
+    private val pausedAtomic = AtomicBoolean(false)
+    /** @ThreadSafe — backed by [AtomicBoolean]. */
+    var paused: Boolean
+        get() = pausedAtomic.get()
+        set(value) { pausedAtomic.set(value) }
 
-    @Volatile
-    var sandboxMode: Boolean = false
-        private set
+    private val sandboxModeAtomic = AtomicBoolean(false)
+    /** @ThreadSafe — backed by [AtomicBoolean]. */
+    var sandboxMode: Boolean
+        get() = sandboxModeAtomic.get()
+        private set(value) { sandboxModeAtomic.set(value) }
 
     private var sandboxResetCounter: Long = 1L
 
@@ -111,16 +135,29 @@ class DungeonSimulation(
     @Volatile var perfAllocFreeAstar: Boolean = true
     @Volatile var perfHudThrottle: Boolean = true
 
-    internal var enemySimTick: Int = 0
-        private set
-    internal var lastStepPathCalcs: Int = 0
-        private set
-    internal var lastStepAiUpdates: Int = 0
-        private set
+    private val enemySimTickAtomic = AtomicInteger(0)
+    internal var enemySimTick: Int
+        get() = enemySimTickAtomic.get()
+        private set(value) { enemySimTickAtomic.set(value) }
+
+    private val lastStepPathCalcsAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    internal var lastStepPathCalcs: Int
+        get() = lastStepPathCalcsAtomic.get()
+        private set(value) { lastStepPathCalcsAtomic.set(value) }
+
+    private val lastStepAiUpdatesAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    internal var lastStepAiUpdates: Int
+        get() = lastStepAiUpdatesAtomic.get()
+        private set(value) { lastStepAiUpdatesAtomic.set(value) }
 
     private val rng = Random(System.currentTimeMillis())
     private var nextId = 1000
-    private var runEnded = false
+    private val runEndedAtomic = AtomicBoolean(false)
+    private var runEnded: Boolean
+        get() = runEndedAtomic.get()
+        set(value) { runEndedAtomic.set(value) }
 
     var origin: HeroOrigin = HeroOrigin.MAN_AT_ARMS
         private set
@@ -135,10 +172,29 @@ class DungeonSimulation(
     private var baseVit = 4
     private var baseEnd = 5
 
-    var runGold: Int = 0; private set
-    var runIron: Int = 0; private set
-    var kills: Int = 0; private set
-    var totalDamageDealt: Int = 0; private set
+    private val runGoldAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    var runGold: Int
+        get() = runGoldAtomic.get()
+        private set(value) { runGoldAtomic.set(value) }
+
+    private val runIronAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    var runIron: Int
+        get() = runIronAtomic.get()
+        private set(value) { runIronAtomic.set(value) }
+
+    private val killsAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    var kills: Int
+        get() = killsAtomic.get()
+        private set(value) { killsAtomic.set(value) }
+
+    private val totalDamageDealtAtomic = AtomicInteger(0)
+    /** @ThreadSafe — backed by [AtomicInteger]. */
+    var totalDamageDealt: Int
+        get() = totalDamageDealtAtomic.get()
+        private set(value) { totalDamageDealtAtomic.set(value) }
 
     private val perks = mutableListOf<PerkId>()
     var equippedWeapon: GearItem = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS); private set
@@ -146,8 +202,8 @@ class DungeonSimulation(
     var equippedArmor: GearItem? = null; private set
     var equippedHelm: GearItem? = null; private set
     private val bag = mutableListOf<GearItem>()
-    private val audioQueueBuffer = ArrayList<AudioEvent>(8)
-    private val scaledAudioQueueBuffer = ArrayList<Pair<AudioEvent, Float>>(8)
+    private val audioQueueBuffer: ArrayList<AudioEvent> get() = audioDispatcher.eventQueue
+    private val scaledAudioQueueBuffer: ArrayList<Pair<AudioEvent, Float>> get() = audioDispatcher.scaledQueue
     private val deadEnemiesBuffer = ArrayList<EnemySim>(8)
     private val summonsBuffer = ArrayList<EnemySim>(4)
     private val meleeHitsBuffer = ArrayList<EnemySim>(8)
@@ -173,19 +229,9 @@ class DungeonSimulation(
         private var cachedNavStep: Float = 0.5f
         private val cachedNavPassableByRadiusMm = HashMap<Int, BooleanArray>(4)
 
-        // Pre-allocated zero-allocation A* buffers (v1.2.10)
-        private var astarGScore: IntArray = IntArray(0)
-        private var astarGStamp: IntArray = IntArray(0)
-        private var astarParent: IntArray = IntArray(0)
-        private var astarClosedStamp: IntArray = IntArray(0)
-        private var astarHeapNodes: IntArray = IntArray(0)
-        private var astarHeapF: IntArray = IntArray(0)
-        private var astarRevPath: IntArray = IntArray(4096)
-        private var astarStamp: Int = 1
-
-        // Reusable pathfinding request budget scratch buffers (max 2 calcs/step)
-        private var pathReqEnemyIdx: IntArray = IntArray(64)
-        private var pathReqDistSq: FloatArray = FloatArray(64)
+        // Reusable pathfinding request budget scratch buffers owned by AISystem (max 2 calcs/step)
+        private val pathReqEnemyIdx: IntArray get() = aiSystem.pathReqEnemyIdx
+        private val pathReqDistSq: FloatArray get() = aiSystem.pathReqDistSq
 
         // Double-buffered HUD snapshot lists to reuse memory safely across GL->UI thread
         private val projectedTextsPool = arrayOf(ArrayList<FloatingTextItem>(16), ArrayList<FloatingTextItem>(16))
@@ -194,9 +240,6 @@ class DungeonSimulation(
         private var lastHudSignature: Long = Long.MIN_VALUE
         private var hasLastHudSignature: Boolean = false
 
-        private val astarDxDirs = intArrayOf(1, -1, 0, 0, 1, 1, -1, -1)
-        private val astarDzDirs = intArrayOf(0, 0, 1, -1, 1, -1, 1, -1)
-        private val astarStepCosts = intArrayOf(10, 10, 10, 10, 14, 14, 14, 14)
         private val whiskerOffsets = floatArrayOf(0.62f, -0.62f, 1.15f, -1.15f, 1.65f, -1.65f)
 
     private var anvilRestUsed = false
@@ -539,11 +582,11 @@ class DungeonSimulation(
         anvilSharpenPurchases = 0
     }
 
-    private fun recalcStatsInternal(): ComputedHeroStats = LootAndPerks.computeHeroStats(
-        str = baseStr,
-        agi = baseAgi,
-        vit = baseVit,
-        end = baseEnd,
+    private fun recalcStatsInternal(): ComputedHeroStats = ProgressionSystem.computeStats(
+        baseStr = baseStr,
+        baseAgi = baseAgi,
+        baseVit = baseVit,
+        baseEnd = baseEnd,
         weapon = equippedWeapon,
         offhand = equippedOffhand,
         armor = equippedArmor,
@@ -551,9 +594,11 @@ class DungeonSimulation(
         perks = perks,
         forgeLevels = forgeLevels,
         tuning = tuning,
-        level = (level - pendingLevelQueue.size).coerceAtLeast(1)
+        currentLevel = level,
+        pendingLevelUps = pendingLevelQueue.size
     )
 
+    /** @ThreadSafe — acquires [lock] and returns an immutable snapshot. */
     fun exportSnapshot(): ActiveRunData = synchronized(lock) {
         ActiveRunData(
             floor = floor.floorNumber,
@@ -694,20 +739,10 @@ class DungeonSimulation(
     }
 
     private fun tryRepairItem(item: GearItem): GearItem? {
-        if (!item.isDamaged) return null
-        val ironCost = item.repairIronCost
-        val goldCost = item.repairGoldCost
-        return when {
-            runIron >= ironCost -> {
-                runIron -= ironCost
-                item.copy(durability = item.maxDurability)
-            }
-            runGold >= goldCost -> {
-                runGold -= goldCost
-                item.copy(durability = item.maxDurability)
-            }
-            else -> null
-        }
+        val outcome = LootSystem.tryRepair(item, runIron, runGold) ?: return null
+        runIron -= outcome.ironSpent
+        runGold -= outcome.goldSpent
+        return outcome.repairedItem
     }
 
     private fun applyStatsChangePreserveRatios() {
@@ -719,15 +754,15 @@ class DungeonSimulation(
         hero.stamina = hero.stamina.coerceAtMost(stats.maxStamina)
     }
 
+    /** @ThreadSafe — acquires [lock] and returns an immutable [InventoryState] snapshot. */
     fun salvageItem(itemId: String): InventoryState = synchronized(lock) {
         val idx = bag.indexOfFirst { it.id == itemId }
         if (idx >= 0) {
             val item = bag.removeAt(idx)
             lowDurWarnedIds.remove(item.id)
-            val gold = (item.rarity.salvageGold * (1f + (floor.floorNumber - 1) * 0.08f) * tuning.goldFactor).roundToInt().coerceAtLeast(0)
-            val iron = (item.rarity.salvageIron * tuning.ironFactor).roundToInt().coerceAtLeast(0)
-            runGold += gold
-            runIron += iron
+            val outcome = LootSystem.computeSalvage(item, floor.floorNumber, tuning)
+            runGold += outcome.goldGained
+            runIron += outcome.ironGained
             listener?.onAudio(AudioEvent.COIN)
         }
         getInventoryState()
@@ -805,33 +840,21 @@ class DungeonSimulation(
         nextOffer?.let { listener?.onLevelUp(it) }
     }
 
-    private fun buildLevelUpOffer(targetLevel: Int): LevelUpOffer {
-        val ownedWeapons = buildSet {
-            equippedWeapon.weaponKind?.let(::add)
-            for (item in bag) item.weaponKind?.let(::add)
-        }
-        return LevelUpOffer(
-            newLevel = targetLevel,
-            perkChoices = if (targetLevel % 3 == 0) {
-                LootAndPerks.rollPerkChoices(perks, rng, ownedWeaponKinds = ownedWeapons, enemyBleedEnabled = false)
-            } else {
-                emptyList()
-            }
-        )
-    }
+    private fun buildLevelUpOffer(targetLevel: Int): LevelUpOffer =
+        ProgressionSystem.buildLevelUpOffer(targetLevel, equippedWeapon, bag, perks, rng)
 
+    /** @ThreadSafe — acquires [lock] and returns an immutable [AnvilState] snapshot. */
     fun getAnvilState(): AnvilState = synchronized(lock) {
-        AnvilState(
+        ProgressionSystem.buildAnvilState(
             restUsed = anvilRestUsed,
-            sharpenCost = 45 + anvilSharpenPurchases * 35 + (floor.floorNumber - 1) * 18,
-            sharpenBonusPct = 1.5f,
-            forgeCost = 75 + (floor.floorNumber - 1) * 28,
-            weaponName = equippedWeapon.displayName,
-            weaponDamage = equippedWeapon.totalDamage,
+            sharpenPurchases = anvilSharpenPurchases,
+            floorNumber = floor.floorNumber,
+            equippedWeapon = equippedWeapon,
             runGold = runGold
         )
     }
 
+    /** @ThreadSafe — acquires [lock]. */
     fun useAnvilRest(): AnvilState = synchronized(lock) {
         if (!anvilRestUsed) {
             anvilRestUsed = true
@@ -843,17 +866,13 @@ class DungeonSimulation(
         getAnvilState()
     }
 
+    /** @ThreadSafe — acquires [lock]. */
     fun useAnvilSharpen(): AnvilState = synchronized(lock) {
-        val cost = 45 + anvilSharpenPurchases * 35 + (floor.floorNumber - 1) * 18
+        val cost = ProgressionSystem.sharpenCost(anvilSharpenPurchases, floor.floorNumber)
         if (runGold >= cost) {
             runGold -= cost
             anvilSharpenPurchases++
-            val restoredDur = (equippedWeapon.durability + (equippedWeapon.maxDurability * 0.30f).roundToInt())
-                .coerceAtMost(equippedWeapon.maxDurability)
-            equippedWeapon = equippedWeapon.copy(
-                sharpenCount = equippedWeapon.sharpenCount + 1,
-                durability = restoredDur
-            )
+            equippedWeapon = ProgressionSystem.sharpenWeapon(equippedWeapon)
             lowDurWarnedIds.remove(equippedWeapon.id)
             stats = recalcStatsInternal()
             listener?.onAudio(AudioEvent.ANVIL)
@@ -862,8 +881,9 @@ class DungeonSimulation(
         getAnvilState()
     }
 
+    /** @ThreadSafe — acquires [lock]. */
     fun useAnvilForge(): Pair<AnvilState, String?> = synchronized(lock) {
-        val cost = 75 + (floor.floorNumber - 1) * 28
+        val cost = ProgressionSystem.forgeCost(floor.floorNumber)
         var msg: String? = null
         if (bag.size >= BAG_CAPACITY) {
             msg = "Сумка полна — переплавьте лишнее"
@@ -2371,10 +2391,7 @@ class DungeonSimulation(
 
         val enemyCount = floor.enemies.size
         var pathReqCount = 0
-        if (pathReqEnemyIdx.size < enemyCount) {
-            pathReqEnemyIdx = IntArray(enemyCount + 16)
-            pathReqDistSq = FloatArray(enemyCount + 16)
-        }
+        aiSystem.ensurePathRequestCapacity(enemyCount)
 
         // First pass: timers, staggered AI decisions, pathfinding requests (budgeted below)
         for (i in 0 until enemyCount) {
@@ -3344,37 +3361,8 @@ class DungeonSimulation(
         hero.lastStepSin = sin(hero.walkCycle)
     }
 
-    private fun emitArmorJingles(intensity: Float) {
-        var lightGain = 0f
-        var chainGain = 0f
-        var plateGain = 0f
-        equippedArmor?.armorClass?.let { cls ->
-            when (cls) {
-                ArmorClass.LIGHT -> lightGain += 0.58f
-                ArmorClass.MEDIUM -> chainGain += 0.68f
-                ArmorClass.HEAVY -> plateGain += 0.78f
-            }
-        }
-        equippedHelm?.armorClass?.let { cls ->
-            when (cls) {
-                ArmorClass.LIGHT -> lightGain += 0.20f
-                ArmorClass.MEDIUM -> chainGain += 0.24f
-                ArmorClass.HEAVY -> plateGain += 0.30f
-            }
-        }
-        if (equippedOffhand != null) {
-            lightGain += 0.16f
-            if (equippedOffhand?.id?.contains("kite", ignoreCase = true) == true ||
-                equippedOffhand?.id?.contains("heater", ignoreCase = true) == true ||
-                equippedOffhand?.id?.contains("tower", ignoreCase = true) == true
-            ) {
-                plateGain += 0.22f
-            }
-        }
-        if (lightGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_LIGHT to (lightGain * intensity).coerceIn(0.15f, 1.0f))
-        if (chainGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_CHAIN to (chainGain * intensity).coerceIn(0.15f, 1.0f))
-        if (plateGain > 0.01f) scaledAudioQueueBuffer.add(AudioEvent.ARMOR_JINGLE_PLATE to (plateGain * intensity).coerceIn(0.15f, 1.0f))
-    }
+    private fun emitArmorJingles(intensity: Float) =
+        audioDispatcher.emitArmorJingles(equippedArmor, equippedHelm, equippedOffhand, intensity)
 
     private fun updateTorchAmbience(dt: Float) {
         if (floor.level1 != null) {
@@ -3386,21 +3374,12 @@ class DungeonSimulation(
         }
 
         val braziers = floor.braziers
-        var nearestDist = if (hero.torchActive) 0f else Float.MAX_VALUE
-        for (i in braziers.indices) {
-            val b = braziers[i]
-            if (!b.lit) continue
-            val d = hypot(b.x - hero.x, b.z - hero.z)
-            if (d < nearestDist) nearestDist = d
-        }
-
-        // Smooth distance attenuation for the looping torch MP3 (0.0 when far or silent)
-        currentTorchLoopGain = if (nearestDist < 9.5f) {
-            val falloff = (1f - nearestDist / 9.5f).coerceIn(0f, 1f)
-            (falloff * kotlin.math.sqrt(falloff) * 0.85f).coerceIn(0f, 0.85f)
-        } else {
-            0f
-        }
+        currentTorchLoopGain = audioDispatcher.computeTorchLoopGain(
+            heroX = hero.x,
+            heroZ = hero.z,
+            heroTorchActive = hero.torchActive,
+            braziers = braziers
+        )
         if (braziers.isEmpty()) return
 
         ambientEmberTimer -= dt
@@ -3449,176 +3428,27 @@ class DungeonSimulation(
         }
     }
 
-    private fun moveWithCollision(dx: Float, dz: Float) {
-        val r = hero.radius
-        val dist = hypot(dx, dz)
-        if (dist < 0.00001f) {
-            hero.touchingWall = false
-            return
-        }
-        val maxStep = r * 0.5f
-        val steps = kotlin.math.ceil((dist / maxStep).toDouble()).toInt().coerceIn(1, 16)
-        val sx = dx / steps
-        val sz = dz / steps
-        var blocked = false
-        for (i in 0 until steps) {
-            val nx = hero.x + sx
-            if (canStepTo(hero.x, hero.z, nx, hero.z, r)) {
-                hero.x = nx
-            } else {
-                blocked = true
-            }
-            val nz = hero.z + sz
-            if (canStepTo(hero.x, hero.z, hero.x, nz, r)) {
-                hero.z = nz
-            } else {
-                blocked = true
-            }
-        }
-        hero.touchingWall = blocked
-    }
+    private fun moveWithCollision(dx: Float, dz: Float) =
+        PhysicsSystem.moveHeroWithCollision(floor, hero, dx, dz)
 
-    private fun moveEnemyWithCollision(e: EnemySim, dx: Float, dz: Float) {
-        val r = e.kind.radius
-        val nx = e.x + dx
-        if (canStepTo(e.x, e.z, nx, e.z, r)) e.x = nx else e.vx *= -0.2f
-        val nz = e.z + dz
-        if (canStepTo(e.x, e.z, e.x, nz, r)) e.z = nz else e.vz *= -0.2f
-    }
+    private fun moveEnemyWithCollision(e: EnemySim, dx: Float, dz: Float) =
+        PhysicsSystem.moveEnemyWithCollision(floor, e, dx, dz)
 
     private fun distSqToRotatedBox(
         px: Float, pz: Float,
         bx: Float, bz: Float, yawRad: Float,
         halfW: Float, halfD: Float
-    ): Float {
-        val dx = px - bx
-        val dz = pz - bz
-        val lx: Float
-        val lz: Float
-        if (yawRad != 0f) {
-            val c = cos(-yawRad)
-            val s = sin(-yawRad)
-            lx = dx * c + dz * s
-            lz = -dx * s + dz * c
-        } else {
-            lx = dx
-            lz = dz
-        }
-        val ox = lx - lx.coerceIn(-halfW, halfW)
-        val oz = lz - lz.coerceIn(-halfD, halfD)
-        return ox * ox + oz * oz
-    }
+    ): Float = PhysicsSystem.distSqToRotatedBox(px, pz, bx, bz, yawRad, halfW, halfD)
 
-    private fun canStandWithoutProps(x: Float, z: Float, r: Float): Boolean {
-        val cs = floor.cellSizeMeters
-        if (floor.level1 != null) {
-            // Level 1: NEVER block whole cells via TILE_WALL — check only world bounds and real object colliders.
-            val worldW = floor.width * cs
-            val worldH = floor.height * cs
-            if (x - r < 0f || x + r > worldW || z - r < 0f || z + r > worldH) return false
-        } else {
-            if (!floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
-                !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z - r) / cs).toInt()) ||
-                !floor.isWalkable(kotlin.math.floor((x - r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt()) ||
-                !floor.isWalkable(kotlin.math.floor((x + r) / cs).toInt(), kotlin.math.floor((z + r) / cs).toInt())
-            ) return false
-        }
-        val obs = floor.obstacles
-        for (i in obs.indices) {
-            if (obs[i].overlapsCircle(x, z, r)) return false
-        }
-        if (floor.level1 != null) {
-            val torchR = LEVEL1_CONFIG.standingTorchRadius
-            val minTorchSq = (torchR + r) * (torchR + r)
-            val braziers = floor.braziers
-            for (i in braziers.indices) {
-                val b = braziers[i]
-                if (!b.isFreeStanding) continue
-                val dx = x - b.x
-                val dz = z - b.z
-                if (dx * dx + dz * dz < minTorchSq) return false
-            }
-        }
-        return true
-    }
+    private fun canStandWithoutProps(x: Float, z: Float, r: Float): Boolean =
+        PhysicsSystem.canStandWithoutProps(floor, x, z, r)
 
-    private fun canStepTo(currX: Float, currZ: Float, nextX: Float, nextZ: Float, r: Float): Boolean {
-        if (!canStandWithoutProps(nextX, nextZ, r)) return false
-        val isL1 = floor.level1 != null
-        val crateHalf = LEVEL1_CONFIG.crateHalfSize
-        val minDist = PROP_COLLISION_RADIUS + r
-        val minDistSq = minDist * minDist
-        val rSq = r * r
-        val degToRad = PI.toFloat() / 180f
-        val props = floor.props
-        for (i in props.indices) {
-            val p = props[i]
-            if (!p.alive) continue
-            if (isL1 || p.kind == PropKind.CRATE) {
-                val yaw = p.rotY * degToRad
-                val nextSq = distSqToRotatedBox(nextX, nextZ, p.x, p.z, yaw, crateHalf, crateHalf)
-                if (nextSq < rSq) {
-                    val currSq = distSqToRotatedBox(currX, currZ, p.x, p.z, yaw, crateHalf, crateHalf)
-                    if (nextSq <= currSq) return false
-                }
-            } else {
-                val ndx = nextX - p.x
-                val ndz = nextZ - p.z
-                val nextSq = ndx * ndx + ndz * ndz
-                if (nextSq < minDistSq) {
-                    val cdx = currX - p.x
-                    val cdz = currZ - p.z
-                    val currSq = cdx * cdx + cdz * cdz
-                    if (nextSq <= currSq) return false
-                }
-            }
-        }
-        val chests = floor.chests
-        if (chests.isNotEmpty()) {
-            val cw = LEVEL1_CONFIG.chestHalfWidth
-            val cd = LEVEL1_CONFIG.chestHalfDepth
-            for (i in chests.indices) {
-                val c = chests[i]
-                val nextSq = distSqToRotatedBox(nextX, nextZ, c.x, c.z, c.yaw, cw, cd)
-                if (nextSq < rSq) {
-                    val currSq = distSqToRotatedBox(currX, currZ, c.x, c.z, c.yaw, cw, cd)
-                    if (nextSq <= currSq) return false
-                }
-            }
-        }
-        return true
-    }
+    private fun canStepTo(currX: Float, currZ: Float, nextX: Float, nextZ: Float, r: Float): Boolean =
+        PhysicsSystem.canStepTo(floor, currX, currZ, nextX, nextZ, r)
 
-    fun canStand(x: Float, z: Float, r: Float): Boolean {
-        if (!canStandWithoutProps(x, z, r)) return false
-        val isL1 = floor.level1 != null
-        val crateHalf = LEVEL1_CONFIG.crateHalfSize
-        val minDist = PROP_COLLISION_RADIUS + r
-        val minDistSq = minDist * minDist
-        val degToRad = PI.toFloat() / 180f
-        val props = floor.props
-        for (i in props.indices) {
-            val p = props[i]
-            if (!p.alive) continue
-            if (isL1 || p.kind == PropKind.CRATE) {
-                if (overlapsRotatedBox(x, z, r, p.x, p.z, p.rotY * degToRad, crateHalf, crateHalf)) return false
-            } else {
-                val dx = x - p.x
-                val dz = z - p.z
-                if (dx * dx + dz * dz < minDistSq) return false
-            }
-        }
-        val chests = floor.chests
-        if (chests.isNotEmpty()) {
-            val cw = LEVEL1_CONFIG.chestHalfWidth
-            val cd = LEVEL1_CONFIG.chestHalfDepth
-            for (i in chests.indices) {
-                val c = chests[i]
-                if (overlapsRotatedBox(x, z, r, c.x, c.z, c.yaw, cw, cd)) return false
-            }
-        }
-        return true
-    }
+    /** @GuardedBy("lock") — reads current floor obstacles/props without internal locking. */
+    fun canStand(x: Float, z: Float, r: Float): Boolean =
+        PhysicsSystem.canStand(floor, x, z, r)
 
     /**
      * Builds/caches a 0.25-cell (0.50m) passability grid for Level 1 by spatially rasterizing ONLY
@@ -3825,25 +3655,9 @@ class DungeonSimulation(
         return mask
     }
 
-    private fun ensureAstarBuffers(total: Int, useFine: Boolean) {
-        if (astarGScore.size < total) {
-            astarGScore = IntArray(total)
-            astarGStamp = IntArray(total)
-            astarParent = IntArray(total)
-            astarClosedStamp = IntArray(total)
-            astarStamp = 1
-        }
-        val heapNeed = if (useFine) maxOf(4096, minOf(total, 16384)) else maxOf(4096, total)
-        if (astarHeapNodes.size < heapNeed) {
-            astarHeapNodes = IntArray(heapNeed)
-            astarHeapF = IntArray(heapNeed)
-        }
-    }
+    private fun ensureAstarBuffers(total: Int, useFine: Boolean) =
+        aiSystem.ensureAstarBuffers(total, useFine)
 
-    /**
-     * Allocation-free A* writing directly into [enemy.pathNodes] (reusable primitive IntArray).
-     * Reuses the existing path if start and goal cells are unchanged and path is still valid.
-     */
     private fun computeEnemyPathInto(
         enemy: EnemySim,
         startX: Float, startZ: Float,
@@ -3852,63 +3666,10 @@ class DungeonSimulation(
         stepMeters: Float
     ): Int {
         val useFine = floor.level1 != null
-        val subs = if (useFine) LEVEL1_CONFIG.navGridSubdivisions.coerceAtLeast(1) else 1
-        val w = floor.width * subs
-        val h = floor.height * subs
-        val step = floor.cellSizeMeters / subs
-        val sx = kotlin.math.floor(startX / step).toInt().coerceIn(0, w - 1)
-        val sz = kotlin.math.floor(startZ / step).toInt().coerceIn(0, h - 1)
-        val gx = kotlin.math.floor(goalX / step).toInt().coerceIn(0, w - 1)
-        val gz = kotlin.math.floor(goalZ / step).toInt().coerceIn(0, h - 1)
-
-        if (sx == gx && sz == gz) {
-            enemy.pathLength = 0
-            enemy.pathIndex = 0
-            enemy.pathStartTx = sx
-            enemy.pathStartTz = sz
-            enemy.pathGoalTx = gx
-            enemy.pathGoalTz = gz
-            enemy.pathStepMeters = stepMeters
-            enemy.pathGridW = w
-            return 0
-        }
-
-        // Reuse cached path if start & goal tiles did not change
-        if (enemy.pathLength > 0 &&
-            enemy.pathGridW == w &&
-            enemy.pathStartTx == sx &&
-            enemy.pathStartTz == sz &&
-            enemy.pathGoalTx == gx &&
-            enemy.pathGoalTz == gz &&
-            enemy.pathIndex < enemy.pathLength
-        ) {
-            return enemy.pathLength
-        }
-
-        val len = runAstarIntoRevBuffer(sx, sz, gx, gz, w, h, useFine, enemyRadius)
-        if (enemy.pathNodes.size < len) {
-            enemy.pathNodes = IntArray(maxOf(64, len))
-        }
-        val dst = enemy.pathNodes
-        val rev = astarRevPath
-        for (i in 0 until len) {
-            dst[i] = rev[len - 1 - i]
-        }
-        enemy.pathLength = len
-        enemy.pathIndex = 0
-        enemy.pathGridW = w
-        enemy.pathStepMeters = stepMeters
-        enemy.pathStartTx = sx
-        enemy.pathStartTz = sz
-        enemy.pathGoalTx = gx
-        enemy.pathGoalTz = gz
-        return len
+        val passable = if (useFine) ensureLevel1NavGrid(enemyRadius) else ensurePassableMask()
+        return aiSystem.computeEnemyPathInto(floor, passable, enemy, startX, startZ, goalX, goalZ, stepMeters)
     }
 
-    /**
-     * Core allocation-free A* search storing reversed node indices in [astarRevPath].
-     * Preserves exact octile/manhattan heuristics, diagonal corner check, and maxExpand limits.
-     */
     private fun runAstarIntoRevBuffer(
         sx: Int, sz: Int,
         gx: Int, gz: Int,
@@ -3917,155 +3678,10 @@ class DungeonSimulation(
         enemyRadius: Float
     ): Int {
         val passable = if (useFine) ensureLevel1NavGrid(enemyRadius) else ensurePassableMask()
-        val total = w * h
-        ensureAstarBuffers(total, useFine)
-
-        astarStamp++
-        if (astarStamp == Int.MAX_VALUE) {
-            astarGStamp.fill(0)
-            astarClosedStamp.fill(0)
-            astarStamp = 1
-        }
-        val stamp = astarStamp
-
-        val gScore = astarGScore
-        val gStamp = astarGStamp
-        val parent = astarParent
-        val closedStamp = astarClosedStamp
-        val heapNodes = astarHeapNodes
-        val heapF = astarHeapF
-        val heapCap = heapNodes.size
-        var heapSize = 0
-
-        fun heapPush(node: Int, f: Int) {
-            if (heapSize >= heapCap) return
-            var pos = heapSize++
-            heapNodes[pos] = node
-            heapF[pos] = f
-            while (pos > 0) {
-                val p = (pos - 1) ushr 1
-                if (heapF[pos] < heapF[p]) {
-                    val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[p]; heapNodes[p] = tn
-                    val tf = heapF[pos]; heapF[pos] = heapF[p]; heapF[p] = tf
-                    pos = p
-                } else break
-            }
-        }
-
-        fun heapPop(): Int {
-            val top = heapNodes[0]
-            heapSize--
-            if (heapSize > 0) {
-                heapNodes[0] = heapNodes[heapSize]
-                heapF[0] = heapF[heapSize]
-                var pos = 0
-                while (true) {
-                    val l = (pos shl 1) + 1
-                    if (l >= heapSize) break
-                    val r = l + 1
-                    val best = if (r < heapSize && heapF[r] < heapF[l]) r else l
-                    if (heapF[best] < heapF[pos]) {
-                        val tn = heapNodes[pos]; heapNodes[pos] = heapNodes[best]; heapNodes[best] = tn
-                        val tf = heapF[pos]; heapF[pos] = heapF[best]; heapF[best] = tf
-                        pos = best
-                    } else break
-                }
-            }
-            return top
-        }
-
-        val startIdx = sz * w + sx
-        val goalIdx = gz * w + gx
-        gScore[startIdx] = 0
-        gStamp[startIdx] = stamp
-
-        val initDx = abs(gx - sx)
-        val initDz = abs(gz - sz)
-        val initH = if (useFine) {
-            val mn = if (initDx < initDz) initDx else initDz
-            val mx = if (initDx > initDz) initDx else initDz
-            mn * 14 + (mx - mn) * 10
-        } else {
-            initDx + initDz
-        }
-        heapPush(startIdx, initH)
-
-        val dirCount = if (useFine) 8 else 4
-        val dxDirs = astarDxDirs
-        val dzDirs = astarDzDirs
-        val stepCosts = astarStepCosts
-        val maxExpand = if (useFine) 2400 else 900
-
-        var found = false
-        var bestIdx = startIdx
-        var bestH = initH
-        var expanded = 0
-
-        while (heapSize > 0 && expanded < maxExpand) {
-            val cur = heapPop()
-            if (closedStamp[cur] == stamp) continue
-            closedStamp[cur] = stamp
-            expanded++
-            if (cur == goalIdx) {
-                found = true
-                bestIdx = cur
-                break
-            }
-            val cx = cur % w
-            val cz = cur / w
-            if (gStamp[cur] != stamp) continue
-            val curG = gScore[cur]
-            for (d in 0 until dirCount) {
-                val nx = cx + dxDirs[d]
-                val nz = cz + dzDirs[d]
-                if (nx < 0 || nx >= w || nz < 0 || nz >= h) continue
-                val nIdx = nz * w + nx
-                if (closedStamp[nIdx] == stamp) continue
-                if (!passable[nIdx] && nIdx != goalIdx && nIdx != startIdx) continue
-                if (d >= 4) {
-                    val adj1 = cz * w + nx
-                    val adj2 = nz * w + cx
-                    if (!passable[adj1] || !passable[adj2]) continue
-                }
-                val tentG = curG + if (useFine) stepCosts[d] else 1
-                val prevG = if (gStamp[nIdx] == stamp) gScore[nIdx] else Int.MAX_VALUE
-                if (tentG < prevG) {
-                    gScore[nIdx] = tentG
-                    gStamp[nIdx] = stamp
-                    val hDx = abs(gx - nx)
-                    val hDz = abs(gz - nz)
-                    val hDist = if (useFine) {
-                        val mn = if (hDx < hDz) hDx else hDz
-                        val mx = if (hDx > hDz) hDx else hDz
-                        mn * 14 + (mx - mn) * 10
-                    } else {
-                        hDx + hDz
-                    }
-                    parent[nIdx] = cur
-                    heapPush(nIdx, tentG + hDist)
-                    if (hDist < bestH) {
-                        bestH = hDist
-                        bestIdx = nIdx
-                    }
-                }
-            }
-        }
-
-        val endIdx = if (found) goalIdx else bestIdx
-        if (endIdx == startIdx) return 0
-
-        var len = 0
-        var node = endIdx
-        while (node != startIdx && len < maxExpand + 4) {
-            if (len >= astarRevPath.size) {
-                astarRevPath = astarRevPath.copyOf(astarRevPath.size * 2)
-            }
-            astarRevPath[len++] = node
-            if (gStamp[node] != stamp) break
-            node = parent[node]
-        }
-        return len
+        return aiSystem.runAstarIntoRevBuffer(passable, sx, sz, gx, gz, w, h, useFine)
     }
+
+    private val astarRevPath: IntArray get() = aiSystem.astarRevPath
 
     internal fun computeEnemyPathForTest(
         startX: Float, startZ: Float,
@@ -4191,13 +3807,13 @@ class DungeonSimulation(
             val cx = cur % w; val cz = cur / w
             val curG = gScore[cur] ?: continue
             for (d in 0 until dirCount) {
-                val nx = cx + astarDxDirs[d]; val nz = cz + astarDzDirs[d]
+                val nx = cx + aiSystem.astarDxDirs[d]; val nz = cz + aiSystem.astarDzDirs[d]
                 if (nx !in 0 until w || nz !in 0 until h) continue
                 val nIdx = nz * w + nx
                 if (nIdx in closed) continue
                 if (!passable[nIdx] && nIdx != goalIdx && nIdx != startIdx) continue
                 if (d >= 4 && (!passable[cz * w + nx] || !passable[nz * w + cx])) continue
-                val tentG = curG + if (useFine) astarStepCosts[d] else 1
+                val tentG = curG + if (useFine) aiSystem.astarStepCosts[d] else 1
                 if (tentG < (gScore[nIdx] ?: Int.MAX_VALUE)) {
                     gScore[nIdx] = tentG
                     val hDist = heuristic(nx, nz)
@@ -5014,12 +4630,7 @@ class DungeonSimulation(
         return effRange + LEVEL1_CONFIG.autoAimExtraRangeCells * floor.cellSizeMeters
     }
 
-    private fun normalizeAngle(a: Float): Float {
-        var r = a
-        while (r > PI) r -= (2 * PI).toFloat()
-        while (r < -PI) r += (2 * PI).toFloat()
-        return r
-    }
+    private fun normalizeAngle(a: Float): Float = PhysicsSystem.normalizeAngle(a)
 
     private fun startLunge(fx: Float, fz: Float, dist: Float) {
         if (dist > 0.001f) {
@@ -5048,19 +4659,12 @@ class DungeonSimulation(
         }
     }
 
-    private fun stepAngleToward(cur: Float, target: Float, maxStep: Float): Float {
-        val diff = normalizeAngle(target - cur)
-        return if (abs(diff) <= maxStep) target else cur + if (diff > 0f) maxStep else -maxStep
-    }
+    private fun stepAngleToward(cur: Float, target: Float, maxStep: Float): Float =
+        PhysicsSystem.stepAngleToward(cur, target, maxStep)
 
-    private fun lerpAngle(a: Float, b: Float, t: Float): Float = a + normalizeAngle(b - a) * t
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float =
+        PhysicsSystem.lerpAngle(a, b, t)
 
-    private fun pointNearSegment(px: Float, pz: Float, ax: Float, az: Float, bx: Float, bz: Float): Float {
-        val abx = bx - ax
-        val abz = bz - az
-        val lenSq = abx * abx + abz * abz
-        if (lenSq < 0.0001f) return hypot(px - ax, pz - az)
-        val t = (((px - ax) * abx + (pz - az) * abz) / lenSq).coerceIn(0f, 1f)
-        return hypot(px - (ax + abx * t), pz - (az + abz * t))
-    }
+    private fun pointNearSegment(px: Float, pz: Float, ax: Float, az: Float, bx: Float, bz: Float): Float =
+        PhysicsSystem.pointNearSegment(px, pz, ax, az, bx, bz)
 }

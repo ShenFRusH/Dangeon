@@ -58,9 +58,36 @@ data class EffectiveQualityProfile(
             fogSingleLayer = true
         )
 
-        fun forMode(mode: QualityMode): EffectiveQualityProfile = when (mode) {
+        /**
+         * Resolves effective quality profile with zero allocations.
+         * In [QualityMode.AUTO], evaluates thermal throttling, power-save mode, and rolling GC pressure
+         * (delegating to [controller] when supplied so hysteresis applies across calls).
+         */
+        fun forMode(
+            mode: QualityMode,
+            thermalStatusCode: Int = ThermalQualityController.THERMAL_STATUS_NONE,
+            isPowerSaveMode: Boolean = false,
+            gcPerMin: Float = 0f,
+            controller: ThermalQualityController? = null,
+            nowMs: Long = 0L
+        ): EffectiveQualityProfile = when (mode) {
+            QualityMode.MAX -> MAX
             QualityMode.ECO -> ECO
-            QualityMode.MAX, QualityMode.AUTO -> MAX
+            QualityMode.AUTO -> controller?.resolve(
+                requestedMode = QualityMode.AUTO,
+                thermalStatusCode = thermalStatusCode,
+                isPowerSaveMode = isPowerSaveMode,
+                gcPerMin = gcPerMin,
+                nowMs = nowMs
+            ) ?: if (
+                thermalStatusCode >= ThermalQualityController.THERMAL_STATUS_MODERATE ||
+                isPowerSaveMode ||
+                gcPerMin >= ThermalQualityController.GC_PRESSURE_THRESHOLD_PER_MIN
+            ) {
+                ECO
+            } else {
+                MAX
+            }
         }
     }
 }
@@ -104,12 +131,12 @@ class FixedTimestepAccumulator(
 }
 
 /**
- * Pure state machine implementing the «Авто» quality mode hysteresis:
+ * Thread-safe, zero-allocation state machine implementing «Авто» quality mode hysteresis:
  * - Starts at MAX.
- * - Immediately switches to ECO when thermal status >= THERMAL_STATUS_MODERATE (2)
- *   OR power-save mode is active.
- * - Switches back to MAX only after remaining continuously at thermal status <= THERMAL_STATUS_LIGHT (1)
- *   and power-save off for [recoveryHoldMs] (60 seconds).
+ * - Immediately switches to ECO when thermal status >= THERMAL_STATUS_MODERATE (2),
+ *   power-save mode is active, or rolling GC pressure >= [GC_PRESSURE_THRESHOLD_PER_MIN] (12/min).
+ * - Switches back to MAX only after remaining continuously at thermal status <= THERMAL_STATUS_LIGHT (1),
+ *   power-save off, and GC pressure < [GC_RECOVERY_THRESHOLD_PER_MIN] (6/min) for [recoveryHoldMs] (60 s).
  */
 class ThermalQualityController(
     private val recoveryHoldMs: Long = RECOVERY_HOLD_MS
@@ -118,15 +145,22 @@ class ThermalQualityController(
         const val THERMAL_STATUS_NONE = 0
         const val THERMAL_STATUS_LIGHT = 1
         const val THERMAL_STATUS_MODERATE = 2
+        const val GC_PRESSURE_THRESHOLD_PER_MIN = 12f
+        const val GC_RECOVERY_THRESHOLD_PER_MIN = 6f
         const val RECOVERY_HOLD_MS = 60_000L
     }
 
+    private val stateLock = Any()
+
+    @Volatile
     private var autoEcoActive: Boolean = false
     private var coolSinceMs: Long = -1L
 
     fun reset() {
-        autoEcoActive = false
-        coolSinceMs = -1L
+        synchronized(stateLock) {
+            autoEcoActive = false
+            coolSinceMs = -1L
+        }
     }
 
     fun isAutoEcoActive(): Boolean = autoEcoActive
@@ -135,20 +169,29 @@ class ThermalQualityController(
         requestedMode: QualityMode,
         thermalStatusCode: Int,
         isPowerSaveMode: Boolean,
-        nowMs: Long
-    ): EffectiveQualityProfile {
-        return when (requestedMode) {
+        nowMs: Long,
+        gcPerMin: Float = 0f
+    ): EffectiveQualityProfile = synchronized(stateLock) {
+        when (requestedMode) {
             QualityMode.MAX -> {
-                reset()
+                autoEcoActive = false
+                coolSinceMs = -1L
                 EffectiveQualityProfile.MAX
             }
             QualityMode.ECO -> {
-                reset()
+                autoEcoActive = false
+                coolSinceMs = -1L
                 EffectiveQualityProfile.ECO
             }
             QualityMode.AUTO -> {
-                val shouldThrottle = thermalStatusCode >= THERMAL_STATUS_MODERATE || isPowerSaveMode
-                val isCool = thermalStatusCode <= THERMAL_STATUS_LIGHT && !isPowerSaveMode
+                val shouldThrottle =
+                    thermalStatusCode >= THERMAL_STATUS_MODERATE ||
+                        isPowerSaveMode ||
+                        gcPerMin >= GC_PRESSURE_THRESHOLD_PER_MIN
+                val isCool =
+                    thermalStatusCode <= THERMAL_STATUS_LIGHT &&
+                        !isPowerSaveMode &&
+                        gcPerMin < GC_RECOVERY_THRESHOLD_PER_MIN
                 if (shouldThrottle) {
                     autoEcoActive = true
                     coolSinceMs = -1L

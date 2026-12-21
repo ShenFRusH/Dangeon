@@ -2568,4 +2568,153 @@ class DungeonAndRpgTest {
             assertTrue("Bare bush variant $variant tris ($bushTris) must be in 24..40", bushTris in 24..40)
         }
     }
+
+    @Test
+    fun architecturePerformanceAndSubsystems() {
+        // 1. QualityMode.AUTO telemetry routing and GC pressure hysteresis
+        assertEquals(
+            com.example.game.QualityMode.MAX,
+            com.example.game.EffectiveQualityProfile.forMode(
+                mode = com.example.game.QualityMode.AUTO,
+                thermalStatusCode = 0,
+                isPowerSaveMode = false,
+                gcPerMin = 2f
+            ).activeMode
+        )
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                mode = com.example.game.QualityMode.AUTO,
+                thermalStatusCode = com.example.game.ThermalQualityController.THERMAL_STATUS_MODERATE,
+                isPowerSaveMode = false,
+                gcPerMin = 0f
+            ).activeMode
+        )
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                mode = com.example.game.QualityMode.AUTO,
+                thermalStatusCode = 0,
+                isPowerSaveMode = true,
+                gcPerMin = 0f
+            ).activeMode
+        )
+        val ctrl = com.example.game.ThermalQualityController(recoveryHoldMs = 60_000L)
+        assertEquals(
+            com.example.game.QualityMode.MAX,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 5f, controller = ctrl, nowMs = 1_000L
+            ).activeMode
+        )
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 12f, controller = ctrl, nowMs = 2_000L
+            ).activeMode
+        )
+        assertTrue(ctrl.isAutoEcoActive())
+        // Stays ECO above recovery threshold (6/min)
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 8f, controller = ctrl, nowMs = 90_000L
+            ).activeMode
+        )
+        // Starts recovery timer below 6/min; stays ECO until full 60s hold
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 3f, controller = ctrl, nowMs = 100_000L
+            ).activeMode
+        )
+        assertEquals(
+            com.example.game.QualityMode.ECO,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 3f, controller = ctrl, nowMs = 159_999L
+            ).activeMode
+        )
+        assertEquals(
+            com.example.game.QualityMode.MAX,
+            com.example.game.EffectiveQualityProfile.forMode(
+                com.example.game.QualityMode.AUTO, gcPerMin = 3f, controller = ctrl, nowMs = 160_000L
+            ).activeMode
+        )
+
+        // 2. Indexed batched mesh deduplication (quad: 2 tris, 6 raw verts -> 4 unique verts, 6 indices)
+        fun vert(x: Float, z: Float): FloatArray =
+            floatArrayOf(x, 0f, z, 0f, 1f, 0f, x, z, 0.5f, 0.4f, 0.3f)
+        val quad = vert(0f, 0f) + vert(1f, 0f) + vert(1f, 1f) +
+            vert(0f, 0f) + vert(1f, 1f) + vert(0f, 1f)
+        val indexed = com.example.gl.buildIndexedBatchedMesh(quad)
+        assertEquals(4, indexed.vertexCount)
+        assertEquals(6, indexed.indexCount)
+        assertNotNull(indexed.indices)
+        assertEquals(0, indexed.indices!![0].toInt())
+        assertEquals(0, indexed.indices!![3].toInt())
+        assertEquals(2, indexed.indices!![2].toInt())
+        assertEquals(2, indexed.indices!![4].toInt())
+
+        // 3. GlByteBufferPool reuses direct buffers without growing on smaller uploads
+        val capBefore = com.example.gl.GlByteBufferPool.currentThreadCapacityBytes()
+        val fb = com.example.gl.GlByteBufferPool.borrowFloatBuffer(quad)
+        assertEquals(quad.size, fb.remaining())
+        val sb = com.example.gl.GlByteBufferPool.borrowShortBuffer(indexed.indices!!)
+        assertEquals(indexed.indexCount, sb.remaining())
+        val capAfter = com.example.gl.GlByteBufferPool.currentThreadCapacityBytes()
+        assertEquals(capBefore, capAfter)
+
+        // 4. Extracted systems: LootSystem, ProgressionSystem, PhysicsSystem
+        val sword = LootAndPerks.startingWeapon(HeroOrigin.MAN_AT_ARMS)
+        val damaged = sword.copy(durability = (sword.maxDurability / 2).coerceAtLeast(1))
+        val repaired = com.example.game.LootSystem.tryRepair(damaged, availableIron = 999, availableGold = 999)
+        assertNotNull(repaired)
+        assertEquals(sword.maxDurability, repaired!!.repairedItem.durability)
+        assertEquals(0, repaired.goldSpent)
+        assertNull(com.example.game.LootSystem.tryRepair(sword, availableIron = 999, availableGold = 999))
+
+        val salvage = com.example.game.LootSystem.computeSalvage(sword, floorNumber = 2, tuning = DevTuningConfig.DEFAULT)
+        assertTrue(salvage.goldGained >= 0 && salvage.ironGained >= 0)
+
+        assertEquals(45, com.example.game.ProgressionSystem.sharpenCost(0, 1))
+        assertEquals(75, com.example.game.ProgressionSystem.forgeCost(1))
+        val sharpened = com.example.game.ProgressionSystem.sharpenWeapon(damaged)
+        assertEquals(damaged.sharpenCount + 1, sharpened.sharpenCount)
+        assertTrue(sharpened.durability >= damaged.durability)
+
+        assertEquals(0f, com.example.game.PhysicsSystem.distSqToRotatedBox(0f, 0f, 0f, 0f, 0f, 1f, 1f), 0.0001f)
+        assertEquals(1f, com.example.game.PhysicsSystem.distSqToRotatedBox(2f, 0f, 0f, 0f, 0f, 1f, 1f), 0.0001f)
+    }
+
+    @Test
+    fun perfFogLightConfigAndDriftWrapMatchSpec() {
+        assertEquals(0.35f, com.example.game.Level1Config.OBJECT_FOG_FACTOR, 0.0001f)
+        assertEquals(0.35f, com.example.game.LEVEL1_CONFIG.objectFogFactor, 0.0001f)
+        assertTrue(com.example.game.Level1RuntimeDebugState().perfFogLight)
+
+        val wrap = com.example.game.FogDriftMath::wrapMod1
+        assertEquals(0.0, wrap(0.0), 1e-9)
+        assertEquals(0.0, wrap(1.0), 1e-9)
+        assertEquals(0.25, wrap(1.25), 1e-9)
+        assertEquals(0.75, wrap(-0.25), 1e-9)
+        assertEquals(0.4, wrap(-3.6), 1e-9)
+
+        // Simulate 10 minutes (600 s) and 10 hours (36000 s) of continuous drift at max debug speed
+        var d1x = 0.0
+        var d1z = 0.0
+        var d2x = 0.0
+        var d2z = 0.0
+        val step = (1.0 / 60.0) * 1.5
+        repeat(60 * 600) {
+            d1x = wrap(d1x + step * com.example.game.FogDriftMath.LAYER1_DRIFT_X)
+            d1z = wrap(d1z + step * com.example.game.FogDriftMath.LAYER1_DRIFT_Z)
+            d2x = wrap(d2x + step * com.example.game.FogDriftMath.LAYER2_DRIFT_X)
+            d2z = wrap(d2z + step * com.example.game.FogDriftMath.LAYER2_DRIFT_Z)
+            assertTrue(d1x >= 0.0 && d1x < 1.0)
+            assertTrue(d1z >= 0.0 && d1z < 1.0)
+            assertTrue(d2x >= 0.0 && d2x < 1.0)
+            assertTrue(d2z >= 0.0 && d2z < 1.0)
+        }
+        val huge = wrap(36000.0 * 1.5 * com.example.game.FogDriftMath.LAYER1_DRIFT_X)
+        assertTrue(huge >= 0.0 && huge < 1.0)
+    }
 }

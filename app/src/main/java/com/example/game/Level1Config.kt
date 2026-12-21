@@ -113,6 +113,7 @@ data class Level1Config(
     val fogColorR: Float = 0.55f,
     val fogColorG: Float = 0.62f,
     val fogColorB: Float = 0.72f,
+    val objectFogFactor: Float = OBJECT_FOG_FACTOR,
     val groundDetail: Boolean = true,
 
     // Moonlight & clear dusk exposure (v1.2.1 — ~50% brighter than 1.2.0)
@@ -176,6 +177,7 @@ data class Level1Config(
         const val CUT_FLOOR_BAND_M = 1.0f
         const val CUT_BEHIND_MARGIN_M = 0.3f
         const val ROOF_FADE_SEC = 0.25f
+        const val OBJECT_FOG_FACTOR = 0.35f
 
         // Simulation, AI, A*, and HUD pacing constants (v1.2.10)
         const val SIM_HZ = 60
@@ -183,6 +185,21 @@ data class Level1Config(
         const val AI_UPDATE_INTERVAL_STEPS = 4
         const val MAX_PATH_CALCS_PER_STEP = 2
         const val HUD_EMIT_INTERVAL_MS = 67L
+    }
+}
+
+/** CPU-side tileable noise drift helpers keeping shader UVs in [0, 1) without time precision loss. */
+object FogDriftMath {
+    const val LAYER1_UV_SCALE = 0.12f * 0.22f
+    const val LAYER2_UV_SCALE = 0.27f * 0.22f
+    const val LAYER1_DRIFT_X = 0.038 * 0.22
+    const val LAYER1_DRIFT_Z = -0.025 * 0.22
+    const val LAYER2_DRIFT_X = -0.022 * 0.22
+    const val LAYER2_DRIFT_Z = -0.019 * 0.22
+
+    fun wrapMod1(value: Double): Double {
+        val r = value % 1.0
+        return if (r < 0.0) r + 1.0 else r
     }
 }
 
@@ -244,7 +261,8 @@ data class Level1RuntimeDebugState(
     val perfEcoRenderScale: Boolean = true,
     val perfEcoShadowSkip: Boolean = true,
     val perfEcoFogSingleLayer: Boolean = true,
-    val perfAdpf: Boolean = true
+    val perfAdpf: Boolean = true,
+    val perfFogLight: Boolean = true
 ) {
     fun effectiveGroundFogDensity(): Float = if (fogGroundEnabled) fogGroundDensity else 0f
 

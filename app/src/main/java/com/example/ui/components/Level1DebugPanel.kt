@@ -536,6 +536,12 @@ fun Level1DebugPanel(
                                 onCheckedChange = { onUpdateDebugState(debugState.copy(perfFogOptimized = it)) }
                             )
                             DebugToggleRow(
+                                label = stringResource(R.string.debug_perf_fog_light_toggle),
+                                checked = debugState.perfFogLight,
+                                tag = "debug_toggle_perf_fog_light",
+                                onCheckedChange = { onUpdateDebugState(debugState.copy(perfFogLight = it)) }
+                            )
+                            DebugToggleRow(
                                 label = stringResource(R.string.debug_perf_shadow_opt_toggle),
                                 checked = debugState.perfShadowOpt,
                                 tag = "debug_toggle_perf_shadow_opt",

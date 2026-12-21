@@ -67,9 +67,16 @@ class LitProgram {
     val uRoofHide: Int
     val uCutMode: Int
     val uCutDebugZone: Int
+    val uObjFogDensity: Int
+    val uObjFogFactor: Int
+    val uFogGroundHeight: Int
+    val uHeroClearRadius: Int
+    val uObjFogTint: Int
 
     private var lastCutMode = -1
     private var lastRoofHide = Float.NaN
+    private var activeObjFogDensity = 0f
+    private var lastObjFogDensity = Float.NaN
 
     private val defaultFlatNormalId: Int
     private val defaultOrmId: Int
@@ -155,6 +162,11 @@ class LitProgram {
         uRoofHide = GLES20.glGetUniformLocation(programId, "uRoofHide")
         uCutMode = GLES20.glGetUniformLocation(programId, "uCutMode")
         uCutDebugZone = GLES20.glGetUniformLocation(programId, "uCutDebugZone")
+        uObjFogDensity = GLES20.glGetUniformLocation(programId, "uObjFogDensity")
+        uObjFogFactor = GLES20.glGetUniformLocation(programId, "uObjFogFactor")
+        uFogGroundHeight = GLES20.glGetUniformLocation(programId, "uFogGroundHeight")
+        uHeroClearRadius = GLES20.glGetUniformLocation(programId, "uHeroClearRadius")
+        uObjFogTint = GLES20.glGetUniformLocation(programId, "uObjFogTint")
 
         defaultFlatNormalId = GlTextureHelper.upload2D(
             GlTextureHelper.createSolidBitmap(1, Color.rgb(128, 128, 255)),
@@ -201,9 +213,39 @@ class LitProgram {
         lastBoundAlbedo = -1
         lastCutMode = 0
         lastRoofHide = 0f
+        activeObjFogDensity = 0f
+        lastObjFogDensity = 0f
         GLES20.glUniform1f(uCutMode, 0f)
         GLES20.glUniform1f(uRoofHide, 0f)
         GLES20.glUniform1f(uCutDebugZone, 0f)
+        GLES20.glUniform1f(uObjFogDensity, 0f)
+    }
+
+    fun setObjectFogParams(
+        density: Float,
+        factor: Float,
+        groundHeight: Float,
+        heroClearRadius: Float,
+        tintR: Float,
+        tintG: Float,
+        tintB: Float
+    ) {
+        val safeDensity = density.coerceAtLeast(0f)
+        activeObjFogDensity = safeDensity
+        lastObjFogDensity = safeDensity
+        GLES20.glUniform1f(uObjFogDensity, safeDensity)
+        GLES20.glUniform1f(uObjFogFactor, factor.coerceAtLeast(0f))
+        GLES20.glUniform1f(uFogGroundHeight, groundHeight.coerceAtLeast(0.05f))
+        GLES20.glUniform1f(uHeroClearRadius, heroClearRadius.coerceAtLeast(0f))
+        GLES20.glUniform3f(uObjFogTint, tintR, tintG, tintB)
+    }
+
+    fun setObjectFogEnabled(enabled: Boolean) {
+        val target = if (enabled) activeObjFogDensity else 0f
+        if (target != lastObjFogDensity) {
+            GLES20.glUniform1f(uObjFogDensity, target)
+            lastObjFogDensity = target
+        }
     }
 
     fun setCutParams(
@@ -432,6 +474,11 @@ uniform float uROuter;
 uniform float uRoofHide;
 uniform float uCutMode;
 uniform float uCutDebugZone;
+uniform float uObjFogDensity;
+uniform float uObjFogFactor;
+uniform float uFogGroundHeight;
+uniform float uHeroClearRadius;
+uniform vec3 uObjFogTint;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -714,8 +761,17 @@ void main() {
     // Restrained warm impact flash
     color = mix(color, vec3(0.86, 0.78, 0.70), clamp(uHitFlash * 0.50, 0.0, 0.50));
 
-    // Radial fog-of-war centered around hero (blended in sRGB to match glClearColor)
+    // Radial distance around hero shared by analytical object fog and distance fog
     float heroDist = length(vWorldPos.xz - uHeroPos.xz);
+    // Analytical low-lying ground fog on world objects (MAX mode only; hero sets density to 0)
+    if (uObjFogDensity > 0.001) {
+        float h = vWorldPos.y - uFloorY;
+        float farFade = 1.0 - smoothstep(uFogStart * 0.85, uFogEnd * 0.95, heroDist);
+        float heroClear = (uHeroClearRadius > 0.01) ? smoothstep(uHeroClearRadius * 0.22, uHeroClearRadius, heroDist) : 1.0;
+        float fogObj = uObjFogDensity * uObjFogFactor * exp(-max(h, 0.0) / max(uFogGroundHeight, 0.05)) * farFade * heroClear;
+        color = mix(color, uObjFogTint, clamp(fogObj, 0.0, 0.75));
+    }
+    // Radial fog-of-war centered around hero (blended in sRGB to match glClearColor)
     float fogFactor = clamp((heroDist - uFogStart) / max(uFogEnd - uFogStart, 0.1), 0.0, 1.0);
     fogFactor = fogFactor * fogFactor * (3.0 - 2.0 * fogFactor);
     color = mix(color, uFogColor, fogFactor);
@@ -820,10 +876,30 @@ class TerrainProgram {
     val uHeroClearRadius: Int
     val uFogDriftSpeed: Int
     val uTime: Int
+    val uPerfFogLight: Int
+    val uFogTint: Int
+    val uNoiseTex: Int
+    val uFogDrift1: Int
+    val uFogDrift2: Int
+    val supportsNoiseTex: Boolean
+    val supportsFragHighp: Boolean
 
     init {
-        val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, VERTEX_SRC)
-        val fs = compileGlShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SRC)
+        val maxUnits = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_IMAGE_UNITS, maxUnits, 0)
+        supportsNoiseTex = maxUnits[0] >= 9
+        val hpRange = IntArray(2)
+        val hpPrec = IntArray(1)
+        GLES20.glGetShaderPrecisionFormat(GLES20.GL_FRAGMENT_SHADER, GLES20.GL_HIGH_FLOAT, hpRange, 0, hpPrec, 0)
+        supportsFragHighp = hpPrec[0] > 0
+
+        val fragHighpDef = "#define FRAG_HIGHP ${if (supportsFragHighp) 1 else 0}\n"
+        val noiseTexDef = "#define HAS_NOISE_TEX ${if (supportsNoiseTex) 1 else 0}\n"
+        val vs = compileGlShader(GLES20.GL_VERTEX_SHADER, fragHighpDef + VERTEX_SRC)
+        val fs = compileGlShader(
+            GLES20.GL_FRAGMENT_SHADER,
+            "#extension GL_OES_standard_derivatives : enable\n" + noiseTexDef + fragHighpDef + FRAGMENT_SRC
+        )
         programId = linkGlProgram(vs, fs)
 
         aPos = GLES20.glGetAttribLocation(programId, "aPos")
@@ -866,6 +942,11 @@ class TerrainProgram {
         uHeroClearRadius = GLES20.glGetUniformLocation(programId, "uHeroClearRadius")
         uFogDriftSpeed = GLES20.glGetUniformLocation(programId, "uFogDriftSpeed")
         uTime = GLES20.glGetUniformLocation(programId, "uTime")
+        uPerfFogLight = GLES20.glGetUniformLocation(programId, "uPerfFogLight")
+        uFogTint = GLES20.glGetUniformLocation(programId, "uFogTint")
+        uNoiseTex = GLES20.glGetUniformLocation(programId, "uNoiseTex")
+        uFogDrift1 = GLES20.glGetUniformLocation(programId, "uFogDrift1")
+        uFogDrift2 = GLES20.glGetUniformLocation(programId, "uFogDrift2")
     }
 
     fun dispose() {
@@ -886,6 +967,12 @@ class TerrainProgram {
             varying vec2 vUv;
             varying vec4 vWeights;
             varying vec4 vLightSpacePos;
+#if FRAG_HIGHP == 0
+            uniform highp vec2 uFogDrift1;
+            uniform highp vec2 uFogDrift2;
+            varying mediump vec2 vFogUv1;
+            varying mediump vec2 vFogUv2;
+#endif
             void main() {
                 vec4 wp = uModel * vec4(aPos, 1.0);
                 vWorldPos = wp.xyz;
@@ -894,12 +981,15 @@ class TerrainProgram {
                 vUv = aUv;
                 vWeights = aWeights;
                 vLightSpacePos = uLightSpace * wp;
+#if FRAG_HIGHP == 0
+                vFogUv1 = wp.xz * 0.0264 + uFogDrift1;
+                vFogUv2 = wp.xz * 0.0594 + uFogDrift2;
+#endif
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
         """
 
-        private const val FRAGMENT_SRC = "#extension GL_OES_standard_derivatives : enable\n" +
-            """
+        private const val FRAGMENT_SRC = """
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -941,6 +1031,18 @@ uniform float uGroundMistStrength;
 uniform float uHeroClearRadius;
 uniform float uFogDriftSpeed;
 uniform float uTime;
+uniform float uPerfFogLight;
+uniform vec3 uFogTint;
+#if HAS_NOISE_TEX == 1
+uniform sampler2D uNoiseTex;
+#endif
+#if FRAG_HIGHP == 1
+uniform highp vec2 uFogDrift1;
+uniform highp vec2 uFogDrift2;
+#else
+varying mediump vec2 vFogUv1;
+varying mediump vec2 vFogUv2;
+#endif
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -1105,8 +1207,28 @@ void main() {
     float heroDist = length(vWorldPos.xz - uHeroPos.xz);
     float heroClear = (uHeroClearRadius > 0.01) ? smoothstep(uHeroClearRadius * 0.22, uHeroClearRadius, heroDist) : 1.0;
 
-    // Dense drifting cold blue-grey ground mist seam (v1.2.3: strength 0.9, clamp 0.6, clears around hero)
-    if (uFogGroundDensity > 0.001 && uGroundMistStrength > 0.001) {
+    // Integrated ground fog (PERF_FOG_LIGHT) or legacy ground mist seam
+    if (uPerfFogLight > 0.5) {
+        if (uFogGroundDensity > 0.001) {
+#if FRAG_HIGHP == 1
+            highp vec2 fUv1 = vWorldPos.xz * 0.0264 + uFogDrift1;
+            highp vec2 fUv2 = vWorldPos.xz * 0.0594 + uFogDrift2;
+#else
+            vec2 fUv1 = vFogUv1;
+            vec2 fUv2 = vFogUv2;
+#endif
+#if HAS_NOISE_TEX == 1
+            float n = texture2D(uNoiseTex, fUv1).r * 0.62 + texture2D(uNoiseTex, fUv2).r * 0.38;
+#else
+            float n = valueNoise(fUv1 * 4.5454545) * 0.62 + valueNoise(fUv2 * 4.5454545) * 0.38;
+#endif
+            float wispy = smoothstep(0.12, 0.70, n);
+            float farFade = 1.0 - smoothstep(uFogStart * 0.85, uFogEnd * 0.95, heroDist);
+            float mist = clamp((wispy * farFade + n * uGroundMistStrength) * uFogGroundDensity * heroClear, 0.0, 0.75);
+            color = mix(color, uFogTint, mist);
+        }
+    } else if (uFogGroundDensity > 0.001 && uGroundMistStrength > 0.001) {
+        // Legacy drifting cold blue-grey ground mist seam (paired with GroundFogProgram pass)
         float t = uTime * uFogDriftSpeed;
         vec2 fUv = vWorldPos.xz * 0.13 + vec2(t * 0.032, -t * 0.021);
         float fn1 = valueNoise(fUv);
