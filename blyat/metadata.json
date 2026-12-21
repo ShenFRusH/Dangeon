@@ -1,0 +1,6 @@
+{
+  "name": "Железный Обет",
+  "description": "Мрачная офлайн 3D изометрическая экшен-RPG и роглайт в суровом средневековом сеттинге без магии.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
